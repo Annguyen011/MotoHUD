@@ -1,7 +1,7 @@
 //! Native 172x320 map dashboard; keep non-map upstream faces undistorted.
 use crate::{
     map::MapTexture,
-    navigation::{DEMO, GUIDANCE, SPEED, LIMIT, WARNING, Maneuver},
+    navigation::{DEMO, GUIDANCE, SPEED, LIMIT, WARNING, Maneuver, Navigation},
     screen::{blend, color, draw_portrait_map, DisplayState, Framebuffer, MapLayer, Update, SIZE},
     settings::View,
     text::{self, Face},
@@ -16,9 +16,14 @@ use std::convert::Infallible;
 pub const WIDTH: u16 = 172;
 pub const HEIGHT: u16 = 320;
 pub const TOP: u16 = 74; // square face / bike layout
-const MAP_TOP: usize = 68;
-const MAP_END: usize = 260;
-const CARD: Rgb565 = color(0x1126);
+const MAP_TOP: usize = 72;
+const MAP_END: usize = 302;
+const SCENE_TOP: usize = 151;
+const SCENE_FADE: usize = 24;
+const BLACK: Rgb565 = color(0x0000);
+const DIAL: Rgb565 = color(0x18e5);
+const RIM: Rgb565 = color(0x4a8b);
+const GREEN: Rgb565 = color(0x12c9);
 const CYAN: Rgb565 = color(0x36df);
 const AMBER: Rgb565 = color(0xfda6);
 const RED: Rgb565 = color(0xf9a6);
@@ -52,8 +57,15 @@ impl Portrait {
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
         self.pixels.fill(BG);
-        if matches!(state.view,View::Map|View::Bike) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
-            self.native_map(state, map, (state.view==View::Bike && has_scene).then_some(logical));
+        if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
+            let nav=state.navigation.unwrap_or_default();
+            if state.navigation.is_none() {
+                self.waiting(state,nav);
+            } else if state.view==View::Turn {
+                self.native_turn(state,nav);
+            } else {
+                self.native_map(state,nav,map,(state.view==View::Bike && has_scene).then_some(logical));
+            }
             return;
         }
         // Interpolate without any second source image allocation. Each output
@@ -107,110 +119,223 @@ impl Portrait {
         text::draw_into(&mut self.pixels, WIDTH as usize,face,&value,left,y,ink);
     }
 
-    fn native_map(&mut self, state:&DisplayState, map:Option<&MapTexture>, scene:Option<&Framebuffer>) {
-        let nav=state.navigation.unwrap_or_default();
-        let demo=nav.has(DEMO);
-        let guided=nav.has(GUIDANCE);
-        let matching=map.filter(|map| nav.pose.is_some_and(|pose| pose.id == map.id()));
-        let width=WIDTH as usize;
-        let map_end=if scene.is_some(){MAP_END-76}else{MAP_END};
-        draw_portrait_map(&mut self.pixels[MAP_TOP*width..map_end*width],
-            width,nav,f32::from(state.travelled_dm)/10.0,matching);
+    fn number(&mut self, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        let face = [Face::Huge, Face::Large, Face::Medium, Face::Small].into_iter()
+            .find(|face| text::width(*face, value) <= room).unwrap_or(Face::Small);
+        self.centered(face, value, x, y, room, ink);
+    }
+
+    // A proper rounded rectangular surface, without allocating another sprite.
+    fn plate(&mut self, left: usize, top: usize, right: usize, bottom: usize, radius: usize, ink: Rgb565) {
+        let w=WIDTH as usize;
+        let r=radius.min((right-left)/2).min((bottom-top)/2);
+        for y in top..bottom {
+            let dy=if y<top+r {top+r-y} else {(y+1).saturating_sub(bottom-r)};
+            let inset=if dy==0 {0} else {r-((r*r-dy*dy) as f32).sqrt() as usize};
+            self.pixels[y*w+left+inset..y*w+right-inset].fill(ink);
+        }
+    }
+
+    fn status(&mut self, state: &DisplayState, nav: Navigation) {
+        self.band(0, 19, BLACK);
+        let line=if nav.has(DEMO) {"DEMO · KHÔNG GPS"} else if state.connected {"MOTOHUD · BLE"} else {"CHƯA KẾT NỐI"};
+        self.centered(Face::Small,line,86,9,164,if nav.has(DEMO){AMBER}else{MUTED});
+    }
+
+    fn street<'a>(&self, state: &'a DisplayState, nav: Navigation) -> &'a str {
+        if !nav.has(DEMO) {
+            if let Some(street)=state.waze.as_deref().map(|w|w.next_street.as_str()).filter(|v|!v.is_empty()) {
+                return street;
+            }
+        }
+        match nav.maneuver {
+            Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
+            Maneuver::Roundabout=>"Vòng xuyến", Maneuver::UTurnLeft|Maneuver::UTurnRight=>"Quay đầu",
+            Maneuver::Arrived=>"Đã đến nơi",
+        }
+    }
+
+    fn arrow(&mut self,state:&DisplayState,nav:Navigation,x:f32,y:f32,r:f32) {
+        let waze=if nav.has(DEMO) {None} else {state.waze.as_deref()};
+        views::turn_arrow_into(&mut self.pixels,WIDTH as usize,views::turn_code(waze,nav),0,x,y,r);
+    }
+
+    fn header(&mut self, state:&DisplayState, nav:Navigation) {
+        self.band(19,MAP_TOP,BLACK);
+        if nav.has(GUIDANCE) {
+            self.arrow(state,nav,29.0,37.0,19.0);
+            if nav.maneuver==Maneuver::Arrived {
+                self.centered(Face::Medium,"Đã đến nơi",106,38,117,WHITE);
+            } else {
+                self.number(&views::metres(nav.meters),106,37,116,WHITE);
+            }
+            self.centered(Face::Small,self.street(state,nav),86,62,164,CYAN);
+        } else {
+            self.centered(Face::Medium,if nav.has(SPEED) {"Đang di chuyển"}else{"Chờ GPS"},86,39,164,WHITE);
+        }
+    }
+
+    fn limit(&mut self, nav:Navigation,x:i32,y:i32,r:f32) {
+        if nav.has(LIMIT) && nav.speed_limit>0 {
+            views::limit_into(&mut self.pixels,WIDTH as usize,x,y,nav.speed_limit,r,false);
+        }
+    }
+
+    fn speed_value(&mut self,nav:Navigation,x:i32,y:i32,unit_y:i32,room:i32,ink:Rgb565) {
+        self.number(&views::speed_text(nav),x,y,room,ink);
+        self.centered(Face::Small,"km/h",x,unit_y,room,MUTED);
+    }
+
+    fn dial(&mut self,nav:Navigation,x:i32,y:i32,r:f32) {
+        let over=nav.has(WARNING);
+        let mut layer=MapLayer{pixels:&mut self.pixels,width:WIDTH as i32};
+        layer.disc((x as f32,y as f32+2.0),r+1.0,BLACK,0.5);
+        layer.disc((x as f32,y as f32),r,if over {WHITE}else{RIM},1.0);
+        layer.disc((x as f32,y as f32),r-2.0,if over {RED}else{DIAL},1.0);
+        self.speed_value(nav,x,y-7,y+20,(r*1.7) as i32,WHITE);
+    }
+
+    fn alert_icon(&mut self,alert:&views::Ahead,x:i32,y:i32,r:f32) {
+        alert.icon_into(&mut self.pixels,WIDTH as usize,x,y,r);
+    }
+
+    fn alert_distance(&mut self,alert:&views::Ahead,x:i32,y:i32,room:i32) {
+        if let Some(distance)=alert.distance() {
+            self.number(&distance,x,y,room,WHITE);
+        } else {
+            self.centered(Face::Small,&alert.label,x,y,room,AMBER);
+        }
+    }
+
+    fn small_alert(&mut self,alert:&views::Ahead,y:usize) {
+        self.plate(8,y,164,y+29,12,DIAL);
+        self.alert_icon(alert,25,y as i32+14,11.0);
+        let distance=alert.distance().unwrap_or_default();
+        let room=121-text::width(Face::Small,&distance)-5;
+        let name=text::fit(Face::Small,&alert.label,room.max(10));
+        self.centered(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
+    }
+
+    fn waiting(&mut self,state:&DisplayState,nav:Navigation) {
+        self.pixels.fill(BLACK);
+        self.status(state,nav);
+        self.arrow(state,Navigation{maneuver:Maneuver::Straight,..Default::default()},86.0,101.0,36.0);
+        self.centered(Face::Medium,if state.connected {"Chờ dữ liệu"} else {"Chưa kết nối"},86,167,164,WHITE);
+        self.centered(Face::Small,"Mở MotoHUD",86,193,164,CYAN);
+        self.centered(Face::Small,"trên điện thoại",86,210,164,MUTED);
+    }
+
+    fn footer(&mut self,state:&DisplayState,nav:Navigation,matching:bool,map_view:bool) {
+        self.band(MAP_END,HEIGHT as usize,BLACK);
+        let label=if nav.has(DEMO) {"TUYẾN MÔ PHỎNG"} else if map_view && matching {"© OpenStreetMap"} else if map_view {
+            if nav.pose.is_none() && nav.route.is_empty() {"Chờ GPS / bản đồ"} else {"Chờ nền bản đồ"}
+        } else if state.connected {"BLE · MOTOHUD"} else {"Chưa kết nối"};
+        self.centered(Face::Small,label,86,310,164,MUTED);
+    }
+
+    fn native_turn(&mut self,state:&DisplayState,nav:Navigation) {
+        self.pixels.fill(BLACK);
+        self.status(state,nav);
+        self.header(state,nav);
+        let signs=views::Signs::of(state,nav);
+        let primary=signs.main.as_ref().or(signs.small.as_ref());
+        let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
+        let limit=nav.has(LIMIT) && nav.speed_limit>0;
+        let speed_ink=if nav.has(WARNING){RED}else{WHITE};
+        if let Some(a)=primary {
+            if limit {
+                self.limit(nav,43,130,37.0);
+                self.speed_value(nav,43,194,225,77,speed_ink);
+            } else {
+                self.speed_value(nav,43,129,158,77,speed_ink);
+            }
+            self.alert_icon(a,129,130,37.0);
+            self.alert_distance(a,129,194,81);
+            if a.distance().is_some() {
+                self.centered(Face::Small,&a.label,129,225,81,AMBER);
+            }
+        } else if limit {
+            self.limit(nav,86,130,45.0);
+            self.speed_value(nav,86,218,252,145,speed_ink);
+        } else {
+            let speed=views::speed_text(nav);
+            let face=if text::width(Face::Giant,&speed)<=158 {Face::Giant}else{Face::Huge};
+            self.centered(face,&speed,86,162,158,speed_ink);
+            self.centered(Face::Medium,"km/h",86,213,100,MUTED);
+        }
+        if let Some(a)=secondary {self.small_alert(a,267);}
+        self.footer(state,nav,false,false);
+    }
+
+    fn native_map(&mut self,state:&DisplayState,nav:Navigation,map:Option<&MapTexture>,scene:Option<&Framebuffer>) {
+        let matching=map.filter(|map| nav.pose.is_some_and(|pose| pose.id==map.id()));
+        let w=WIDTH as usize;
+        let bike=scene.is_some();
+        let start=if bike {19}else{MAP_TOP};
+        let end=if bike {SCENE_TOP+SCENE_FADE}else{MAP_END};
+        draw_portrait_map(&mut self.pixels[start*w..end*w],w,nav,f32::from(state.travelled_dm)/10.0,matching);
         if let Some(scene)=scene {
-            // Sample the bottom of the raw 3D scene (where the vehicle is).
-            // Preserve the source aspect ratio and use the existing LCD buffer.
+            // Keep the portrait ground in the upper viewport. Blend it into the
+            // original moving road/vehicle frames with no hard rectangular seam.
             let n=SIZE as usize;
-            for y in map_end..MAP_END {
-                let sy=(n-1)*256-(MAP_END-1-y)*n*256/width;
+            for y in SCENE_TOP..MAP_END {
+                let sy=(n-1)*256-(MAP_END-1-y)*n*256/w;
                 let y0=sy/256; let y1=(y0+1).min(n-1);
-                for x in 0..width {
-                    let sx=x*(n-1)*256/(width-1);
+                let alpha=((y-SCENE_TOP)*256/SCENE_FADE).min(256) as u32;
+                for x in 0..w {
+                    let sx=x*(n-1)*256/(w-1);
                     let x0=sx/256; let x1=(x0+1).min(n-1);
                     let a=blend(scene.pixels[y0*n+x1],scene.pixels[y0*n+x0],(sx%256) as u32);
                     let b=blend(scene.pixels[y1*n+x1],scene.pixels[y1*n+x0],(sx%256) as u32);
-                    self.pixels[y*width+x]=blend(b,a,(sy%256) as u32);
+                    let p=y*w+x;
+                    self.pixels[p]=blend(blend(b,a,(sy%256) as u32),self.pixels[p],alpha);
                 }
             }
         }
-
-        // Top instruction panel: no duplicate small round-watch widgets.
-        self.band(0, MAP_TOP, CARD);
-        let status=if demo {"DEMO · KHÔNG GPS"} else if state.connected {"MOTOHUD · BLE"} else {"MOTOHUD · CHỜ KẾT NỐI"};
-        self.centered(Face::Small,status,86,10,160,if demo {AMBER} else {ACTIVE});
-        if guided && nav.maneuver != Maneuver::Arrived {
-            self.turn_icon(nav.maneuver,28.0,39.0);
-            let distance=if nav.meters>=1000 {format!("{:.1} km",nav.meters as f32/1000.0).replace(".",",")} else {format!("{} m",nav.meters)};
-            self.centered(if text::width(Face::Large,&distance)>119 {Face::Medium}else{Face::Large},&distance,109,36,119,WHITE);
-            let street=state.waze.as_deref().map(|w|w.next_street.as_str()).filter(|v|!v.is_empty());
-            let turn=match nav.maneuver {
-                Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
-                Maneuver::Roundabout=>"Vòng xuyến", Maneuver::UTurnLeft|Maneuver::UTurnRight=>"Quay đầu",
-                Maneuver::Arrived=>"Đến đích",
-            };
-            self.centered(Face::Small,street.unwrap_or(turn),86,59,160,CYAN);
-        } else {
-            self.centered(Face::Medium,if guided {"Đã đến nơi"} else if state.view==View::Bike {"Xe 3D"} else {"Bản đồ 3D"},86,34,160,WHITE);
-            self.centered(Face::Small,if state.connected {"Theo vị trí điện thoại"} else {"Mở app MotoHUD"},86,57,160,MUTED);
-        }
-
-        // Clearly distinguish absent texture/pose from a genuine empty street.
-        // Route-only demo remains visible but is not mislabeled as the real map.
-        if matching.is_none() {
-            let line=if !state.connected {"Kết nối HUD"} else if nav.pose.is_some() || !nav.route.is_empty() {"Đang chờ nền bản đồ"} else {"Chờ GPS / dữ liệu map"};
-            if nav.pose.is_none() && nav.route.is_empty() {
-                self.centered(Face::Small,"Bản đồ chưa có dữ liệu",86,((MAP_TOP+map_end)/2) as i32,160,MUTED);
+        self.status(state,nav);
+        let signs=views::Signs::of(state,nav);
+        let primary=signs.main.as_ref().or(signs.small.as_ref());
+        let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
+        if bike {
+            self.limit(nav,37,76,32.0);
+            if let Some(a)=primary {
+                self.alert_icon(a,37,151,32.0);
+                self.plate(3,188,71,231,9,DIAL);
+                self.alert_distance(a,37,200,64);
+                if a.distance().is_some(){self.centered(Face::Small,&a.label,37,221,64,AMBER);}
             }
-            self.band(map_end-20,map_end,CARD);
-            self.centered(Face::Small,line,86,(map_end-10) as i32,160,MUTED);
+            if nav.has(GUIDANCE) {
+                self.plate(103,43,169,128,9,GREEN);
+                self.arrow(state,nav,136.0,67.0,16.0);
+                if nav.maneuver==Maneuver::Arrived {
+                    self.centered(Face::Small,"Đến nơi",136,101,60,WHITE);
+                } else {
+                    self.number(&views::metres(nav.meters),136,101,60,WHITE);
+                }
+                self.plate(5,20,167,36,7,DIAL);
+                self.centered(Face::Small,self.street(state,nav),86,28,154,CYAN);
+            }
+            self.plate(103,213,169,273,9,if nav.has(WARNING){RED}else{GREEN});
+            self.speed_value(nav,136,235,260,62,WHITE);
+            if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
-            self.band(map_end-16,map_end,CARD);
-            let line=if demo {"Tuyến mô phỏng"} else if guided && nav.route.is_empty() {"OSM · Chưa có tuyến"} else {"OpenStreetMap"};
-            self.centered(Face::Small,line,86,(map_end-8) as i32,160,MUTED);
+            self.header(state,nav);
+            self.limit(nav,39,116,34.0);
+            if let Some(a)=primary {
+                self.alert_icon(a,133,109,34.0);
+                self.plate(91,147,170,193,10,DIAL);
+                self.alert_distance(a,130,161,75);
+                if a.distance().is_some(){self.centered(Face::Small,&a.label,130,182,75,AMBER);}
+            }
+            self.dial(nav,39,if secondary.is_some(){235}else{253},35.0);
+            if let Some(a)=secondary {self.small_alert(a,273);}
         }
-
-        self.band(MAP_END,HEIGHT as usize,CARD);
-        let speed=views::speed_text(nav);
-        let warning=views::portrait_warning(state,nav);
-        self.centered(if speed.len()>2 {Face::Large}else{Face::Huge},&speed,48,279,88,if nav.has(WARNING){RED}else{WHITE});
-        self.centered(Face::Small,"km/h",48,299,86,MUTED);
-        if nav.has(LIMIT) && nav.speed_limit>0 {
-            let mut panel=MapLayer{pixels:&mut self.pixels,width: WIDTH as i32};
-            panel.disc((132.0,281.0),20.0,RED,1.0);
-            panel.disc((132.0,281.0),16.0,WHITE,1.0);
-            self.centered(if nav.speed_limit>99{Face::Small}else{Face::Medium},&nav.speed_limit.to_string(),132,281,33, color(0x0000));
-        } else {
-            self.centered(Face::Small,"GIỚI HẠN",132,277,70,MUTED);
-            self.centered(Face::Medium,"--",132,296,70,WHITE);
+        if matching.is_none() && nav.pose.is_none() && nav.route.is_empty() && !bike {
+            self.centered(Face::Small,"Chưa có dữ liệu bản đồ",86,195,160,MUTED);
         }
-        if let Some(line)=warning {
-            self.band(307,320,BG);
-            self.centered(Face::Small,&line,86,313,160,AMBER);
-        }
+        self.footer(state,nav,matching.is_some(),true);
     }
 
-    fn turn_icon(&mut self, turn:Maneuver,x:f32,y:f32) {
-        let mut layer=MapLayer{pixels:&mut self.pixels,width:WIDTH as i32};
-        let side=if turn.is_left(){-1.0}else{1.0};
-        if turn==Maneuver::Straight {
-            layer.capsule((x,y+13.0),(x,y-9.0),3.0,3.0,CYAN,1.0);
-            layer.triangles(&[[(x,y-16.0),(x-9.0,y-4.0),(x+9.0,y-4.0)]],CYAN);
-        } else if turn==Maneuver::Roundabout {
-            layer.disc((x,y),13.0,CYAN,1.0);
-            layer.disc((x,y),7.0,CARD,1.0);
-            layer.triangles(&[[(x+17.0,y-2.0),(x+7.0,y-12.0),(x+4.0,y+1.0)]],CYAN);
-        } else {
-            let a=(x-side*8.0,y+13.0); let b=(a.0,y-7.0);
-            let c=(x+side*8.0,y-7.0);
-            layer.capsule(a,b,3.0,3.0,CYAN,1.0);
-            layer.capsule(b,c,3.0,3.0,CYAN,1.0);
-            if turn.is_uturn() {
-                layer.capsule(c,(c.0,y+5.0),3.0,3.0,CYAN,1.0);
-                layer.triangles(&[[(c.0,y+13.0),(c.0-8.0,y+2.0),(c.0+8.0,y+2.0)]],CYAN);
-            } else {
-                layer.triangles(&[[(x+side*16.0,y-7.0),(c.0-side*2.0,y-16.0),(c.0-side*2.0,y+2.0)]],CYAN);
-            }
-        }
-    }
 }
 /// Parse the existing board's AXS5106L register 0x01 report. Coordinates
 /// are normalized to the original 240 logical grid for its gesture engine.
@@ -250,7 +375,7 @@ mod tests {
         }
         let map=MapTexture::decode(3,&compress_to_vec_zlib(&packed,6),&mut Default::default()).unwrap();
         let nav=Navigation{
-            flags:GUIDANCE|SPEED|DEMO, speed_tenths:324, maneuver:Maneuver::Right, meters:90,
+            flags:GUIDANCE|SPEED|DEMO|LIMIT|crate::navigation::CAMERA, speed_tenths:470, speed_limit:50, sign_type:6, sign_meters:300, maneuver:Maneuver::Right, meters:350,
             pose:Some(MapPose::new(3,(224.0,260.0),0.0)),
             route:RouteShape::from_meters(&[(0.0,-20.0),(0.0,90.0),(70.0,90.0)]),
             ..Default::default()
@@ -275,7 +400,8 @@ mod tests {
         out.compose(&src,&state,Some(&map),false);
         assert_eq!(out.pixels.len(),172*320);
         // Real native map does not copy the sentinel square framebuffer.
-        assert!(!out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&Rgb565::RED));
+        assert_ne!(out.pixels[MAP_TOP*172+86],Rgb565::RED);
+        assert!(out.pixels[82*172..155*172].contains(&Rgb565::RED));
         assert!(out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x2e7f)));
         preview(&out,"lcd147-map");
         state.view=View::Bike;
@@ -284,6 +410,11 @@ mod tests {
         // The last scene scan line is copied without stretching either axis.
         assert_eq!(out.pixels[(MAP_END-1)*172],src.pixels[239*240]);
         preview(&out,"lcd147-bike");
+        state.view=View::Turn;
+        out.compose(&src,&state,Some(&map),false);
+        assert!(out.pixels[93*172..168*172].contains(&Rgb565::RED));
+        assert_eq!(out.pixels[280*172],BLACK);
+        preview(&out,"lcd147-turn");
     }
 
     #[test] fn absent_or_mismatched_map_never_fabricates_route(){

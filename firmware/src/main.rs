@@ -145,7 +145,7 @@ mod device {
                 let scene = frame.is_some_and(|index| frames.paint(state.vehicle, index, &mut canvas));
                 // The native portrait map is rendered directly, not first drawn as a
                 // 240x240 dial. Other views retain the complete upstream renderer.
-                if !matches!(state.view,View::Map|View::Bike) || state.update != Update::Idle || state.passkey.is_some() || state.lighting {
+                if !matches!(state.view,View::Map|View::Bike|View::Turn) || state.update != Update::Idle || state.passkey.is_some() || state.lighting {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
                 }
                 portrait.compose(&canvas, &state, map.as_deref(), scene);

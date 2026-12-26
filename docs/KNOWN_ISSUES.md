@@ -181,3 +181,35 @@ host framebuffer as PPM during tests. Source changes need Rust/ESP-IDF and
 Android builds and actual hardware verification. The native palette,
 perspective, rendering time, panel colors and vehicle crop are not yet
 verified on LCD147. Do not test while riding; test on the bench.
+
+
+## MotoHUD 0.8.5 / LCD147 firmware 0.4.5: driving dashboard redesign
+
+All three driving views now use the full 172x320 display at native size:
+- Map: full-height perspective ground and routed line, prominent speed-limit
+  and alert signs, a dark circular speedometer, next-turn and street strip.
+- Turn: black high-contrast layout with large arrow/distance, separate speed
+  and sign fields, a secondary alert strip when the data actually includes one.
+- Bike: the original moving road and vehicle scene blends into the perspective
+  map; the left signs and right green speed/turn panels leave the central view
+  open. The map-only variant remains useful when no vehicle scene is available.
+
+All three reuse existing upstream sign artwork, turn paths, font masks and
+warning priority; no new framebuffer, GATT service, radio identity changes,
+board pin changes, signing changes, or Wi-Fi AP. Missing live road data is
+not synthesized. Waze street labels and speed alerts are only visible when
+provided by the corresponding real data source. Demo intentionally sends
+a fictional 50 km/h limit and a single fictional camera 300 m into its closed
+course, clearly marked DEMO on the HUD and isolated from GPS/network data.
+A passed demo camera disappears. The BLE mode still limits data to what the
+connected firmware and negotiated MTU support.
+
+Run host-tests, android-build, and esp-build before the user-confirmed upload.
+To inspect the native RGB565 output on a PC before flashing, set WAYDIAL_PREVIEW
+to an existing directory when running host-tests; the Rust test exports
+lcd147-map.ppm, lcd147-turn.ppm, lcd147-bike.ppm and lcd147-no-map.ppm.
+These are generated from the firmware renderer, not mockups. They are synthetic
+test scenes, not real GPS. All six Python packaging/config tests and three Java host test suites passed
+in the editing environment (Java compiler invoked via its JDK module). Rust/ESP-IDF,
+the Android SDK and the actual ESP32 hardware were not available there. Device
+rendering, frame rate, and end-to-end BLE still need verification on the LCD147.

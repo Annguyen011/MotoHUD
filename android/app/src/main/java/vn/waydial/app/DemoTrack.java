@@ -4,6 +4,12 @@ package vn.waydial.app;
 final class DemoTrack {
     static final float[][] COURSE = {{128,368},{128,260},{248,260},{248,116},{352,116}};
     static final double SPEED = 9.0;
+    // Fictional roadside camera, 300 m from the start. Never used in live navigation.
+    static final int SPEED_LIMIT = 50;
+    static final double CAMERA_AT = 300.0;
+    static int cameraDistance(double along) {
+        return along < CAMERA_AT ? (int)Math.ceil(CAMERA_AT-along) : 0;
+    }
     private DemoTrack() {}
     static int turnAt(int corner) {
         if(corner>=COURSE.length-1)return 0;

@@ -811,15 +811,20 @@ fn draw_tilt_map(
 const SIGN_SIZE: usize = 101;
 const SIGNS: &[u8; 23 * SIGN_SIZE * SIGN_SIZE * 3] = include_bytes!("../assets/hud-signs.dat");
 
-fn overlay(c: &mut Framebuffer, x: i32, y: i32, ink: Rgb565, alpha: u8) {
-    if alpha == 0 || !(0..240).contains(&x) || !(0..240).contains(&y) { return; }
-    let pixel=&mut c.pixels[(y*240+x) as usize];
+fn overlay(pixels: &mut [Rgb565], width: usize, x: i32, y: i32, ink: Rgb565, alpha: u8) {
+    if alpha == 0 || !(0..width as i32).contains(&x) || !(0..(pixels.len()/width) as i32).contains(&y) { return; }
+    let pixel=&mut pixels[y as usize*width+x as usize];
     *pixel=if alpha==255 {ink} else {blend(ink,*pixel,u32::from(alpha))};
 }
 
 /// A road sign at any radius up to 50 px: 0 attention, 1 crossing, 2 no parking, 3 no stopping,
 /// 4 no left turn, 5 no right turn, 6 camera.
 pub(crate) fn badge(c: &mut Framebuffer, x: i32, y: i32, id: u8, radius: f32) {
+    badge_into(&mut c.pixels, SIZE as usize, x, y, id, radius);
+}
+
+/// Draw the existing antialiased sign artwork at native LCD resolution.
+pub(crate) fn badge_into(pixels: &mut [Rgb565], width: usize, x: i32, y: i32, id: u8, radius: f32) {
     let start = usize::from(id.min(22)) * SIGN_SIZE * SIGN_SIZE * 3;
     let reach = radius.ceil() as i32;
     let size = SIGN_SIZE as i32;
@@ -844,7 +849,7 @@ pub(crate) fn badge(c: &mut Framebuffer, x: i32, y: i32, id: u8, radius: f32) {
             }
             if cover < 1.0 { continue; }
             let [r, g, b] = sum.map(|s| (s / cover).round() as u16);
-            overlay(c, x + dx, y + dy, color(r << 11 | g << 5 | b), cover.round() as u8);
+            overlay(pixels, width, x + dx, y + dy, color(r << 11 | g << 5 | b), cover.round() as u8);
         }
     }
 }

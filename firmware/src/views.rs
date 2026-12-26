@@ -1,9 +1,9 @@
 //! The two plain views: the full-screen map and the turn display.
 use crate::hlp::{camera, Alert, Waze};
 use crate::map::MapTexture;
-use crate::navigation::{Maneuver, Navigation, CAMERA, GUIDANCE, HAZARD, LIMIT, SPEED, WARNING};
+use crate::navigation::{Maneuver, Navigation, CAMERA, DEMO, GUIDANCE, HAZARD, LIMIT, SPEED, WARNING};
 use crate::settings::View;
-use crate::screen::{badge, blend, color, draw_map, DisplayState, Framebuffer, MapLayer, FULL, SIZE};
+use crate::screen::{badge, badge_into, blend, color, draw_map, DisplayState, Framebuffer, MapLayer, FULL, SIZE};
 use crate::text::{self, Face};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::RgbColor};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -222,28 +222,28 @@ pub fn paint_waiting(c: &mut Framebuffer, connected: bool) {
 }
 
 /// An alert ahead, from Waze Mod or from WayDial's own road data.
-struct Ahead {
+pub(crate) struct Ahead {
     code: u8,
     sign: u8,
     kmh: u8,
     meters: u32,
-    label: String,
+    pub(crate) label: String,
     /// In force here rather than at a point ahead.
     zone: bool,
 }
 
 /// What the screen has room for: one large sign and one small one.
 #[derive(Default)]
-struct Signs {
+pub(crate) struct Signs {
     /// A camera, a speed limit or a prohibition.
-    main: Option<Ahead>,
+    pub(crate) main: Option<Ahead>,
     /// The next of those, otherwise a danger, a direction or other advice.
-    small: Option<Ahead>,
+    pub(crate) small: Option<Ahead>,
 }
 
 impl Signs {
-    fn of(state: &DisplayState, nav: Navigation) -> Self {
-        let waze = state.waze.as_deref();
+    pub(crate) fn of(state: &DisplayState, nav: Navigation) -> Self {
+        let waze = if nav.has(DEMO) { None } else { state.waze.as_deref() };
         let mut list: Vec<Ahead> = waze.map(|w| w.alerts.iter().map(Ahead::from_waze).collect()).unwrap_or_default();
         if let Some(own) = Ahead::from_waydial(if waze.is_some() { state.own } else { Some(nav) }) {
             // Both may know the same sign; an unnamed danger is only worth adding when it is the only one.
@@ -262,15 +262,6 @@ impl Signs {
         let main = list.next_if(Ahead::major);
         Self { main, small: list.next() }
     }
-}
-
-/// Preserve the same prioritization of real warnings on the portrait dashboard.
-pub(crate) fn portrait_warning(state: &DisplayState, nav: Navigation) -> Option<String> {
-    let signs = Signs::of(state, nav);
-    signs.main.or(signs.small).map(|alert| match alert.distance() {
-        Some(distance) => format!("{} {}", alert.label, distance),
-        None => alert.label,
-    })
 }
 
 impl Ahead {
@@ -328,8 +319,16 @@ impl Ahead {
         matches!(self.sign, 2..=9 | 14..=22) || matches!(self.code, 8 | 22)
     }
 
-    fn distance(&self) -> Option<String> {
+    pub(crate) fn distance(&self) -> Option<String> {
         (self.meters > 0).then(|| metres(self.meters))
+    }
+
+    pub(crate) fn icon_into(&self, pixels: &mut [Rgb565], width: usize, x: i32, y: i32, radius: f32) {
+        if matches!(self.code, 8 | 22) && self.kmh > 0 {
+            limit_into(pixels, width, x, y, self.kmh, radius, self.code == 22);
+        } else {
+            badge_into(pixels, width, x, y, self.sign, radius);
+        }
     }
 
     fn icon(&self, c: &mut Framebuffer, x: i32, y: i32, radius: f32) {
@@ -413,7 +412,7 @@ fn alert_name(alert: &Alert) -> String {
     name.into()
 }
 
-fn metres(meters: u32) -> String {
+pub(crate) fn metres(meters: u32) -> String {
     if meters < 1000 {
         return format!("{meters} m");
     }
@@ -426,7 +425,7 @@ fn metres(meters: u32) -> String {
 }
 
 /// Waze Mod's exact turn; WayDial alone knows only the coarse one.
-fn turn_code(waze: Option<&Waze>, nav: Navigation) -> u8 {
+pub(crate) fn turn_code(waze: Option<&Waze>, nav: Navigation) -> u8 {
     match waze.map(|w| w.turn) {
         Some(code) if code != 0 => code,
         _ => match nav.maneuver {
@@ -447,7 +446,11 @@ fn layer(c: &mut Framebuffer) -> MapLayer<'_> {
 
 /// The arrow for an HLP/1 turn code, within `r` pixels of its centre.
 fn turn_arrow(c: &mut Framebuffer, code: u8, exit: u8, cx: f32, cy: f32, r: f32) {
-    let mut ink = layer(c);
+    turn_arrow_into(&mut c.pixels, SIZE as usize, code, exit, cx, cy, r);
+}
+
+pub(crate) fn turn_arrow_into(pixels: &mut [Rgb565], width: usize, code: u8, exit: u8, cx: f32, cy: f32, r: f32) {
+    let mut ink = MapLayer { pixels, width: width as i32 };
     let at = |x: f32, y: f32| (cx + x * r, cy + y * r);
     if code == 17 {
         // A place pin.
@@ -478,7 +481,9 @@ fn turn_arrow(c: &mut Framebuffer, code: u8, exit: u8, cx: f32, cy: f32, r: f32)
         stroke(&mut ink, &path, at, 0.12 * r, WHITE);
         head(&mut ink, &path, at, r * 0.8);
         if exit > 0 {
-            text::centered(c, Face::Medium, &exit.to_string(), cx as i32, cy as i32, WHITE);
+            let value = exit.to_string();
+            let left = cx as i32 - text::width(Face::Medium, &value) / 2;
+            text::draw_into(ink.pixels, width, Face::Medium, &value, left, cy as i32, WHITE);
         }
         return;
     }
@@ -558,6 +563,20 @@ pub(crate) fn limit_sign(c: &mut Framebuffer, x: i32, y: i32, limit: u8, radius:
     ink.disc(centre, radius - 1.0, SIGN_RED, 1.0);
     ink.disc(centre, radius * 0.77, WHITE, 1.0);
     limit_text(c, x, y, limit, radius);
+}
+
+pub(crate) fn limit_into(pixels: &mut [Rgb565], width: usize, x: i32, y: i32, limit: u8, radius: f32, ends: bool) {
+    let centre = (x as f32 + 0.5, y as f32 + 0.5);
+    let mut ink = MapLayer { pixels, width: width as i32 };
+    ink.disc(centre, radius, WHITE, 1.0);
+    ink.disc(centre, radius - 1.0, if ends { MUTED } else { SIGN_RED }, 1.0);
+    ink.disc(centre, radius * 0.77, WHITE, 1.0);
+    let value = limit.to_string();
+    let room = (radius * 1.38) as i32;
+    let face = [Face::Huge, Face::Large, Face::Medium].into_iter()
+        .find(|f| text::width(*f, &value) <= room).unwrap_or(Face::Small);
+    let left = x - text::width(face, &value) / 2;
+    text::draw_into(ink.pixels, width, face, &value, left, y, BLACK);
 }
 
 fn limit_text(c: &mut Framebuffer, x: i32, y: i32, limit: u8, radius: f32) {

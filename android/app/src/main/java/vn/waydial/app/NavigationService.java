@@ -303,8 +303,9 @@ public final class NavigationService extends Service implements LocationListener
             previewFrame = sample.place; previewShape = sample.shape;
             previewTurn = sample.maneuver; previewMeters = sample.meters;
             previewSpeed = sample.speedTenths; previewGuidance = true; previewArea = "Tuyến thử nghiệm";
-            bluetooth.publish(true, true, sample.maneuver, sample.meters, sample.speedTenths, 0, 0,
-                sample.shape, sample.place, 0, 0);
+            bluetooth.publish(true, true, sample.maneuver, sample.meters, sample.speedTenths, sample.speedLimit,
+                sample.cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0,
+                sample.shape, sample.place, sample.cameraMeters > 0 ? 6 : 0, sample.cameraMeters);
             changed();
             main.postDelayed(tick, TICK_MS);
             return;

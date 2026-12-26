@@ -23,11 +23,11 @@ final class DemoRide {
     static final class Frame {
         final NavEngine.Frame place;
         final short[] shape;
-        final int maneuver, meters, speedTenths;
+        final int maneuver, meters, speedTenths, speedLimit, cameraMeters;
         final boolean done;
-        Frame(NavEngine.Frame place, short[] shape, int maneuver, int meters, int speedTenths, boolean done) {
+        Frame(NavEngine.Frame place, short[] shape, int maneuver, int meters, int speedTenths, int speedLimit, int cameraMeters, boolean done) {
             this.place=place; this.shape=shape; this.maneuver=maneuver; this.meters=meters;
-            this.speedTenths=speedTenths; this.done=done;
+            this.speedTenths=speedTenths; this.speedLimit=speedLimit; this.cameraMeters=cameraMeters; this.done=done;
         }
     }
 
@@ -45,7 +45,7 @@ final class DemoRide {
                 break;
             }
         }
-        return new Frame(place, route.shape(along, place), turn, meters, arrived?0:324,
+        return new Frame(place, route.shape(along, place), turn, meters, arrived?0:324, arrived?0:DemoTrack.SPEED_LIMIT, DemoTrack.cameraDistance(along),
             DemoTrack.done(elapsed,route.meters));
     }
 }

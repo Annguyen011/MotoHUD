@@ -19,6 +19,9 @@ public final class NavPacketTest {
         require(noGps[1]==0);
         require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);
         require(DemoTrack.along(-5,476)==0);
+        require(DemoTrack.SPEED_LIMIT==50 && DemoTrack.cameraDistance(0)==300);
+        require(DemoTrack.cameraDistance(50.25)==250 && DemoTrack.cameraDistance(299.5)==1);
+        require(DemoTrack.cameraDistance(300)==0 && DemoTrack.cameraDistance(476)==0);
         require(DemoTrack.along(1000,476)==9);
         require(DemoTrack.along(99999,476)==476);
         require(!DemoTrack.done(1000,476) && DemoTrack.done(99999,476));
