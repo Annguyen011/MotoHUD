@@ -29,8 +29,17 @@ const VIEWS: [(View, &str, &str); 6] = [
 impl View {
     pub const COUNT: usize = VIEWS.len();
 
+    pub fn from_wire(value: u8) -> Option<Self> {
+        VIEWS.get(usize::from(value)).map(|v| v.0)
+    }
+
     pub fn from_stored(value: u8) -> Self {
-        VIEWS.get(usize::from(value)).map_or(Self::default(), |v| v.0)
+        Self::from_wire(value).unwrap_or_default()
+    }
+
+    // Exercise all three driving displays in demo, not the clock/music screens.
+    pub fn during_demo(self) -> Self {
+        match self { Self::Map | Self::Bike | Self::Turn => self, _ => Self::Map }
     }
 
     /// The next view when swiping left, the one before when swiping right, round and round.
@@ -181,6 +190,13 @@ mod tests {
             assert_eq!((&item["value"], item["options"].as_array().unwrap().len()), (&json!(id), 6));
         }
         assert_eq!(View::from_stored(200), View::Map);
+    }
+
+    #[test]
+    fn demo_keeps_driving_view_and_excludes_clock_music_weather() {
+        for view in [View::Map, View::Bike, View::Turn] { assert_eq!(view.during_demo(),view); }
+        for view in [View::Clock,View::Music,View::Weather] {assert_eq!(view.during_demo(),View::Map);}
+        assert_eq!(View::from_wire(255),None);
     }
 
     #[test]

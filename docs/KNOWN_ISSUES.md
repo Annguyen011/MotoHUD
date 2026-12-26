@@ -145,3 +145,39 @@ the installed providers and available actions, without modifying the phone.
 If both endpoints are absent, install/enable a compatible Waze Mod through
 its own official channels in the same Android profile; the normal Waze cannot
 be made compatible simply by changing the version check.
+
+## MotoHUD 0.8.4 / LCD147 firmware 0.4.4: native portrait perspective
+
+The 0.8.3 Android installation log confirms the APK installed successfully,
+but neither documented Waze package nor either Data API endpoint was found.
+Waze is not required for the demo or real OSM ground map. A real guidance
+line still requires actual geometry, not just a maneuver or a GPS location.
+
+The 172x320 LCD147 Map and Bike views now render a rectangular ground plane
+directly into the display buffer. They share the existing perspective,
+texture sampler, route casing, rider marker and antialiased Vietnamese font.
+Bike reserves a separate bottom viewport for the original 3D vehicle frames;
+other screens keep their undistorted legacy faces. No new large framebuffer
+or GATT service, address, pairing, OTA or signing changes. Map rendering
+does not duplicate the square view. The ground palette emphasizes streets,
+main roads and cyan route geometry. Text indicates unavailable map data,
+rather than drawing an invented route from turn distance alone. The vehicle
+frame animation is stopped at zero/unknown speed.
+
+The Android Device tab has explicit view requests (existing authenticated
+Extras write, kind 6 with one validated view byte, v0.4.4 firmware required).
+The board persists the chosen screen using its existing settings path.
+A request is not a confirmation from the board; inspect the actual display.
+Demo allows Map/Bike/Turn, temporarily selecting Map if a non-driving face
+is selected. Basic BLE remains opt-in and view/map writes remain suppressed
+in that mode. Map status now distinguishes missing MTU/channel, suspended
+bulk transfer, waiting data and phone-side transfer completion. The last
+state and map ID both trigger redraw so a newly decoded patch is visible.
+
+Host tests cover rectangular rendering, missing/mismatched patches, real
+geometry only, Bike scene bounds, valid/invalid view bytes and demo view
+selection. Set WAYDIAL_PREVIEW to an existing folder to export the actual
+host framebuffer as PPM during tests. Source changes need Rust/ESP-IDF and
+Android builds and actual hardware verification. The native palette,
+perspective, rendering time, panel colors and vehicle crop are not yet
+verified on LCD147. Do not test while riding; test on the bench.

@@ -48,7 +48,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private NavigationService service;
     private boolean bound, asked;
     private byte[] selected;
-    private TextView watchTitle, watchDetail, mapTitle, mapDetail, wazeDetail;
+    private TextView watchTitle, watchDetail, mapTitle, mapDetail, wazeDetail, hudMapStatus;
+    private final Button[] hudViews = new Button[6];
     private ProgressBar progress;
     private Button update, connect, forget, mapAction, basicBle, wazeConnect, wazeDisconnect;
     private LinearLayout devices;
@@ -162,6 +163,26 @@ public final class MainActivity extends Activity implements NavigationService.Li
             .setTitle("Quên đồng hồ này?").setMessage("Bản đồ sẽ ngừng gửi cho đến khi bạn tìm và chọn lại đồng hồ.")
             .setNegativeButton("Giữ lại", null)
             .setPositiveButton("Quên", (dialog, which) -> { if (service != null) service.bluetooth.disconnect(); }).show()));
+
+        LinearLayout hudDisplay = card(page);
+        add(hudDisplay, text("Màn hình ESP32", 18, INK, true));
+        hudMapStatus = add(hudDisplay, text("Chưa kết nối HUD", 14, MUTED, false));
+        String[] screens = {"Bản đồ 3D", "Chỉ đường", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc"};
+        LinearLayout displayRow = null;
+        for (int i=0;i<screens.length;i++) {
+            if (i % 2 == 0) displayRow = add(hudDisplay, new LinearLayout(this));
+            final int selection=i;
+            Button choice=button(screens[i], i==0, v -> {
+                if (service != null && service.bluetooth.chooseView(selection)) {
+                    android.widget.Toast.makeText(this,"Đã yêu cầu màn "+screens[selection]+". Kiểm tra trên HUD.",android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
+            hudViews[i]=choice;
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);
+            if (i%2==1) lp.leftMargin=dp(8);
+            displayRow.addView(choice,lp);
+        }
+        add(hudDisplay, text("Cần firmware mới và tắt BLE cơ bản. Demo hỗ trợ cả Bản đồ 3D và Xe 3D.", 13, MUTED, false));
 
         LinearLayout source = card(page);
         add(source, text("Nguồn chỉ đường", 18, INK, true));
@@ -335,6 +356,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         connect.setText("scanning".equals(state) ? "Đang tìm…" : known ? "Nối lại HUD" : "Tìm đồng hồ");
         basicBle.setEnabled(!updating);
         basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
+        hudMapStatus.setText(service.bluetooth.mapStatus());
+        for (Button choice : hudViews) choice.setEnabled(service.bluetooth.canChooseView());
         wazeDetail.setText(service.waze.status());
         wazeConnect.setText(service.waze.enabled() ? "Chọn / cấp quyền lại Waze Mod" : "Kết nối Waze Mod");
         show(wazeDisconnect, service.waze.enabled());
@@ -372,9 +395,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         if (demo) {
-            map("Mô phỏng", WAIT, ready ? (service.bluetooth.basicMode() ?
-                "BLE cơ bản: gửi hướng rẽ và tốc độ mẫu, không gửi bản đồ HUD." :
-                "Đang gửi tuyến thử và tốc độ mẫu tới HUD.") :
+            map("Mô phỏng", WAIT, ready ? service.bluetooth.mapStatus() :
                 "Chỉ xem trên điện thoại; kết nối HUD để kiểm thử BLE.", null, null);
         } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()) {
             map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác và Thiết bị ở gần để vẽ bản đồ quanh xe.",
@@ -385,7 +406,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 "Bật lại", v -> begin());
         } else if (!service.waze.enabled()) {
             map(service.hasFix()?"Bản đồ GPS":"Chờ GPS", INK,
-                "Có thể xem bản đồ không cần Waze Mod. Chỉ đường thật cần nguồn điều hướng tương thích.",
+                service.bluetooth.mapStatus()+" · Không cần Waze Mod để xem nền. Dẫn đường thật cần nguồn điều hướng tương thích.",
                 "Kết nối Waze Mod", v -> { if (service != null) service.waze.choose(this); });
         } else if (!getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
             map("Bản đồ có thể bị tắt", WAIT, "Cho MotoHUD chạy nền không giới hạn pin, nếu không điện thoại có thể tắt app và đồng hồ mất bản đồ.",
@@ -398,11 +419,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     }
                 });
         } else if (service.sendsMap()) {
-            map("Đang gửi bản đồ", GOOD, service.hasOfflineLineCoverage()
+            map(service.bluetooth.mapStatus(), GOOD, service.hasOfflineLineCoverage()
                 ? "Đường xanh chỉ xuất hiện khi khớp dữ liệu đường Hà Nội."
-                : "Bản đồ vẫn chạy; chưa có dữ liệu dò đường xanh cho vị trí này.", null, null);
+                : "Nền bản đồ và đường xanh là hai dữ liệu khác nhau; chưa có hình học tuyến ở vị trí này.", null, null);
         } else if (ready) {
-            map("Đang chờ GPS", WAIT, "Bản đồ hiện khi điện thoại có vị trí. Ra chỗ thoáng nếu chờ lâu.", null, null);
+            map(service.bluetooth.mapStatus(), WAIT, "Kiểm tra GPS, mạng và chế độ BLE cơ bản.", null, null);
         } else {
             map("Bản đồ sẵn sàng", INK, "Kết nối HUD để đồng bộ bản đồ.", null, null);
         }

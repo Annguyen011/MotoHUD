@@ -456,6 +456,26 @@ final class WayDialBle {
         flush();
     }
 
+    boolean canChooseView() { return isReady() && !basicMode() && extrasCharacteristic != null && upgrade == null; }
+
+    boolean chooseView(int view) {
+        if (!canChooseView() || view < 0 || view > 5) return false;
+        sendExtra(new byte[] {6, (byte) view});
+        return true;
+    }
+
+    /** Report the actual transport gate rather than blaming GPS or Waze for missing tiles. */
+    String mapStatus() {
+        if (!isReady()) return "Chưa kết nối HUD";
+        if (basicMode()) return "BLE cơ bản đang tắt truyền bản đồ";
+        if (bulkSuspended) return "Tạm dừng bản đồ do lỗi truyền BLE";
+        if (mapCharacteristic == null) return "Firmware chưa có kênh truyền bản đồ";
+        if (negotiatedMtu < 100) return "MTU " + negotiatedMtu + " chưa đủ để gửi bản đồ";
+        if (latestMap == null) return "Chờ dữ liệu nền bản đồ";
+        if (shownMap != latestMap) return "Đang gửi bản đồ · " + mapChunk + "/" + mapChunks + " gói";
+        return "Đã gửi nền bản đồ tới HUD";
+    }
+
     boolean hasFaces() { return extrasCharacteristic != null; }
 
     int dial() { return preferences.getInt(DIAL_KEY, 0); }

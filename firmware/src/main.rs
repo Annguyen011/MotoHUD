@@ -76,7 +76,7 @@ mod device {
         let mut portrait = Portrait::default();
         let initial = Default::default();
         screen::paint(&mut canvas, initial, false, None);
-        portrait.compose(&canvas, &Default::default());
+        portrait.compose(&canvas, &Default::default(), None, false);
         display
             .set_pixels(0, 0, WIDTH - 1, HEIGHT - 1, portrait.pixels.iter().copied())
             .map_err(|err| anyhow!("LCD147 first frame: {err:?}"))?;
@@ -112,6 +112,7 @@ mod device {
         let mut heartbeat_at=0;
         let mut last_state = None;
         let mut last_frame = None;
+        let mut last_map_id = None;
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
@@ -138,16 +139,22 @@ mod device {
                         && state.update == Update::Idle
                         && state.passkey.is_none()
                 })
-                .map(|nav| screen::scene_index(nav, now));
-            if last_state.as_ref() != Some(&state) || last_frame != frame {
+                .map(|nav| screen::scene_index(nav, if nav.has(SPEED) && nav.speed_tenths > 5 { now } else { 0 }));
+            let map_id = map.as_ref().map(|map| map.id());
+            if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id {
                 let scene = frame.is_some_and(|index| frames.paint(state.vehicle, index, &mut canvas));
-                screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
-                portrait.compose(&canvas, &state);
+                // The native portrait map is rendered directly, not first drawn as a
+                // 240x240 dial. Other views retain the complete upstream renderer.
+                if !matches!(state.view,View::Map|View::Bike) || state.update != Update::Idle || state.passkey.is_some() || state.lighting {
+                    screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
+                }
+                portrait.compose(&canvas, &state, map.as_deref(), scene);
                 display
                     .set_pixels(0, 0, WIDTH - 1, HEIGHT - 1, portrait.pixels.iter().copied())
                     .map_err(|err| anyhow!("LCD147 frame: {err:?}"))?;
                 last_state = Some(state);
                 last_frame = frame;
+                last_map_id = map_id;
             }
             FreeRtos::delay_ms(10);
         }

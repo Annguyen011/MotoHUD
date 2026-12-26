@@ -215,7 +215,7 @@ impl Link {
                 waze: hud.map(|(_, waze, _)| Arc::clone(waze)),
                 passkey: self.passkey,
                 update: self.ota.update(),
-                view: if demo { View::Map } else { self.view },
+                view: if demo { self.view.during_demo() } else { self.view },
                 vehicle: self.vehicle,
                 faces,
                 picked: self.picked_at.is_some_and(|at| now.saturating_sub(at) < 1500),
@@ -721,6 +721,12 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             Some(Message::Dial(dial)) => {
                 state.dial = dial;
                 let _ = chosen.try_send(HudInput::Dial(dial));
+            }
+            Some(Message::View(view)) => {
+                // Same save/schema path as a swipe, no new GATT characteristic.
+                if state.view != view && chosen.try_send(HudInput::Swiped(view)).is_ok() {
+                    state.show(view);
+                }
             }
             Some(Message::Picture { index, count, data }) => {
                 if let Some(packed) = state.incoming_picture.push(index, count, data) {

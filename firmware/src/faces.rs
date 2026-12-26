@@ -496,6 +496,8 @@ pub enum Message<'a> {
     Weather(Weather),
     Song(Option<Song>),
     Dial(Dial),
+    /// MotoHUD LCD147 extension on the existing authenticated extras characteristic.
+    View(View),
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -550,6 +552,7 @@ impl<'a> Message<'a> {
                 let (&[a, b, c, d], data) = data.split_first_chunk()?;
                 Self::Picture { index: u16::from_le_bytes([a, b]), count: u16::from_le_bytes([c, d]), data }
             }
+            6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,
         })
     }
@@ -670,6 +673,10 @@ mod tests {
         assert_eq!(Message::decode(&[1, 0, 0, 0, 1]), None);
         assert_eq!(Message::decode(&[4, 2]), Some(Message::Dial(Dial::Rings)));
         assert_eq!(Message::decode(&[4, 9]), None);
+        for (index, view) in [View::Map, View::Turn, View::Bike, View::Clock, View::Weather, View::Music].into_iter().enumerate() {
+            assert_eq!(Message::decode(&[6,index as u8]),Some(Message::View(view)));
+        }
+        for bad in [&[6][..], &[6,6], &[6,2,0]] {assert_eq!(Message::decode(bad),None);}
         assert_eq!(Message::decode(&[3]), Some(Message::Song(None)));
         let weather = told("Hà Nội", "Mưa nhỏ", 3, [-2, -5, 21], [15, 3, 19, 18, 2, 18, 21, 6, 16]);
         assert_eq!((weather.temperature, weather.low, weather.hours[2].sky), (-2, -5, Sky::Night));

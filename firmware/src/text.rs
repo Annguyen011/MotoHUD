@@ -87,18 +87,24 @@ pub fn fit(face: Face, text: &str, room: i32) -> String {
 
 /// Draws from the left edge `x`, with the vertical middle of the digits and capitals at `y`.
 pub fn draw(c: &mut Framebuffer, face: Face, text: &str, x: i32, y: i32, color: Rgb565) {
+    draw_into(&mut c.pixels, usize::from(SIZE), face, text, x, y, color);
+}
+
+/// Draw the same antialiased Vietnamese font directly on a rectangular display.
+pub(crate) fn draw_into(pixels: &mut [Rgb565], width: usize, face: Face, text: &str, x: i32, y: i32, color: Rgb565) {
     let Some(tall) = glyph(face, '0') else { return };
     let top = y - tall.top - tall.height as i32 / 2;
     let mut pen = x;
-    let size = i32::from(SIZE);
+    let height = (pixels.len() / width) as i32;
+    let size = width as i32;
     for g in text.chars().filter_map(|c| glyph(face, c)) {
         for (row, line) in g.cover.chunks_exact(g.width.max(1)).enumerate() {
             for (col, &cover) in line.iter().enumerate() {
                 let (px, py) = (pen + g.left + col as i32, top + g.top + row as i32);
-                if cover == 0 || !(0..size).contains(&px) || !(0..size).contains(&py) {
+                if cover == 0 || !(0..size).contains(&px) || !(0..height).contains(&py) {
                     continue;
                 }
-                let pixel = &mut c.pixels[(py * size + px) as usize];
+                let pixel = &mut pixels[(py * size + px) as usize];
                 *pixel = blend(color, *pixel, u32::from(cover) + u32::from(cover >> 7));
             }
         }

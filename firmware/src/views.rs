@@ -264,6 +264,15 @@ impl Signs {
     }
 }
 
+/// Preserve the same prioritization of real warnings on the portrait dashboard.
+pub(crate) fn portrait_warning(state: &DisplayState, nav: Navigation) -> Option<String> {
+    let signs = Signs::of(state, nav);
+    signs.main.or(signs.small).map(|alert| match alert.distance() {
+        Some(distance) => format!("{} {}", alert.label, distance),
+        None => alert.label,
+    })
+}
+
 impl Ahead {
     fn from_waze(alert: &Alert) -> Self {
         let sign = match alert.code {
@@ -433,7 +442,7 @@ fn turn_code(waze: Option<&Waze>, nav: Navigation) -> u8 {
 }
 
 fn layer(c: &mut Framebuffer) -> MapLayer<'_> {
-    MapLayer { pixels: &mut c.pixels }
+    MapLayer { pixels: &mut c.pixels, width: SIZE as i32 }
 }
 
 /// The arrow for an HLP/1 turn code, within `r` pixels of its centre.

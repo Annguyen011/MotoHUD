@@ -37,7 +37,7 @@ const MAP_FAR: Rgb565 = color(0x10c4);
 const MAP_BG: Rgb565 = color(0x1947);
 const MAP_GRID: Rgb565 = color(0x322b);
 const ROUTE_CASING: Rgb565 = color(0x1a77);
-const ROUTE_FILL: Rgb565 = color(0x4c7e);
+const ROUTE_FILL: Rgb565 = color(0x2e7f);
 /// Route already behind the rider, greyed out.
 const ROUTE_PASSED: Rgb565 = color(0x532f);
 const ROUTE_PASSED_CASING: Rgb565 = color(0x2a0c);
@@ -51,6 +51,7 @@ const MAP_TOP_FADE: i32 = 14;
 /// in metres, focal length in pixels, the rider's row, the rows covered and the line widths.
 #[derive(Clone, Copy)]
 pub(crate) struct Camera {
+    center: f32,
     horizon: f32,
     depth: f32,
     focal: f32,
@@ -62,6 +63,7 @@ pub(crate) struct Camera {
 }
 /// The small map above the motorcycle, about 1.3 px per metre across at the rider.
 const TILT: Camera = Camera {
+    center: CENTER as f32,
     horizon: -20.0,
     depth: 89.0,
     focal: 116.0,
@@ -72,6 +74,7 @@ const TILT: Camera = Camera {
 };
 /// The map on the whole screen, with the rider low so that more road ahead fits.
 pub(crate) const FULL: Camera = Camera {
+    center: CENTER as f32,
     horizon: -70.0,
     depth: 89.0,
     focal: 142.0,
@@ -456,34 +459,12 @@ fn draw_speed_panel(c: &mut Framebuffer, nav: Navigation, top: i32) {
     crate::text::centered(c, crate::text::Face::Small, "km/h", X, top + 49, WHITE);
 }
 
-/// Route in the rider frame: the one the app sent, or, without one, a straight
-/// road with the next turn at its distance.
-fn route_for(nav: Navigation) -> RouteShape {
-    if !nav.route.is_empty() {
-        return nav.route;
-    }
-    let m = nav.meters.min(400) as f32;
-    let points: &[(f32, f32)] = if nav.meters > 400 {
-        &[(0.0, BEHIND), (0.0, 400.0)]
-    } else {
-        match nav.maneuver {
-            Maneuver::Left => &[(0.0, BEHIND), (0.0, m), (-90.0, m)],
-            Maneuver::Right => &[(0.0, BEHIND), (0.0, m), (90.0, m)],
-            Maneuver::UTurnLeft => &[(0.0, BEHIND), (0.0, m), (-14.0, m), (-14.0, m - 80.0)],
-            Maneuver::UTurnRight => &[(0.0, BEHIND), (0.0, m), (14.0, m), (14.0, m - 80.0)],
-            Maneuver::Roundabout => &[(0.0, BEHIND), (0.0, m), (35.0, m + 35.0), (55.0, m + 120.0)],
-            Maneuver::Straight | Maneuver::Arrived => &[(0.0, BEHIND), (0.0, 400.0)],
-        }
-    };
-    RouteShape::from_meters(points)
-}
-
 impl Camera {
     /// Ground point (right, forward metres from the rider) to screen.
     fn project(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let z = y + self.depth;
         (
-            CENTER as f32 + x * self.focal / z,
+            self.center + x * self.focal / z,
             self.horizon + (self.rider_y as f32 - self.horizon) * self.depth / z,
         )
     }
@@ -527,20 +508,19 @@ fn ease(t: f32) -> u32 {
 /// and coverage comes from the distance to each pixel centre, so edges stay smooth on 240 px.
 pub(crate) struct MapLayer<'a> {
     pub(crate) pixels: &'a mut [Rgb565],
+    pub(crate) width: i32,
 }
 
 impl MapLayer<'_> {
-    const WIDTH: i32 = SIZE as i32;
-
     fn rows(&self) -> i32 {
-        self.pixels.len() as i32 / Self::WIDTH
+        self.pixels.len() as i32 / self.width
     }
 
     fn cover(&mut self, x: i32, y: i32, color: Rgb565, cover: f32) {
-        if cover <= 0.004 || !(0..Self::WIDTH).contains(&x) || !(0..self.rows()).contains(&y) {
+        if cover <= 0.004 || !(0..self.width).contains(&x) || !(0..self.rows()).contains(&y) {
             return;
         }
-        let pixel = &mut self.pixels[(y * Self::WIDTH + x) as usize];
+        let pixel = &mut self.pixels[(y * self.width + x) as usize];
         *pixel = if cover >= 0.996 {
             color
         } else {
@@ -575,7 +555,7 @@ impl MapLayer<'_> {
                 high = x1.max(x2);
             }
             let left = (low - reach).floor().max(0.0) as i32;
-            let right = (high + reach).ceil().min((Self::WIDTH - 1) as f32) as i32;
+            let right = (high + reach).ceil().min((self.width - 1) as f32) as i32;
             for x in left..=right {
                 let px = x as f32 + 0.5;
                 let t = if length < 1e-4 {
@@ -603,7 +583,7 @@ impl MapLayer<'_> {
         let top = points.clone().map(|p| p.1).fold(f32::MAX, f32::min).floor() as i32 - 1;
         let bottom = points.map(|p| p.1).fold(f32::MIN, f32::max).ceil() as i32 + 1;
         for y in top.max(0)..=bottom.min(self.rows() - 1) {
-            for x in left.max(0)..=right.min(Self::WIDTH - 1) {
+            for x in left.max(0)..=right.min(self.width - 1) {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let cover = shapes
                     .iter()
@@ -660,21 +640,22 @@ fn draw_grid(map: &mut MapLayer, nav: Navigation, travelled: f32, camera: Camera
 
 /// The real map on the ground, darker toward the horizon.
 fn draw_ground(
-    canvas: &mut Framebuffer,
+    pixels: &mut [Rgb565],
+    width: usize,
     map: &MapTexture,
     pose: MapPose,
     travelled: f32,
     camera: Camera,
 ) {
-    let width = usize::from(SIZE);
     let far = MAP_FAR.into_storage();
-    let mut row = [0u16; SIZE as usize];
+    let mut buffer = [0u16; SIZE as usize];
+    let row = &mut buffer[..width];
     for y in 0..camera.bottom {
         let rise = (camera.rider_y as f32 - camera.horizon) * camera.depth;
         let z_at = |y: f32| rise / (y - camera.horizon);
         let z = z_at(y as f32 + 0.5);
         let alpha = ((y as f32 + 14.0) / camera.fade).clamp(0.0, 1.0) * 32.0;
-        let pixels = &mut canvas.pixels[y as usize * width..(y as usize + 1) * width];
+        let pixels = &mut pixels[y as usize * width..(y as usize + 1) * width];
         for (raw, pixel) in row.iter_mut().zip(pixels.iter()) {
             *raw = pixel.into_storage();
         }
@@ -686,7 +667,7 @@ fn draw_ground(
             depth_step,
             alpha as u32,
             far,
-            &mut row,
+            row,
         );
         for (raw, pixel) in row.iter().zip(pixels) {
             *pixel = color(*raw);
@@ -702,26 +683,48 @@ pub(crate) fn draw_map(
     map: Option<&MapTexture>,
     camera: Camera,
 ) {
-    let width = usize::from(SIZE);
+    draw_map_surface(&mut canvas.pixels, SIZE as usize, nav, travelled, map, camera, true);
+}
+
+/// Native LCD147 perspective map. Reuses the same texture/projection without a
+/// second framebuffer or resizing the round dial. No invented roads or turns.
+pub(crate) fn draw_portrait_map(
+    pixels: &mut [Rgb565], width: usize, nav: Navigation,
+    travelled: f32, map: Option<&MapTexture>,
+) {
+    let height = (pixels.len() / width) as i32;
+    let camera = Camera {
+        center: width as f32 / 2.0, horizon: -67.0, depth: 80.0,
+        focal: width as f32 * 0.72, rider_y: if height < 150 { height * 2 / 3 } else { height * 3 / 4 },
+        bottom: height, fade: 65.0, stroke: 1.5,
+    };
+    draw_map_surface(pixels, width, nav, travelled, map, camera, false);
+}
+
+fn draw_map_surface(
+    pixels: &mut [Rgb565], width: usize, nav: Navigation, travelled: f32,
+    map: Option<&MapTexture>, camera: Camera, schematic: bool,
+) {
     // Ground: darker toward the horizon, lightest at the rider.
     for row in 0..camera.bottom {
         let alpha = ease(row as f32 / camera.rider_y as f32);
         let shade = blend(MAP_BG, MAP_FAR, alpha);
-        canvas.pixels[row as usize * width..(row as usize + 1) * width].fill(shade);
+        pixels[row as usize * width..(row as usize + 1) * width].fill(shade);
     }
     let real = map.zip(nav.pose).filter(|(map, pose)| map.id() == pose.id);
     if let Some((map, pose)) = real {
-        draw_ground(canvas, map, pose, travelled, camera);
+        draw_ground(pixels, width, map, pose, travelled, camera);
     }
     let mut map = MapLayer {
-        pixels: &mut canvas.pixels[..camera.bottom as usize * width],
+        pixels: &mut pixels[..camera.bottom as usize * width],
+        width: width as i32,
     };
-    if real.is_none() {
+    // The old scene's ground grid is only decorative, never actual streets.
+    if real.is_none() && schematic {
         draw_grid(&mut map, nav, travelled, camera);
     }
-    // Route: the part already ridden in grey, the part ahead in blue, each on a darker casing.
-    // A route guessed from the turn alone would not follow the streets of the real map.
-    let route = if real.is_some() { nav.route } else { route_for(nav) };
+    // Draw only supplied route geometry. A manoeuvre alone cannot locate a road.
+    let route = nav.route;
     let points: Vec<(f32, f32)> = route
         .points()
         .map(|(x, y)| (x, y - travelled))
@@ -760,7 +763,8 @@ pub(crate) fn draw_map(
         }
     }
     // Rider: a blue chevron on a white disc with a soft shadow, pointing up the route.
-    let (cx, cy) = (CENTER as f32, camera.rider_y as f32);
+    if nav.pose.is_none() && route.is_empty() && !schematic { return; }
+    let (cx, cy) = (camera.center, camera.rider_y as f32);
     map.disc((cx, cy + 2.0), 14.5, RIDER_SHADOW, 0.35);
     map.disc((cx, cy + 1.0), 13.5, RIDER_SHADOW, 0.35);
     map.disc((cx, cy), 12.5, SIGN_WHITE, 1.0);
@@ -921,6 +925,7 @@ mod tests {
                     speed_tenths: 500,
                     speed_limit: 60,
                     flags: GUIDANCE | SPEED | FROM_PHONE | LIMIT | CAMERA | HAZARD,
+                    route: RouteShape::from_meters(&[(0.0,-30.0),(0.0,400.0)]),
                     ..Default::default()
                 }),
                 view: View::Bike,
