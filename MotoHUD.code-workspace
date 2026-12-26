@@ -1,16 +1,10 @@
 {
-  "folders": [
-    {
-      "name": "MotoHUD",
-      "path": "."
-    }
-  ],
-  "extensions": {
-    "recommendations": [
-      "platformio.platformio-ide",
-      "ms-vscode.cpptools",
-      "fwcd.kotlin",
-      "vscjava.vscode-gradle"
-    ]
-  }
+  "folders": [{"path": "."}],
+  "settings": {
+    "files.exclude": {"**/.build": true, "**/.ota": true, "**/.pio": true},
+    "rust-analyzer.linkedProjects": ["firmware/Cargo.toml"],
+    "rust-analyzer.cargo.target": "xtensa-esp32s3-espidf",
+    "java.project.sourcePaths": ["android/app/src/main/java"]
+  },
+  "extensions": {"recommendations": ["rust-lang.rust-analyzer","vscjava.vscode-java-pack","ms-python.python"]}
 }

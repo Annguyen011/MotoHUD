@@ -1,35 +1,87 @@
-# MotoHUD
-One repository, two projects: Android Kotlin and ESP32 C++/ESP-IDF. Read docs/KNOWN_ISSUES.md for release gates and remaining issues.
+# WayDial LCD147 — MotoHUD rebuild
 
-## Open and build
-On Fedora open this directory or MotoHUD.code-workspace with VS Code. Terminal → Run Task includes build Android / build ESP32 / flash / install / monitor. The tasks use scripts/dev.sh and relative project paths. The entire repo is visible to coding AI. PlatformIO's own extension may require opening firmware/ separately; workspace tasks work without that extension.
+Port thực sự từ [WayDial](https://github.com/trungtranchplay/waydial-source),
+commit **d9211cacb11d8e0f59bf99541e8723a627fef786**. Giữ giấy phép MIT và ghi công
+tác giả trungtranchplay. Nhánh này thay mã MotoHUD cũ bằng kiến trúc WayDial;
+nhánh `feature/duallink-dense-map` và `main` vẫn giữ nguyên để quay lui.
 
-Requirements: JDK21 at ~/esp/jdk21 (or env MOTOHUD_JAVA_HOME), Android SDK 36 at ~/Android/Sdk (or env ANDROID_HOME), PlatformIO Core (existing ~/.platformio/penv), JDK/SDK/PlatformIO not stored in Git. The importer copies the existing Gradle wrapper, so NavBridge isn't needed for subsequent builds.
+## Phần cứng mục tiêu
 
-- bash scripts/dev.sh android-build → ~/Downloads/MotoHUD-debug.apk
-- bash scripts/dev.sh esp-build → build without flashing
-- bash scripts/dev.sh host-tests → C++ reference simulations plus current TCP transport tests, not proof of live firmware
-- bash scripts/dev.sh esp-upload /dev/ttyACM0 → manually flash after build/review
-- bash scripts/dev.sh android-install → USB debugging and ADB authorization required
-- bash scripts/dev.sh esp-monitor /dev/ttyACM0 → close before upload
+ESP32-S3-Touch-LCD-1.47, JD9853 giao tiếp ST7789 SPI, 172×320 dọc,
+AXS5106L I2C 0x63, flash 16 MB, PSRAM octal 8 MB. Chân lấy từ cấu hình LCD147
+đã chạy trong MotoHUD (xem `docs/BOARD_LCD147.md`). Không bật Wi-Fi AP.
+Rust + ESP-IDF + NimBLE thay cho Arduino Bluedroid; Java Android gốc WayDial
+thay cho app Kotlin cũ. Giao thức WayDial/HLP và BLE pairing 6 số giữ logic gốc.
+Khung gốc 240×240 được lấy mẫu vào 172×172 không méo; vùng trên/dưới dành
+cho hướng đi, khoảng cách, tốc độ, trạng thái. Các mặt gốc (bản đồ, chỉ đường,
+xe 3D, đồng hồ, thời tiết, nhạc) vẫn dùng engine gốc.
 
-## Private configuration
-No passwords or keys in Git. Original copied secrets.h stays local and ignored. Fresh clones generate an empty local header if referenced. Both build commands also generate or reuse one local pairing in ~/esp/motohud_wifi_pairing.json; the matching private ESP access-point header and APK asset are ignored by Git. Build both sides on the same machine with the same config. Do not commit local credentials or logs, and do not send private map coordinates or keys. Preserve upstream licenses and attribution. Check for additional secrets in source before publishing.
+**Đây là port ứng viên, chưa biên dịch target/chạy trên LCD147.** Không nạp
+firmware của màn tròn WayDial lên board này. Xem `docs/KNOWN_ISSUES.md`.
 
-## Connect and navigate (preview)
-1. Build both targets, flash ESP32 and install the new APK. If only applying the boot-loop hotfix, rebuild/flash ESP32; the existing APK can stay installed.
-2. In the Android app choose Kết nối ESP → Chỉ Bluetooth (BLE). Scan/pick NAV-OSM2. The Wi-Fi AP experiment is disabled by default following a real-device crash (see docs/KNOWN_ISSUES.md); do not select Wi-Fi or automatic fallback for the hotfix.
-3. Search a location. The first result is pinned immediately; choose another using Kết quả. Tap Chỉ đường then Bắt đầu. The map can expand while keeping driving instructions visible.
-4. Use Demo and Chụp ESP32 to verify while stationary. No actual road navigation until device tests pass.
+## VS Code / Fedora
 
-The ESP32 uses real road vectors, not the phone's HD map image. See
-[WayDial reference](docs/third-party/WayDial.md) and [release gates](docs/KNOWN_ISSUES.md).
+Mở `MotoHUD.code-workspace`. Các task build không tự flash.
+Nếu chưa có Rust ESP toolchain:
 
-## Publish
-`gh auth login` on your own machine. Review source and licenses. `bash scripts/publish_github.sh` runs a limited secret/size check, stages files and asks you to type PUBLISH before committing and pushing to a new PRIVATE repo named MotoHUD. If the repo or remote already exists, stop and use normal Git workflow after checking the remote. The script does not make repository public or overwrite a remote. Verify GitHub has both android/ and firmware/.
- 
-## Development
-Read AGENTS.md. Work on feature branches, review diffs, run relevant tests, make small commits. See docs/AI_WORKFLOW.md for prompts and collaboration. 
- 
-## Cleanup
-`python3 scripts/archive_legacy.py` previews known old MotoHUD version directories. After building and testing new repo and verifying its GitHub copy, `python3 scripts/archive_legacy.py --apply` moves those old directories into ~/MotoHUD-archive, asks for confirmation, does not permanently delete. SDKs, SD maps, original ESP32_OSM_NAV, NavBridge and backups are untouched. Archive move alone does not free disk space; inspect files and use Trash later if appropriate.
+```bash
+bash scripts/setup-fedora.sh
+```
+
+Build và test:
+
+```bash
+bash scripts/dev.sh host-tests
+bash scripts/dev.sh android-build
+bash scripts/dev.sh esp-build
+```
+
+Android: `~/Downloads/WayDial-LCD147-debug.apk`. Có thể dùng JDK tại
+`~/esp/jdk21` và SDK tại `~/Android/Sdk` như dự án cũ. App dùng SDK
+34 nếu có, hoặc platform tương thích 35/36; Java 21.
+Build lấy các phụ thuộc/asset upstream theo commit cố định và kiểm Git blob hash.
+Font mở DejaVu Sans Bold được sinh tại máy build (không dùng Arial).
+Không đưa khóa OTA, ảnh, APK, firmware nhị phân hay dữ liệu bản đồ vào Git.
+
+Chỉ khi build thành công, trên bàn thử, đóng serial monitor cũ rồi:
+
+```bash
+bash scripts/dev.sh esp-upload /dev/ttyACM0
+bash scripts/dev.sh esp-monitor /dev/ttyACM0
+```
+
+Lệnh upload yêu cầu xác nhận FLASH. Bootloader và bảng phân vùng mới cần
+được nạp cùng app (không dùng PlatformIO cho nhánh Rust). Giữ vùng NVS/PHY
+theo offset cũ và không ra lệnh erase-flash; dữ liệu trong các phân vùng app/OTA
+cũ có thể bị thay. microSD không bị ghi/format.
+
+## Sử dụng
+
+1. Cài APK mới (ID `vn.waydial.app`, khác MotoHUD). Dừng MotoHUD cũ và các app
+   scanner khác trước khi ghép nối.
+2. Tìm đồng hồ trong WayDial LCD147, nhập mã 6 số trên màn.
+3. Cấp quyền GPS chính xác/BLE/thông báo; bật chạy nền nếu cần.
+4. Để có hướng rẽ/giới hạn/cảnh báo theo WayDial gốc, dùng bản Waze Mod
+   tương thích có Data API/HLP, ghép HUD Link và cấp quyền cho WayDial.
+   Không cài hoặc phân phối Waze Mod từ repository này.
+5. Bản đồ OpenFreeMap tải theo GPS. Đường xanh tự dò của upstream chỉ có dữ liệu
+   Hà Nội: với Hội An/Đà Nẵng hiện tại có bản đồ nhưng **không có đường xanh
+   dò tuyến đáng tin cậy** từ dữ liệu Hà Nội. Không giả tuyến hoặc giới hạn.
+
+Tùy chọn tải dữ liệu offline Hà Nội đúng commit và ghi công ODbL trước khi build APK:
+```bash
+python3 scripts/prepare_local.py --android --hanoi
+```
+
+App gốc là app đồng hành/cấu hình, không phải app tìm kiếm/tính đường như
+MotoHUD Kotlin. Chụp màn hình ESP32 từ điện thoại chưa được chuyển sang
+giao thức mới; cũng chưa hỗ trợ bản đồ SD của firmware cũ. Đây là khác biệt có
+chủ đích của lần port. Không sử dụng khi đang lái xe cho tới khi kiểm định.
+
+## Mã nguồn và ghi công
+
+- [Upstream README](https://github.com/trungtranchplay/waydial-source/tree/d9211cacb11d8e0f59bf99541e8723a627fef786).
+- [MIT](LICENSE) và [GHI-CONG.md](GHI-CONG.md); [điều kiện dữ liệu gốc](https://github.com/trungtranchplay/waydial-source/blob/d9211cacb11d8e0f59bf99541e8723a627fef786/GHI-CONG.md).
+- Chi tiết kỹ thuật giao thức ở `firmware/README.md` và `android/README.md`
+  của WayDial gốc; các chân màn tròn và lệnh nạp merged image trong tài liệu
+  gốc **không sử dụng cho LCD147**.

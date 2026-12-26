@@ -1,0 +1,55 @@
+{
+  "commit": "d9211cacb11d8e0f59bf99541e8723a627fef786",
+  "files": [
+    {
+      "path": "android/app/src/main/aidl/com/wazemod/api/IWazeModData.aidl",
+      "size": 375,
+      "sha": "c4eeaab3030ad08bfa30bd6d5ca459484c38a3f9"
+    },
+    {
+      "path": "android/app/src/main/aidl/com/wazemod/api/IWazeModListener.aidl",
+      "size": 158,
+      "sha": "b88ffc75ae0c598bab1fc91162cdc6f54c5a2fec"
+    },
+    {
+      "path": "android/app/src/main/assets/hanoi.wdh",
+      "size": 38878332,
+      "sha": "fed6af90671c0b86c3b638f9d1c94e20147f15c3"
+    },
+    {
+      "path": "android/app/src/main/res/drawable-nodpi/face_0.png",
+      "size": 7774,
+      "sha": "ec4dcd17766a1bdba5e3418b20e6023f3c59d5df"
+    },
+    {
+      "path": "android/app/src/main/res/drawable-nodpi/face_1.png",
+      "size": 8866,
+      "sha": "f84679afae71ed1132d652643d8c1f5f61928c56"
+    },
+    {
+      "path": "android/app/src/main/res/drawable-nodpi/face_2.png",
+      "size": 10459,
+      "sha": "772b8da6100c21101e972864979bc3bcac6ca9f6"
+    },
+    {
+      "path": "android/app/src/main/res/drawable-nodpi/face_3.png",
+      "size": 7232,
+      "sha": "0a99b314515f3e1eee85c73bca1e1f830935cea6"
+    },
+    {
+      "path": "firmware/assets/hud-signs.dat",
+      "size": 703869,
+      "sha": "f941705fa4d6e5e53313fd084481a9ac6c20be62"
+    },
+    {
+      "path": "firmware/assets/vehicle-frames.dat",
+      "size": 862932,
+      "sha": "0e1766d49fdb3fb0c0d1897725da0f0542f703a8"
+    },
+    {
+      "path": "firmware/src/hlp.rs",
+      "size": 16716,
+      "sha": "bbbd882e01d96dbc4226585daf64b3ead7b99247"
+    }
+  ]
+}

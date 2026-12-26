@@ -2,33 +2,12 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Android: Build APK + unit tests",
-      "type": "process",
+      "label": "WayDial: Setup local inputs",
+      "type": "shell",
       "command": "bash",
       "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "android-build"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated"
-      },
-      "group": {
-        "kind": "build",
-        "isDefault": true
-      }
-    },
-    {
-      "label": "Android: Install APK (ADB)",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "android-install"
+        "scripts/dev.sh",
+        "setup-local"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -40,96 +19,11 @@
       }
     },
     {
-      "label": "Android: Build and install",
-      "dependsOrder": "sequence",
-      "dependsOn": [
-        "Android: Build APK + unit tests",
-        "Android: Install APK (ADB)"
-      ],
-      "problemMatcher": []
-    },
-    {
-      "label": "ESP32: Build",
-      "type": "process",
+      "label": "WayDial: Host tests",
+      "type": "shell",
       "command": "bash",
       "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "esp-build"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [
-        "$gcc"
-      ],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated"
-      },
-      "group": "build"
-    },
-    {
-      "label": "ESP32: Upload",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "esp-upload",
-        "${input:espPort}"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [
-        "$gcc"
-      ],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated"
-      }
-    },
-    {
-      "label": "ESP32: Serial monitor",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "esp-monitor",
-        "${input:espPort}"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated"
-      }
-    },
-    {
-      "label": "ESP32: Crash log (180 s)",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "esp-demo-log",
-        "${input:espPort}"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": [],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated"
-      }
-    },
-    {
-      "label": "Tests: Baseline C++ reference",
-      "type": "process",
-      "command": "bash",
-      "args": [
-        "${workspaceFolder}/scripts/dev.sh",
+        "scripts/dev.sh",
         "host-tests"
       ],
       "options": {
@@ -142,12 +36,12 @@
       }
     },
     {
-      "label": "Setup: Generate local configuration",
-      "type": "process",
+      "label": "WayDial: Android build",
+      "type": "shell",
       "command": "bash",
       "args": [
-        "${workspaceFolder}/scripts/dev.sh",
-        "setup-local"
+        "scripts/dev.sh",
+        "android-build"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -157,14 +51,59 @@
         "reveal": "always",
         "panel": "dedicated"
       }
-    }
-  ],
-  "inputs": [
+    },
     {
-      "id": "espPort",
-      "type": "promptString",
-      "description": "ESP32 USB port",
-      "default": "/dev/ttyACM0"
+      "label": "WayDial: ESP32 build",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "scripts/dev.sh",
+        "esp-build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "WayDial: ESP32 upload (confirm)",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "scripts/dev.sh",
+        "esp-upload",
+        "/dev/ttyACM0"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "WayDial: ESP32 monitor",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "scripts/dev.sh",
+        "esp-monitor",
+        "/dev/ttyACM0"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
     }
   ]
 }
