@@ -15,5 +15,6 @@
     "**/secrets.h": true,
     "**/motohud_wifi_pair.h": true,
     "**/motohud_pair.json": true
-  }
+  },
+  "cmake.sourceDirectory": "/home/an/esp/MotoHUD/firmware"
 }
