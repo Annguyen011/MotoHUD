@@ -253,7 +253,7 @@ public final class NavigationService extends Service implements LocationListener
         }
         if (running && bluetooth != null && bluetooth.busy()) wakeLock.acquire();
         else if (wakeLock.isHeld()) wakeLock.release();
-        if (!connected || demo != null) waze.sync(false);
+        if (!wanted) waze.sync(false);
         if ((!connected || demo != null) && extras != null) extras.stop();
         main.removeCallbacks(tick);
         if (demo != null || wanted || connected) main.post(tick);
@@ -310,7 +310,8 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();
-        if (bluetooth.isReady()) { waze.sync(true); extras.tick(lastPlace()); }
+        if (running && (bluetooth.isReady() || previewActive)) waze.sync(true);
+        if (bluetooth.isReady()) extras.tick(lastPlace());
         double speed = fix == null ? Double.NaN : fix.kmh(now);
         boolean validSpeed = Double.isFinite(speed);
         // The screen prefers Waze Mod's own limit and alerts; these fill in where it has none.

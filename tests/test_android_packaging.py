@@ -19,6 +19,15 @@ class AndroidPackagingTests(unittest.TestCase):
             self.assertIsNone(new.find("uses-sdk"))
             self.assertEqual([x.attrib for x in old.findall("uses-permission")],
                              [x.attrib for x in new.findall("uses-permission")])
+            # Both package variants must preserve capability and targeted package visibility.
+            for manifest in (old,new):
+                actions = {x.get(ANDROID + "name") for x in manifest.findall("queries/intent/action")}
+                packages = {x.get(ANDROID + "name") for x in manifest.findall("queries/package")}
+                self.assertTrue({"com.wazemod.api.action.BIND",
+                                 "com.wazemod.api.action.REQUEST_ACCESS"} <= actions)
+                self.assertTrue({"com.waze", "com.chisadin.wazemod"} <= packages)
+                permissions = {x.get(ANDROID + "name") for x in manifest.findall("uses-permission")}
+                self.assertNotIn("android.permission.QUERY_ALL_PACKAGES", permissions)
             for tag in ("activity", "service"):
                 old_entries = old.findall("application/" + tag)
                 new_entries = new.findall("application/" + tag)

@@ -119,3 +119,29 @@ Review summary.txt before sharing. If a 30 s timeout persists, look for
 `service_timeout=true`, and the Android GATT status; if no such timeout is
 logged, investigate controller supervision, task starvation, or process
 lifecycle using the actual reason instead. Test BLE basic and full-map modes.
+
+## MotoHUD 0.8.3 Waze Data API discovery
+
+The reported V14+ toast was triggered by an empty service query, not by a
+measured version number. Waze Mod's documented Data API requires both the
+BIND service and REQUEST_ACCESS activity in the same package. Ordinary
+official Waze does not provide this Waze Mod API. A package name (including
+com.waze) alone does not establish which build is installed.
+
+MotoHUD queries both actions, including queries targeted at the documented
+regular and Dual package IDs (explicit visibility, no QUERY_ALL_PACKAGES).
+The selection lists only packages with both enabled/exported endpoints,
+and the diagnostic shows detected names, version names and endpoint checks.
+The permission result is distinct from a live Binder connection.
+User consent and getApiVersion >= 1 are still required; there is no fallback
+that bypasses or emulates the Waze Mod API. Preview can link without a HUD
+while MotoHUD is visible and not in demo mode. The device tab offers grant,
+reselect and disconnect controls. A rejected request does not silently discard
+a previous grant, and failed binds are rate-limited. No firmware change.
+
+Official integration: https://wazemod.io.vn/tai-lieu/lien-ket-ung-dung
+Run `bash scripts/waze-check.sh` with authorized Android USB debugging to read
+the installed providers and available actions, without modifying the phone.
+If both endpoints are absent, install/enable a compatible Waze Mod through
+its own official channels in the same Android profile; the normal Waze cannot
+be made compatible simply by changing the version check.

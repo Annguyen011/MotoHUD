@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="vn.waydial.app" android:versionCode="18" android:versionName="0.8.2-motohud">
+    package="vn.waydial.app" android:versionCode="19" android:versionName="0.8.3-motohud">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <queries>
+        <!-- Documented Waze Mod regular and Dual package IDs: visibility only. -->
+        <package android:name="com.waze" />
+        <package android:name="com.chisadin.wazemod" />
         <intent><action android:name="com.wazemod.api.action.REQUEST_ACCESS" /></intent>
         <intent><action android:name="com.wazemod.api.action.BIND" /></intent>
     </queries>

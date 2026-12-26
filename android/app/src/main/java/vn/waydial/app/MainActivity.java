@@ -48,9 +48,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private NavigationService service;
     private boolean bound, asked;
     private byte[] selected;
-    private TextView watchTitle, watchDetail, mapTitle, mapDetail;
+    private TextView watchTitle, watchDetail, mapTitle, mapDetail, wazeDetail;
     private ProgressBar progress;
-    private Button update, connect, forget, mapAction, basicBle;
+    private Button update, connect, forget, mapAction, basicBle, wazeConnect, wazeDisconnect;
     private LinearLayout devices;
     private final Button[] vehicles = new Button[3];
     private final LinearLayout[] dials = new LinearLayout[4];
@@ -162,6 +162,17 @@ public final class MainActivity extends Activity implements NavigationService.Li
             .setTitle("Quên đồng hồ này?").setMessage("Bản đồ sẽ ngừng gửi cho đến khi bạn tìm và chọn lại đồng hồ.")
             .setNegativeButton("Giữ lại", null)
             .setPositiveButton("Quên", (dialog, which) -> { if (service != null) service.bluetooth.disconnect(); }).show()));
+
+        LinearLayout source = card(page);
+        add(source, text("Nguồn chỉ đường", 18, INK, true));
+        wazeDetail = add(source, text("Chưa cấp quyền Waze Data API.", 15, MUTED, false));
+        wazeConnect = add(source, button("Kết nối Waze Mod", true, v -> {
+            if (service != null) service.waze.choose(this);
+        }));
+        wazeDisconnect = add(source, button("Ngắt liên kết Waze", false, v -> {
+            if (service != null) { service.waze.disable(); changed(); }
+        }));
+        show(wazeDisconnect,false);
 
         LinearLayout vehicle = card(page);
         add(vehicle, text("Loại xe", 18, INK, true));
@@ -324,6 +335,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         connect.setText("scanning".equals(state) ? "Đang tìm…" : known ? "Nối lại HUD" : "Tìm đồng hồ");
         basicBle.setEnabled(!updating);
         basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
+        wazeDetail.setText(service.waze.status());
+        wazeConnect.setText(service.waze.enabled() ? "Chọn / cấp quyền lại Waze Mod" : "Kết nối Waze Mod");
+        show(wazeDisconnect, service.waze.enabled());
         show(forget, known && !updating);
         for (int i = 0; i < vehicles.length; i++) {
             boolean chosen = i == service.bluetooth.vehicle();

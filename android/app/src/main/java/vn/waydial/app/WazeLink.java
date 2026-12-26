@@ -5,6 +5,9 @@ import android.os.*;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.graphics.drawable.Drawable;
 import android.util.Log;
 import android.view.View;
@@ -29,6 +32,7 @@ final class WazeLink {
     private final Handler main=new Handler(Looper.getMainLooper());
     private String pending, host;
     private Session session;
+    private long nextBindAt;
     /** Gets each accepted snapshot and the time Waze Mod made it. */
     interface Reader { void read(Bundle snapshot, long at); }
     Reader reader;
@@ -45,29 +49,95 @@ final class WazeLink {
     String fields() { return fields; }
     private void toast(String s) { Toast.makeText(context,s,Toast.LENGTH_LONG).show(); }
 
-    void choose(Activity activity) {
-        ArrayList<String> names=new ArrayList<>();
-        if (Build.VERSION.SDK_INT>=29) {
-            for (android.content.pm.ResolveInfo r : context.getPackageManager()
-                    .queryIntentServices(new Intent(ACTION+"BIND"),0)) {
-                if (r.serviceInfo!=null && r.serviceInfo.exported && !names.contains(r.serviceInfo.packageName))
-                    names.add(r.serviceInfo.packageName);
+    /** Android 11+ can filter packages. Query documented actions globally and
+     * within the two documented package IDs, whose visibility is declared. */
+    private WazeHosts discover() {
+        PackageManager pm=context.getPackageManager();
+        WazeHosts hosts=new WazeHosts();
+        for (String name : WazeHosts.KNOWN) {
+            try {
+                ApplicationInfo info=pm.getApplicationInfo(name,0);
+                String version=pm.getPackageInfo(name,0).versionName;
+                hosts.installed(name, pm.getApplicationLabel(info).toString(), version);
+            } catch (PackageManager.NameNotFoundException ignored) {}
+        }
+        discoverActions(pm, hosts, null);
+        for (String name : WazeHosts.KNOWN) discoverActions(pm, hosts, name);
+        Log.i("WayDial", "Waze discovery: " + hosts.description().replace('\n',' '));
+        return hosts;
+    }
+
+    private static void discoverActions(PackageManager pm, WazeHosts hosts, String name) {
+        Intent bind=new Intent(ACTION+"BIND");
+        Intent access=new Intent(ACTION+"REQUEST_ACCESS");
+        if (name!=null) { bind.setPackage(name); access.setPackage(name); }
+        for (ResolveInfo r : pm.queryIntentServices(bind,0)) {
+            if (r.serviceInfo!=null && r.serviceInfo.exported && r.serviceInfo.enabled
+                    && r.serviceInfo.applicationInfo.enabled) {
+                hosts.binding(r.serviceInfo.packageName);
+                describeHost(pm, hosts, r.serviceInfo.packageName);
             }
         }
+        for (ResolveInfo r : pm.queryIntentActivities(access,0)) {
+            if (r.activityInfo!=null && r.activityInfo.exported && r.activityInfo.enabled
+                    && r.activityInfo.applicationInfo.enabled) {
+                hosts.permissionActivity(r.activityInfo.packageName);
+                describeHost(pm, hosts, r.activityInfo.packageName);
+            }
+        }
+    }
+
+    private static void describeHost(PackageManager pm, WazeHosts hosts, String name) {
+        try {
+            hosts.installed(name, pm.getApplicationLabel(pm.getApplicationInfo(name,0)).toString(),
+                pm.getPackageInfo(name,0).versionName);
+        } catch (PackageManager.NameNotFoundException ignored) {}
+    }
+
+    void choose(Activity activity) {
+        WazeHosts hosts=discover();
+        ArrayList<String> names=hosts.compatible();
         if (names.isEmpty()) {
-            toast("Chưa tìm thấy Waze Mod V14 trở lên trên máy này.");
+            new AlertDialog.Builder(activity).setTitle("Chưa có Waze Data API")
+                .setMessage(hosts.description()+"\n\nMotoHUD cần Waze Mod V14+ có Data API. "
+                    +"Waze từ CH Play hoặc bản Mod không cung cấp API sẽ không liên kết được. "
+                    +"Kiểm tra Waze Mod đã bật và cùng hồ sơ Android với MotoHUD.")
+                .setNeutralButton("Tìm lại",(dialog,which)->choose(activity))
+                .setPositiveButton("Hướng dẫn",(dialog,which)-> {
+                    try {
+                        activity.startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://wazemod.io.vn/tai-lieu/lien-ket-ung-dung")));
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        toast("Xem wazemod.io.vn/tai-lieu/lien-ket-ung-dung");
+                    }
+                })
+                .setNegativeButton("Đóng",null).show();
             return;
         }
+        if (names.size()==1) { requestAccess(activity,names.get(0)); return; }
         new AlertDialog.Builder(activity).setTitle("Chọn Waze Mod đang dùng")
-            .setAdapter(logos(activity,names), (dialog,which)->{
-                pending=names.get(which);
-                try {
-                    activity.startActivityForResult(new Intent(ACTION+"REQUEST_ACCESS").setPackage(pending),REQUEST);
-                } catch (ActivityNotFoundException | SecurityException e) {
-                    pending=null;
-                    toast("Không mở được yêu cầu cấp quyền của Waze Mod.");
-                }
-            }).setNegativeButton("Hủy",null).show();
+            .setAdapter(logos(activity,names), (dialog,which)->requestAccess(activity,names.get(which)))
+            .setNegativeButton("Hủy",null).show();
+    }
+
+    private void requestAccess(Activity activity, String name) {
+        pending=name;
+        try {
+            activity.startActivityForResult(new Intent(ACTION+"REQUEST_ACCESS").setPackage(name),REQUEST);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            pending=null;
+            Log.w("WayDial", "Waze permission activity unavailable: " + name,e);
+            toast("Không mở được yêu cầu cấp quyền Waze Mod. Hãy mở Waze Mod rồi thử lại.");
+        }
+    }
+
+    /** Permission and a living Binder session are different states. */
+    String status() {
+        if (host==null) return "Chưa cấp quyền Waze Data API.";
+        if (session==null) return "Đã cấp quyền · chờ MotoHUD hoạt động.";
+        if (session.api==null) return "Đã cấp quyền · đang chờ dịch vụ Waze Mod.";
+        return fresh(SystemClock.elapsedRealtime()) ? "Data API đã kết nối · đang nhận dữ liệu Waze Mod."
+            : "Data API đã kết nối · mở Waze Mod và bắt đầu chỉ đường.";
     }
 
     /** Each app by its logo and name; the package name only tells two of the same name apart. */
@@ -100,15 +170,23 @@ final class WazeLink {
     }
 
     void result(boolean ok) {
-        host=ok ? pending : null;
+        String selected=pending;
         pending=null;
+        if (!ok || selected==null) {
+            toast("Chưa cấp quyền Data API. Bạn có thể thử lại.");
+            return;
+        }
+        sync(false);
+        host=selected;
+        nextBindAt=0;
         context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putString(HOST,host).apply();
-        if (host!=null) toast("Đã kết nối Waze Mod.");
+        toast("Đã cấp quyền Waze Mod. Đang chờ kết nối Data API.");
     }
 
     void disable() {
         context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().remove(HOST).apply();
         host=pending=null;
+        nextBindAt=0;
         sync(false);
     }
     void sync(boolean riding) {
@@ -118,6 +196,7 @@ final class WazeLink {
             clear();
             if (old!=null) old.close();
         } else if (session==null) {
+            if (SystemClock.elapsedRealtime()<nextBindAt) return;
             session=new Session();
             try {
                 session.bound=context.bindService(new Intent(ACTION+"BIND").setPackage(host),
@@ -194,7 +273,9 @@ final class WazeLink {
             if (session!=this) return;
             try {
                 api=IWazeModData.Stub.asInterface(binder);
-                if (api.getApiVersion()<1) { fail("version", null); return; }
+                int apiVersion=api.getApiVersion();
+                Log.i("WayDial", "Waze Data API version=" + apiVersion);
+                if (apiVersion<1) { fail("version", null); return; }
                 lastRequest=SystemClock.elapsedRealtime();
                 accept(api.getSnapshot());
                 api.registerListener(listener);
@@ -206,18 +287,21 @@ final class WazeLink {
         }
         public void onNullBinding(ComponentName name) { fail("null binding", null); }
         // Waze Mod was updated or restarted: bind again at the next tick, the permission stands.
-        public void onBindingDied(ComponentName name) { if (session==this) sync(false); }
+        public void onBindingDied(ComponentName name) { retry("binding died", null); }
         /** Waze Mod was starting or closing: bind again at the next tick, the permission stands. */
         void retry(String step, Exception error) {
             Log.w("WayDial", "Waze link retry: " + step, error);
-            if (session==this) sync(false);
+            if (session==this) {
+                nextBindAt=SystemClock.elapsedRealtime()+2500;
+                sync(false);
+            }
         }
         /** Waze Mod said no: only the user can allow it again. */
         void fail(String step, Exception error) {
             Log.w("WayDial", "Waze link refused: " + step, error);
             if (session==this) {
                 disable();
-                toast("Waze Mod đã ngắt quyền. Mở WayDial để kết nối lại.");
+                toast("Waze Mod đã ngắt quyền. Mở MotoHUD để cấp quyền lại.");
             }
         }
         void close() {
