@@ -7,5 +7,5 @@
 - Do not invent route, GPS, alert, limit or claim hardware tests that have not run.
 - Do not erase NVS, format SD, auto-flash/upload, force-push, or reset phones as a routine recovery.
 - Preserve MIT/attribution; local assets must match pinned hashes. Never commit secrets, keys, binaries, caches or raw personal GPS traces.
-- New tasks: use scripts/dev.sh host-tests, android-build, esp-build. User must confirm esp-upload.
+- New tasks: use scripts/dev.sh host-tests, android-build, esp-build. The user explicitly requested non-interactive esp-upload. Running that command manually is confirmation; agents must still never physically upload without an explicit user request. Do not restore the FLASH prompt or auto-upload on build.
 - Update docs/KNOWN_ISSUES.md and tests; distinguish source/host tests from actual board testing.

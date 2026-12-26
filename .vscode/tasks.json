@@ -87,7 +87,7 @@
       }
     },
     {
-      "label": "WayDial: ESP32 upload (confirm)",
+      "label": "WayDial: ESP32 upload",
       "type": "shell",
       "command": "bash",
       "args": [

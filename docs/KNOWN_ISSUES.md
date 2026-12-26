@@ -213,3 +213,21 @@ test scenes, not real GPS. All six Python packaging/config tests and three Java 
 in the editing environment (Java compiler invoked via its JDK module). Rust/ESP-IDF,
 the Android SDK and the actual ESP32 hardware were not available there. Device
 rendering, frame rate, and end-to-end BLE still need verification on the LCD147.
+
+
+## USB development workflow (explicit upload, Waze Mod installation)
+
+On the user's request, the explicit esp-upload command now starts without a
+second type-FLASH prompt. It still rejects an absent/busy serial port or missing
+ELF/bootloader, uses the existing ESP32-S3 upload options, does not erase NVS or
+microSD, and is never invoked by esp-build. The VS Code task remains a separate
+manually selected command. Agents must not flash hardware without authorization.
+
+waze-install accepts a user-selected local APK, requires a USB-authorized ADB
+device, uses install -r (not uninstall/erase/downgrade), and checks both Data API
+endpoints on that same handset. It does not fetch, bundle, re-sign or modify
+Waze Mod. V14+ with Data API on Android 10+ is required; choose a DUAL build
+compatible with the phone to preserve official Waze. User authorization inside
+Waze Mod and HUD Link setup are still manual. A successful APK install is not
+proof of Data API compatibility. This workflow has been tested with mock ADB
+and espflash, not real hardware.

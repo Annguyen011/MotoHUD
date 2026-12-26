@@ -50,7 +50,7 @@ bash scripts/dev.sh esp-upload /dev/ttyACM0
 bash scripts/dev.sh esp-monitor /dev/ttyACM0
 ```
 
-Lệnh upload yêu cầu xác nhận FLASH. Bootloader và bảng phân vùng mới cần
+Lệnh upload chủ động nạp ngay, không yêu cầu nhập FLASH. Build riêng không tự nạp. Bootloader và bảng phân vùng mới cần
 được nạp cùng app (không dùng PlatformIO cho nhánh Rust). Giữ vùng NVS/PHY
 theo offset cũ và không ra lệnh erase-flash; dữ liệu trong các phân vùng app/OTA
 cũ có thể bị thay. microSD không bị ghi/format.
@@ -63,7 +63,16 @@ cũ có thể bị thay. microSD không bị ghi/format.
 3. Cấp quyền GPS chính xác/BLE/thông báo; bật chạy nền nếu cần.
 4. Để có hướng rẽ/giới hạn/cảnh báo theo WayDial gốc, dùng bản Waze Mod
    tương thích có Data API/HLP, ghép HUD Link và cấp quyền cho WayDial.
-   Không cài hoặc phân phối Waze Mod từ repository này.
+   Repository không phân phối APK Waze Mod. Tải APK V14+ tương thích từ
+   https://wazemod.io.vn/ (ưu tiên DUAL để giữ nguyên Waze gốc). Có thể
+   dùng USB debugging và ADB để cài file đã tải rồi kiểm tra Data API:
+
+   ```bash
+   bash scripts/dev.sh waze-install "$HOME/Downloads/WazeMod.apk"
+   bash scripts/dev.sh waze-check
+   ```
+
+   Không tự gỡ app khác hoặc bỏ qua kiểm tra chữ ký nếu Android từ chối.
 5. Bản đồ OpenFreeMap tải theo GPS. Đường xanh tự dò của upstream chỉ có dữ liệu
    Hà Nội: với Hội An/Đà Nẵng hiện tại có bản đồ nhưng **không có đường xanh
    dò tuyến đáng tin cậy** từ dữ liệu Hà Nội. Không giả tuyến hoặc giới hạn.

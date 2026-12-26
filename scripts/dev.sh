@@ -24,6 +24,23 @@ case "${1:-}" in
   android-install)
     [[ -f android/WayDial-LCD147-debug.apk ]] || { echo "Build the app first."; exit 1; }
     adb install -r android/WayDial-LCD147-debug.apk ;;
+  waze-install)
+    apk="${2:-}"
+    [[ -n "$apk" && -f "$apk" && "$apk" == *.apk ]] || {
+        echo "Use: bash scripts/dev.sh waze-install /absolute/path/to/WazeMod.apk"
+        echo "Choose a trusted V14+ APK yourself; this script does not download or replace any other app."
+        exit 2
+    }
+    command -v adb >/dev/null || { echo "ADB missing."; exit 1; }
+    if ! adb -d get-state | grep -qx device; then
+        echo "Connect one Android phone by USB, enable USB debugging and authorize this computer."
+        adb devices
+        exit 1
+    fi
+    serial=$(adb -d get-serialno)
+    adb -d install -r "$apk"
+    ANDROID_SERIAL="$serial" bash scripts/waze-check.sh ;;
+  waze-check) bash scripts/waze-check.sh ;;
   esp-build) bash firmware/build-ble.sh ;;
   host-tests)
     bash scripts/test-host.sh
@@ -36,12 +53,11 @@ case "${1:-}" in
     [[ -s firmware/.build/last-elf ]] || { echo "Build the new firmware first."; exit 1; }
     elf=$(cat firmware/.build/last-elf)
     [[ -f "$elf" && -f "$(dirname "$elf")/bootloader.bin" ]] || { echo "Build output missing."; exit 1; }
-    echo "This replaces the firmware/partition layout; NVS and microSD are not erased."
-    read -r -p "Type FLASH to continue: " confirm
-    [[ "$confirm" == FLASH ]] || { echo "Cancelled."; exit 1; }
+    # The explicit esp-upload command is the user's confirmation. Build does not flash.
+    echo "Uploading firmware/partition layout to $PORT (NVS and microSD are not erased)."
     espflash flash --skip-update-check --port "$PORT" --chip esp32s3 --flash-size 16mb --flash-mode dio --flash-freq 80mhz \
         --partition-table firmware/partitions.csv --target-app-partition app0 \
         --bootloader "$(dirname "$elf")/bootloader.bin" "$elf" ;;
   esp-monitor) port_free; espflash monitor --port "$PORT" --baud 115200 ;;
-  *) echo "Use: scripts/dev.sh setup-local|android-build|android-build-gradle|android-install|host-tests|esp-build|esp-upload|esp-monitor"; exit 2 ;;
+  *) echo "Use: scripts/dev.sh setup-local|android-build|android-build-gradle|android-install|waze-install|waze-check|host-tests|esp-build|esp-upload|esp-monitor"; exit 2 ;;
 esac
