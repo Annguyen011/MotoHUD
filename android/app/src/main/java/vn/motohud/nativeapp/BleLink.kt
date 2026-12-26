@@ -38,7 +38,9 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
     private var selectedAddress:String?=null
     private var closeUntil=0L
     private var lastAutoRecoverAt=0L
-    private val seenAt=HashMap<String,Long>()
+    private data class Advertisement(val device:BluetoothDevice,val rssi:Int,val seenAt:Long)
+    private val advertisements=HashMap<String,Advertisement>()
+    private var targetAdvertisement:Advertisement?=null
     private var connecting=false
     private var discovering=false
     private var generation=0
@@ -53,7 +55,6 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         android.util.Log.i("MotoHUD_BLE",message)
     }
     fun diagnostics():String=history.joinToString("\n").ifBlank{"Chưa kết nối lần nào"}
-    private val scanTargets=HashMap<String,BluetoothDevice>()
     private var target:BluetoothDevice?=null
     private val prefs=context.getSharedPreferences("motohud_ble",Context.MODE_PRIVATE)
     val lastAddress:String get()=prefs.getString("lastAddress","").orEmpty()
@@ -85,7 +86,7 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         if(a==null || !a.isEnabled){status("Hãy bật Bluetooth");finished("Hãy bật Bluetooth");return}
         val sc=a.bluetoothLeScanner
         if(sc==null){finished("Bluetooth scanner chưa sẵn sàng");return}
-        scanTargets.clear();seenAt.clear()
+        advertisements.clear()
         val found=LinkedHashMap<String,BleCandidate>()
         val token=++generation
         var lastEmit=0L
@@ -99,17 +100,21 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         val cb=object:ScanCallback(){
             override fun onScanResult(type:Int,r:ScanResult){main.post{
                 if(token!=generation || !scanning || !r.isConnectable)return@post
+                val observedAt=r.timestampNanos/1_000_000L
+                if(!LinkStrategy.fresh(SystemClock.elapsedRealtime()-observedAt))return@post
                 val address=r.device.address
                 val name=r.scanRecord?.deviceName ?: runCatching{r.device.name}.getOrNull() ?: "Thiết bị BLE"
                 val nav=name.contains("NAV-OSM",true)||name.contains("NAVMAP",true)||
                     r.scanRecord?.serviceUuids?.any{it.uuid==SERVICE}==true||address.equals(lastAddress,true)
                 if(found.size>=100 && address !in found && !nav)return@post
-                scanTargets[address]=r.device;seenAt[address]=SystemClock.elapsedRealtime()
+                advertisements[address]=Advertisement(r.device,r.rssi,observedAt)
                 found[address]=BleCandidate(name,address,r.rssi,nav)
                 val now=SystemClock.elapsedRealtime()
                 if(now-lastEmit>=400){lastEmit=now;emit()}
             }}
-            override fun onScanFailed(errorCode:Int){main.post{finish("Quét BLE lỗi $errorCode")}}
+            override fun onScanFailed(errorCode:Int){main.post{
+                finish(if(errorCode==6)"Android giới hạn tần suất quét • đợi 30 giây"else"Quét BLE lỗi $errorCode")
+            }}
         }
         scanner=sc;scanCallback=cb;scanning=true;pickerScanning=true;status("Đang quét thiết bị BLE…")
         try{
@@ -130,19 +135,23 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         disconnect(false)
         val a=adapter
         if(a==null || !a.isEnabled){status("Hãy bật Bluetooth");return}
-        val chosen=address?:lastAddress.takeIf{BluetoothAdapter.checkBluetoothAddress(it)}
+        val chosen=(address?:lastAddress.takeIf{BluetoothAdapter.checkBluetoothAddress(it)})
+            ?.uppercase(java.util.Locale.US)
         if(chosen==null || !BluetoothAdapter.checkBluetoothAddress(chosen)){
             status("Hãy quét và chọn ESP32");return
         }
         selectedAddress=chosen;attempts=0;skipMtu=false;connecting=true
         lastAutoRecoverAt=0L
         val token=++generation
-        if(SystemClock.elapsedRealtime()-(seenAt[chosen]?:-100000L)<8000 && scanTargets[chosen]!=null){
-            target=scanTargets[chosen]
-            status("Đã chọn ESP32 • $chosen")
-            scheduleAttempt(token,500)
+        val observed=advertisements[chosen]
+        advertisements.clear()
+        status("Đã chọn ESP32 • $chosen")
+        if(observed!=null && LinkStrategy.fresh(SystemClock.elapsedRealtime()-observed.seenAt)){
+            target=observed.device;targetAdvertisement=observed
+            record("Quảng bá trực tiếp từ danh sách • RSSI ${observed.rssi} dBm")
+            scheduleAttempt(token,LinkStrategy.SCAN_SETTLE_MS)
         }else{
-            target=a.getRemoteDevice(chosen)
+            // Never dial a MAC from Android's cache without a live advertisement.
             scanForTarget(token)
         }
     }
@@ -169,35 +178,29 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         val a=adapter
         if(a==null || !a.isEnabled){fail("Bluetooth đã tắt");return}
         stopScan()
+        targetAdvertisement=null
         val sc=a.bluetoothLeScanner
         fun missing(message:String){
             if(token!=generation || !connecting)return
-            stopScan()
-            val d=target?:runCatching{a.getRemoteDevice(address)}.getOrNull()
-            val state=systemState(d)
-            record("$message • Android GATT=$state")
-            // One direct attempt if entered manually, or a bounded autoConnect
-            // wait after a failed direct link. Never spin an endless blind retry.
-            if(d==null){fail("Không có thiết bị BLE");return}
-            if(attempts==1 && state!="CONNECTED"){
-                record("Bỏ qua lần trực tiếp thứ hai vì thiếu quảng bá mới; chờ Android tự kết nối")
-                attempts=2
-            }
-            target=d;scheduleAttempt(token,600)
+            record("$message • Android GATT=${systemState(target)}")
+            fail("$message • hãy quét lại ESP32")
         }
         if(sc==null){missing("Scanner chưa sẵn sàng");return}
         val cb=object:ScanCallback(){
             override fun onScanResult(type:Int,r:ScanResult){main.post{
                 if(token!=generation || !scanning || pickerScanning || !connecting || scanCallback!==this)return@post
                 if(!r.isConnectable || !r.device.address.equals(address,true))return@post
-                target=r.device;scanTargets[address]=r.device
-                seenAt[address]=SystemClock.elapsedRealtime()
+                val observedAt=r.timestampNanos/1_000_000L
+                if(!LinkStrategy.fresh(SystemClock.elapsedRealtime()-observedAt))return@post
+                val observed=Advertisement(r.device,r.rssi,observedAt)
+                target=r.device;targetAdvertisement=observed
                 stopScan()
                 status("ESP32 đang quảng bá • RSSI ${r.rssi} dBm")
-                scheduleAttempt(token,600)
+                scheduleAttempt(token,LinkStrategy.SCAN_SETTLE_MS)
             }}
             override fun onScanFailed(errorCode:Int){main.post{
-                if(token==generation&&scanning&&!pickerScanning&&scanCallback===this)missing("Quét lại lỗi $errorCode")
+                if(token==generation&&scanning&&!pickerScanning&&scanCallback===this)
+                    missing(if(errorCode==6)"Android giới hạn tần suất quét • đợi 30 giây"else"Quét lại lỗi $errorCode")
             }}
         }
         scanner=sc;scanCallback=cb;scanning=true;pickerScanning=false
@@ -238,19 +241,27 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
     }
     private fun startAttempt(token:Int){
         if(token!=generation || !connecting || gatt!=null)return
-        val device=target?:run{fail("Không tìm thấy thiết bị");return}
+        val observed=targetAdvertisement
+        val age=observed?.let{SystemClock.elapsedRealtime()-it.seenAt}
+        if(observed==null || age==null || !LinkStrategy.fresh(age)){
+            scanForTarget(token)
+            return
+        }
+        val device=observed.device
+        targetAdvertisement=null // an advertisement authorizes only one attempt
         attempts++
         mtuSession.reset();discovering=false;verified=false;probing=false
         val strategy=LinkStrategy.forAttempt(attempts)
         status("${strategy.title} · $attempts/3")
-        record("MAC=${device.address} • Android GATT=${systemState(device)}")
+        record("MAC=${device.address} • RSSI=${observed.rssi} dBm • ADV age=${age}ms • Android GATT=${systemState(device)}")
         try{
-            gatt=when(strategy){
-                LinkStrategy.DIRECT->device.connectGatt(context,false,events,BluetoothDevice.TRANSPORT_LE)
-                LinkStrategy.COMPAT->device.connectGatt(context,false,events,BluetoothDevice.TRANSPORT_LE,
+            // Direct LE initiation only, on the chosen PHY. autoConnect is a
+            // background request, not a reliable deadline-based foreground retry.
+            gatt=if(strategy.explicit1M)
+                device.connectGatt(context,false,events,BluetoothDevice.TRANSPORT_LE,
                     BluetoothDevice.PHY_LE_1M_MASK,main)
-                LinkStrategy.AUTO->device.connectGatt(context,true,events,BluetoothDevice.TRANSPORT_LE)
-            }
+            else device.connectGatt(context,false,events,BluetoothDevice.TRANSPORT_LE)
+            record("connectGatt returned ${if(gatt==null)"null"else"client"}")
             if(gatt==null){retry("GATT trả về null");return}
         }catch(e:Exception){retry("GATT: ${e.message}");return}
         armPhase("GATT",strategy.timeout)
@@ -264,11 +275,12 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         if(shot!=null)finishShot(Result.failure(IllegalStateException("BLE đã ngắt")),false)
         val old=gatt;gatt=null
         if(old!=null){
-            // Android needs time to cancel the HCI initiation before another
-            // GATT client starts. Old callbacks are ignored by object identity.
-            closeUntil=SystemClock.elapsedRealtime()+1900
-            try{old.disconnect()}catch(_:Exception){}
-            main.postDelayed({try{old.close()}catch(_:Exception){}},800)
+            // Release the app's GATT client even when Android never supplied
+            // a connection callback. Do not leave an old client alive while
+            // a new scan/connection is underway. Late callbacks are ignored.
+            try{old.disconnect()}catch(e:Exception){record("GATT disconnect: ${e.javaClass.simpleName}")}
+            try{old.close();record("GATT client đã đóng")}catch(e:Exception){record("GATT close: ${e.javaClass.simpleName}")}
+            closeUntil=SystemClock.elapsedRealtime()+LinkStrategy.CLOSE_SETTLE_MS
         }
     }
     private fun retry(reason:String){
@@ -278,11 +290,12 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         }
         closeGatt()
         val token=generation
-        status("$reason • đang làm mới đường kết nối")
+        val delay=LinkStrategy.retryDelay(attempts)
+        status("$reason • thử lại sau ${delay/1000} giây")
         main.postDelayed({
             if(token==generation && connecting && foreground && gatt==null)
                 scanForTarget(token)
-        },2500)
+        },delay)
     }
     private fun discover(g:BluetoothGatt) {
         if(g!==gatt || discovering)return
@@ -520,11 +533,11 @@ class BleLink(private val context:Context,private val update:(String,Boolean)->U
         status("$message • tự kết nối lại ESP đã chọn")
         main.postDelayed({
             if(token==generation && connecting && foreground)scanForTarget(token)
-        },2500)
+        },LinkStrategy.CLOSE_SETTLE_MS)
     }
     private fun fail(s:String){disconnect(false);status(s)}
     fun disconnect(notify:Boolean=true){
-        generation++;connecting=false;stopScan();closeGatt();target=null;selectedAddress=null
+        generation++;connecting=false;stopScan();closeGatt();target=null;targetAdvertisement=null;selectedAddress=null
         if(notify)status("Chưa kết nối")
     }
 }
