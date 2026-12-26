@@ -56,23 +56,27 @@ impl Portrait {
             }
         }
         if state.update != Update::Idle || state.passkey.is_some() || state.lighting {
-            self.label("WAYDIAL",28,&FONT_10X20,WHITE);
+            self.label("MOTOHUD",28,&FONT_10X20,WHITE);
             self.label("LCD147",288,&FONT_8X13_BOLD,MUTED);
             return;
         }
         let nav=state.navigation.unwrap_or_default();
         if nav.has(GUIDANCE){
-            self.label(nav.maneuver.label(),20,&FONT_8X13_BOLD,ACTIVE);
+            if nav.has(DEMO) {
+                self.label(&format!("DEMO {}",nav.maneuver.label()),20,&FONT_8X13_BOLD,ACTIVE);
+            } else {
+                self.label(nav.maneuver.label(),20,&FONT_8X13_BOLD,ACTIVE);
+            }
             let dist=if nav.meters>=1000 { format!("{:.1} km",nav.meters as f32/1000.0) } else { format!("{} m",nav.meters) };
             self.label(&dist,47,&FONT_10X20,WHITE);
         }else{
-            self.label("WAYDIAL",23,&FONT_10X20,WHITE);
+            self.label("MOTOHUD",23,&FONT_10X20,WHITE);
             self.label(if state.waydial {"MAP LINK"} else if state.connected {"BLE LINK"} else {"CHO KET NOI"},49,&FONT_8X13_BOLD,if state.connected {ACTIVE}else{MUTED});
         }
         if nav.has(SPEED) {
             self.label(&format!("{} km/h",(u32::from(nav.speed_tenths)+5)/10),269,&FONT_10X20,WHITE);
         } else { self.label("-- km/h",269,&FONT_10X20,MUTED); }
-        let status=if nav.has(DEMO) {"DEMO - KHONG GPS".to_string()} else if nav.has(LIMIT) && nav.speed_limit>0 {format!("GIOI HAN {} km/h",nav.speed_limit)} else if state.waydial {"OSM / WAYDIAL".to_string()} else if state.connected {"BLE DA KET NOI".to_string()} else {"MO APP WAYDIAL".to_string()};
+        let status=if nav.has(DEMO) {"DEMO - KHONG GPS".to_string()} else if nav.has(LIMIT) && nav.speed_limit>0 {format!("GIOI HAN {} km/h",nav.speed_limit)} else if state.waydial {"OSM / MOTOHUD".to_string()} else if state.connected {"BLE DA KET NOI".to_string()} else {"MO APP MOTOHUD".to_string()};
         self.label(&status,299,&FONT_6X10,MUTED);
     }
 }

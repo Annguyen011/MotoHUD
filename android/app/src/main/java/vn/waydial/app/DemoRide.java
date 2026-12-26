@@ -1,0 +1,51 @@
+package vn.waydial.app;
+
+/** Fictional closed test course, never passed to any location/network provider. */
+final class DemoRide {
+    static final float[][] COURSE = DemoTrack.COURSE;
+    static final NavEngine.Point CENTER = new NavEngine.Point(0,0);
+    private static final double DEG_PER_METER = 180.0 / (Math.PI * 6378137);
+    private final NavEngine.Route route;
+    private final long start;
+    final MapPatch patch;
+
+    DemoRide(long now, int id) {
+        start = now;
+        double[][] coordinates = new double[COURSE.length][2];
+        for (int i=0;i<COURSE.length;i++) {
+            coordinates[i][0] = (224-COURSE[i][1])*DEG_PER_METER;
+            coordinates[i][1] = (COURSE[i][0]-224)*DEG_PER_METER;
+        }
+        route = new NavEngine.Route(coordinates);
+        patch = MapPatch.demo(id, CENTER, COURSE);
+    }
+
+    static final class Frame {
+        final NavEngine.Frame place;
+        final short[] shape;
+        final int maneuver, meters, speedTenths;
+        final boolean done;
+        Frame(NavEngine.Frame place, short[] shape, int maneuver, int meters, int speedTenths, boolean done) {
+            this.place=place; this.shape=shape; this.maneuver=maneuver; this.meters=meters;
+            this.speedTenths=speedTenths; this.done=done;
+        }
+    }
+
+    Frame at(long now) {
+        long elapsed = Math.max(0, now-start);
+        double along = DemoTrack.along(elapsed, route.meters);
+        NavEngine.Frame place = route.frame(along);
+        boolean arrived = along >= route.meters-1;
+        int turn=0, meters=0;
+        if (arrived) turn=4;
+        else for (int i=1;i<route.cumulative.length;i++) {
+            if (route.cumulative[i] > along) {
+                meters=(int)Math.ceil(route.cumulative[i]-along);
+                turn=DemoTrack.turnAt(i);
+                break;
+            }
+        }
+        return new Frame(place, route.shape(along, place), turn, meters, arrived?0:324,
+            DemoTrack.done(elapsed,route.meters));
+    }
+}

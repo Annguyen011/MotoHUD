@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 final class NavPacket {
-    static final int SIZE = 20;
+    static final int SIZE = 20, DEMO = 8;
     // Road alert flags and sign detail identifiers understood by the ESP32.
     static final int ALERT_CAMERA = 1, ALERT_HAZARD = 2;
 
@@ -34,6 +34,13 @@ final class NavPacket {
         byte[] joined = java.util.Arrays.copyOf(packet, from + pose.length);
         System.arraycopy(pose, 0, joined, from, pose.length);
         return joined;
+    }
+
+    static byte[] demo(byte[] packet) {
+        // A copy protects queued real navigation packets from being relabelled.
+        byte[] labelled = packet.clone();
+        labelled[1] |= DEMO;
+        return labelled;
     }
 
     static byte[] encode(int session, int sequence, boolean guidance, int maneuver, int meters,

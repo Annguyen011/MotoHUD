@@ -8,12 +8,20 @@ public final class NavPacketTest {
         ByteBuffer b=ByteBuffer.wrap(base).order(ByteOrder.LITTLE_ENDIAN);
         require(base.length==20 && (base[1]&255)==131 && base[2]==2 && base[3]==60);
         require(b.getInt(12)==261 && b.getShort(16)==540);
+        byte[] demo=NavPacket.demo(base);
+        require((demo[1]&255)==139 && (base[1]&255)==131);
+        require(NavPacket.withShape(demo,new short[]{0,0,40,100})[1]==demo[1]);
         byte[] shape=NavPacket.withShape(base,new short[]{0,0,40,100});
         require(shape.length==29 && shape[20]==2);
         require(NavPacket.withSign(base,1,100,23)==base);
         require(NavPacket.withSign(base,1,100,247).length==25);
         byte[] noGps=NavPacket.encode(1,2,false,0,0,-1,0,0);
         require(noGps[1]==0);
+        require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);
+        require(DemoTrack.along(-5,476)==0);
+        require(DemoTrack.along(1000,476)==9);
+        require(DemoTrack.along(99999,476)==476);
+        require(!DemoTrack.done(1000,476) && DemoTrack.done(99999,476));
         System.out.println("WayDial upstream navigation wire tests PASS");
     }
 }

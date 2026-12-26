@@ -1,0 +1,101 @@
+package vn.waydial.app;
+
+import android.content.Context;
+import android.graphics.*;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+import java.io.IOException;
+
+/** Original, lightweight native map preview from the same patch sent to the HUD. */
+final class MapPreview extends View {
+    private static final int[] PALETTE = {
+        0xffedf2ef,0xffcce7d5,0xffaddbe4,0xffd8ddd8,0xfffcfcfa,0xffffffff,
+        0xfff8fbfa,0xfff7dc9f,0xffbbc6c2,0xffbec9c4,0xffe4eae6,0xffe4eae6,
+        0xffedf2ef,0xffedf2ef,0xffedf2ef,0xffedf2ef
+    };
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final ScaleGestureDetector scaleDetector;
+    private MapPatch patch;
+    private Bitmap bitmap;
+    private NavEngine.Frame frame;
+    private short[] route;
+    private boolean demo;
+    private float zoom=1, shiftX, shiftY, downX, downY;
+    MapPreview(Context c) {
+        super(c);
+        setContentDescription("Bản đồ MotoHUD, chụm hai ngón để thu phóng");
+        scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(ScaleGestureDetector d) {
+                zoomBy(d.getScaleFactor()); return true;
+            }
+        });
+    }
+    void show(MapPatch next, NavEngine.Frame place, short[] path, boolean demo) {
+        this.demo=demo; this.frame=place; this.route=path;
+        if (next!=patch) {
+            patch=next;
+            if (bitmap!=null) bitmap.recycle();
+            bitmap=null;
+            if (next!=null) try { bitmap=next.preview(PALETTE); } catch (IOException ignored) {}
+            recenter();
+        }
+        invalidate();
+    }
+    void recenter(){ zoom=1; shiftX=shiftY=0; invalidate(); }
+    void zoomBy(float f){ zoom=Math.max(.8f,Math.min(3.5f,zoom*f)); invalidate(); }
+    private float dp(float n){ return n*getResources().getDisplayMetrics().density; }
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        canvas.drawColor(PALETTE[0]);
+        float w=getWidth(), h=getHeight();
+        if (bitmap==null || patch==null) {
+            paint.setColor(0xffd9e5df); paint.setStrokeWidth(dp(1));
+            for(float i=0;i<w;i+=dp(28)) canvas.drawLine(i,0,i,h,paint);
+            for(float i=0;i<h;i+=dp(28)) canvas.drawLine(0,i,w,i,paint);
+            paint.setColor(0xff48615a);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(dp(14));
+            canvas.drawText("Đang chờ bản đồ GPS",w/2,h/2,paint);
+            return;
+        }
+        float scale=Math.max(w,h)/MapPatch.SIZE*zoom;
+        float[] p=frame==null?new float[]{224,224}:patch.pixel(frame.origin);
+        float left=w/2-p[0]*scale+shiftX, top=h*.62f-p[1]*scale+shiftY;
+        if (demo) {left=w/2-224*scale+shiftX;top=h/2-224*scale+shiftY;}
+        canvas.save();
+        canvas.translate(left,top); canvas.scale(scale,scale);
+        canvas.drawBitmap(bitmap,0,0,paint);
+        if (frame!=null && route!=null && route.length>=4) {
+            Path line=new Path();
+            double cs=Math.cos(frame.heading), sn=Math.sin(frame.heading);
+            for(int i=0;i<route.length;i+=2){
+                double right=route[i]/2.0, forward=route[i+1]/2.0;
+                float x=p[0]+(float)(right*cs+forward*sn), y=p[1]-(float)(forward*cs-right*sn);
+                if(i==0)line.moveTo(x,y);else line.lineTo(x,y);
+            }
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setColor(0xfff8fffc);paint.setStrokeWidth(dp(10)/scale);canvas.drawPath(line,paint);
+            paint.setColor(0xff007d80);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        if (frame!=null) {
+            canvas.save();canvas.translate(p[0],p[1]);canvas.rotate((float)Math.toDegrees(frame.heading));
+            float r=dp(14)/scale;paint.setColor(Color.WHITE);canvas.drawCircle(0,0,r,paint);
+            paint.setColor(0xff006e78);
+            Path arrow=new Path();arrow.moveTo(0,-r*.82f);arrow.lineTo(r*.62f,r*.64f);
+            arrow.lineTo(0,r*.32f);arrow.lineTo(-r*.62f,r*.64f);arrow.close();
+            canvas.drawPath(arrow,paint);canvas.restore();
+        }
+        canvas.restore();
+    }
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        scaleDetector.onTouchEvent(e);
+        if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();return true;}
+        if(e.getActionMasked()==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && !scaleDetector.isInProgress()){
+            float cap=Math.max(getWidth(),getHeight());
+            shiftX=Math.max(-cap,Math.min(cap,shiftX+e.getX()-downX));
+            shiftY=Math.max(-cap,Math.min(cap,shiftY+e.getY()-downY));
+            downX=e.getX();downY=e.getY();invalidate();
+        }
+        return true;
+    }
+}

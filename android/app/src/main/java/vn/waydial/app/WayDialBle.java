@@ -338,11 +338,17 @@ final class WayDialBle {
 
     void publish(boolean guidance, int maneuver, int meters, int speedTenths, int speedLimit, int roadAlerts,
                  short[] shape, NavEngine.Frame frame, int sign, int signMeters) {
+        publish(false, guidance, maneuver, meters, speedTenths, speedLimit, roadAlerts, shape, frame, sign, signMeters);
+    }
+
+    void publish(boolean demo, boolean guidance, int maneuver, int meters, int speedTenths, int speedLimit,
+                 int roadAlerts, short[] shape, NavEngine.Frame frame, int sign, int signMeters) {
         if (!active || !isReady()) return;
         // Older firmware drops the whole packet, turn included, when byte 3 or the sign flags are set.
         if (!roadSigns) speedLimit = roadAlerts = 0;
         byte[] packet = NavPacket.encode(session, ++sequence, guidance, maneuver, meters, speedTenths,
             speedLimit, roadAlerts);
+        if (demo) packet = NavPacket.demo(packet);
         // Older firmware rejects anything longer than 20 bytes.
         if (routeShape && guidance) packet = NavPacket.withShape(packet, shape);
         if (shownMap != null && frame != null) packet = NavPacket.withPose(packet, shownMap.pose(frame));
@@ -451,6 +457,12 @@ final class WayDialBle {
     }
 
     /** Sends a map patch between navigation packets, which always go first. */
+    void discardMap() {
+        latestMap = null;
+        shownMap = null;
+        mapChunk = 0;
+    }
+
     void sendMap(MapPatch patch) {
         latestMap = patch;
         mapChunk = 0;

@@ -88,7 +88,7 @@ impl Settings {
             .map(|(_, id, label)| json!({"value": id, "label": label}))
             .collect();
         [
-            json!({"v": 1, "t": "cfg_begin", "rev": revision, "count": 1, "title": "WayDial"}),
+            json!({"v": 1, "t": "cfg_begin", "rev": revision, "count": 1, "title": "MotoHUD"}),
             json!({"v": 1, "t": "cfg_item", "rev": revision, "id": "view", "kind": "selection",
                 "label": "Giao diện", "value": self.view.id(), "options": options}),
             json!({"v": 1, "t": "cfg_end", "rev": revision}),

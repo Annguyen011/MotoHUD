@@ -222,11 +222,11 @@ fn paint_state(
         canvas.pixels.fill(BG);
         ring(canvas, CENTER, CENTER, 117, PANEL);
         let brand = if phone {
-            "WAYDIAL"
+            "MOTOHUD"
         } else if demo {
-            "WAYDIAL  DEMO"
+            "MOTOHUD DEMO"
         } else {
-            "WAYDIAL"
+            "MOTOHUD"
         };
         label(canvas, brand, CENTER, 23, 1, WHITE);
     }
@@ -308,7 +308,7 @@ fn paint_state(
             let subtitle = if state.connected {
                 "BLUETOOTH DA KET NOI"
             } else {
-                "WAZE HUD / WAYDIAL"
+                "WAZE / MOTOHUD"
             };
             label(canvas, subtitle, CENTER, 135, 1, MUTED);
         }
@@ -317,7 +317,7 @@ fn paint_state(
         rounded(canvas, (80, 16, 80, 15), BG);
         label(
             canvas,
-            if phone { "WAYDIAL" } else { "DEMO" },
+            if phone { "MOTOHUD" } else { "DEMO" },
             CENTER,
             19,
             1,

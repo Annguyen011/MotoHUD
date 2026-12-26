@@ -7,5 +7,5 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 java_dir="${MOTOHUD_JAVA_HOME:-${JAVA_HOME:-$HOME/esp/jdk21}}"
 if [[ -x "$java_dir/bin/javac" ]]; then export PATH="$java_dir/bin:$PATH"; fi
-javac -d "$tmp" android/app/src/main/java/vn/waydial/app/NavPacket.java tests/NavPacketTest.java
+javac -d "$tmp" android/app/src/main/java/vn/waydial/app/NavPacket.java android/app/src/main/java/vn/waydial/app/DemoTrack.java tests/NavPacketTest.java
 java -cp "$tmp" vn.waydial.app.NavPacketTest

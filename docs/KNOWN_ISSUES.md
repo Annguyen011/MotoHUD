@@ -33,3 +33,26 @@ and target runtime still need confirmation. The separate Gradle APK
 permissions, not a verified fix for an unknown installation error. The new
 host-side manifest/ZIP checks can run without the Android SDK; Gradle APK
 compilation and installation must be verified on the user's system.
+
+## MotoHUD 0.8 dashboard / demo candidate
+
+The user confirmed BLE pairing and ESP32 boot on the LCD147 (photos and
+serial log); no reset for about 166 seconds. Touch still needs hardware
+debugging (AXS5106L no response); the new UI does not depend on touch.
+
+MotoHUD now offers a front-page phone map, based on the same 448-pixel
+OpenFreeMap/OSM patch used by the ESP32. It is a local-area map with
+pinch/drag/recenter; not a full map-search/routing engine or a copy of Google
+Maps. Real route geometry is subject to the previously documented data limits.
+
+Demo is a fictional fixed course, with explicitly flagged wire packets. It
+does not use GPS or submit its synthetic position to any service. The app
+stops simulation on exit/background and the firmware temporarily prioritizes
+the demo map, hiding Waze overlays. No real speed limit or camera alerts are
+invented. OTA remains signed and opt-in, in a collapsed maintenance section.
+No radio UUID, BLE pairing identity, installed Android package ID or signing
+key is changed. Device may still advertise as WayDial S3 for compatibility.
+
+The brand, dashboard and demo source are not yet target-built or tested on a
+phone here; run host tests and both target builds before flashing. APK
+manifest checks now print diagnostic output, including aapt2 key spelling.

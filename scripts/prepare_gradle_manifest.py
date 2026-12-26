@@ -22,7 +22,7 @@ def prepare(source: Path, destination: Path) -> None:
     application = root.find("application")
     if application is None:
         raise ValueError("Manifest has no application")
-    application.set(ANDROID + "label", "WayDial LCD147 Gradle")
+    application.set(ANDROID + "label", "MotoHUD")
     for child in application.iter():
         if child.tag not in {"activity", "service", "receiver", "provider", "activity-alias"}:
             continue

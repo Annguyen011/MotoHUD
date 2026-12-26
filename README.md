@@ -105,3 +105,18 @@ qua `WAYDIAL_GRADLE_WRAPPER`. Bản Gradle chưa được build target trong
 môi trường trợ lý; cần kiểm tra trên Fedora và điện thoại. Nếu không cài được,
 lấy mã lỗi bằng `adb install -r ~/Downloads/WayDial-LCD147-Gradle-debug.apk`;
 không tắt Play Protect hoặc bỏ qua cảnh báo an toàn.
+
+## MotoHUD 0.8 — Bản đồ & Demo
+
+Tên hiển thị mới: MotoHUD (giữ ghi công WayDial / MIT và giữ nguyên package
+ID của từng bản để cập nhật; thiết bị BLE vẫn có thể mang tên WayDial S3).
+Trên app, chọn Bản đồ → Chạy demo để xem tuyến hư cấu; kết nối HUD để gửi
+bản đồ, tốc độ và hướng rẽ mẫu. Demo dừng khi thoát app hoặc hết tuyến.
+Cập nhật firmware là tùy chọn trong Thiết bị → Bảo trì; không có tự tải OTA.
+
+Bản SDK: `bash scripts/dev.sh android-build` → `~/Downloads/MotoHUD-debug.apk`.
+Bản Gradle: `bash scripts/dev.sh android-build-gradle` → `~/Downloads/MotoHUD-Gradle-debug.apk`.
+Dùng bản trùng gói đang cài để nâng cấp (SDK: vn.waydial.app; Gradle:
+vn.motohud.waydial). Hai package không điều khiển BLE đồng thời.
+Nạp firmware mới bằng quy trình xác nhận USB hiện có để HUD được đổi tên
+và ưu tiên màn hình bản đồ trong phiên demo; chữ ký OTA vẫn được giữ.

@@ -7,6 +7,8 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.util.zip.InflaterInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.zip.Deflater;
@@ -88,6 +90,78 @@ final class MapPatch {
             finally { deflater.end(); }
             return new MapPatch(id, center, bytes.toByteArray());
         } finally { bitmap.recycle(); }
+    }
+
+    /** Local synthetic map for explicit demo only. All roads & positions are fictional. */
+    static MapPatch demo(int id, NavEngine.Point center, float[][] route) {
+        Bitmap bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        try {
+            bitmap.eraseColor(Color.rgb(MapTile.LAND, 0, 0));
+            Canvas c = new Canvas(bitmap);
+            Paint p = new Paint();
+            p.setColor(Color.rgb(MapTile.GREEN, 0, 0));
+            c.drawRoundRect(18, 25, 100, 157, 10, 10, p);
+            c.drawRect(274, 279, 418, 399, p);
+            p.setColor(Color.rgb(MapTile.WATER, 0, 0));
+            c.drawRect(410, 0, SIZE, SIZE, p);
+            p.setColor(Color.rgb(MapTile.BUILDING, 0, 0));
+            for (int y = 32; y < 410; y += 48) for (int x = 30; x < 385; x += 45)
+                if (!(x < 100 && y < 160) && !(x > 274 && y > 279))
+                    c.drawRect(x, y, x + 24, y + 20, p);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(Color.rgb(MapTile.ROAD_EDGE, 0, 0));
+            p.setStrokeWidth(13);
+            for (int y : new int[]{116, 212, 260, 368})
+                c.drawLine(0, y, 410, y, p);
+            for (int x : new int[]{128, 248, 352})
+                c.drawLine(x, 0, x, 448, p);
+            p.setColor(Color.rgb(MapTile.MINOR, 0, 0));
+            p.setStrokeWidth(10);
+            for (int y : new int[]{116, 212, 260, 368})
+                c.drawLine(0, y, 410, y, p);
+            for (int x : new int[]{128, 248, 352})
+                c.drawLine(x, 0, x, 448, p);
+            p.setColor(Color.rgb(MapTile.MAJOR, 0, 0));
+            p.setStrokeWidth(12);
+            for (int i = 1; i < route.length; i++)
+                c.drawLine(route[i-1][0], route[i-1][1], route[i][0], route[i][1], p);
+            return pack(id, center, bitmap);
+        } catch (IOException ex) { throw new IllegalStateException(ex); }
+        finally { bitmap.recycle(); }
+    }
+
+    private static MapPatch pack(int id, NavEngine.Point center, Bitmap bitmap) throws IOException {
+        int[] pixels = new int[SIZE * SIZE];
+        bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE);
+        byte[] packed = new byte[pixels.length / 2];
+        for (int i = 0; i < packed.length; i++)
+            packed[i] = (byte) (Color.red(pixels[2*i]) << 4 | Color.red(pixels[2*i+1]));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Deflater deflater = new Deflater(Deflater.BEST_SPEED);
+        try (DeflaterOutputStream stream = new DeflaterOutputStream(bytes, deflater)) { stream.write(packed); }
+        finally { deflater.end(); }
+        return new MapPatch(id, center, bytes.toByteArray());
+    }
+
+    Bitmap preview(int[] palette) throws IOException {
+        int[] pixels = new int[SIZE * SIZE];
+        try (InflaterInputStream in = new InflaterInputStream(new ByteArrayInputStream(data))) {
+            for (int i = 0; i < pixels.length; i += 2) {
+                int value = in.read();
+                if (value < 0) throw new IOException("Short map");
+                pixels[i] = palette[value >>> 4];
+                pixels[i+1] = palette[value & 15];
+            }
+            if (in.read() != -1) throw new IOException("Oversized map");
+        }
+        return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888);
+    }
+
+    float[] pixel(NavEngine.Point point) {
+        double scale = pixelsPerTile(center.lat);
+        return new float[]{(float)(SIZE / 2.0 + (tileX(point.lon) - tileX(center.lon)) * scale),
+            (float)(SIZE / 2.0 + (tileY(point.lat) - tileY(center.lat)) * scale)};
     }
 
     /** Faint lines fixed to the ground, so land without any map data still visibly moves past. */

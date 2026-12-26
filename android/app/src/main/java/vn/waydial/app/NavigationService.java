@@ -73,6 +73,57 @@ public final class NavigationService extends Service implements LocationListener
     private int lineTurn, lineMeters;
     private long lineAt;
     private volatile String diagnostic = "waiting";
+    private boolean previewActive;
+    private DemoRide demo;
+    private MapPatch liveMap;
+    private NavEngine.Frame previewFrame;
+    private short[] previewShape;
+    private int previewTurn, previewMeters, previewSpeed = -1;
+    private boolean previewGuidance;
+    private String previewArea = "";
+    private int demoSerial;
+    boolean demoActive() { return demo != null; }
+    MapPatch previewMap() { return demo != null ? demo.patch : liveMap; }
+    NavEngine.Frame previewFrame() { return previewFrame; }
+    short[] previewShape() { return previewShape; }
+    int previewTurn() { return previewTurn; }
+    int previewMeters() { return previewMeters; }
+    int previewSpeed() { return previewSpeed; }
+    boolean previewGuidance() { return previewGuidance; }
+    String previewArea() { return previewArea; }
+
+    void previewActive(boolean value) {
+        previewActive = value;
+        if (!value && demo != null) stopDemo();
+        else follow();
+    }
+
+    void startDemo() {
+        if (demo != null || "updating".equals(screen.optString("state"))) return;
+        long now = SystemClock.elapsedRealtime();
+        demo = new DemoRide(now, (liveMap == null ? 123 : liveMap.id + 128) + demoSerial++);
+        DemoRide.Frame initial = demo.at(now);
+        previewFrame = initial.place; previewShape = initial.shape;
+        previewTurn = initial.maneuver; previewMeters = initial.meters;
+        previewSpeed = initial.speedTenths; previewGuidance = true; previewArea = "Tuyến thử nghiệm";
+        bluetooth.discardMap();
+        bluetooth.clearScreen();
+        bluetooth.sendMap(demo.patch);
+        waze.sync(false);
+        follow();
+    }
+
+    void stopDemo() {
+        if (demo == null) return;
+        demo = null;
+        previewFrame = null; previewShape = null; previewSpeed = -1;
+        previewGuidance = false; previewArea = "";
+        bluetooth.clearScreen();
+        bluetooth.discardMap();
+        if (liveMap != null) bluetooth.sendMap(liveMap);
+        follow();
+        changed();
+    }
 
     static void run(android.content.Context context) {
         context.startForegroundService(new Intent(context, NavigationService.class).setAction(RUN));
@@ -81,7 +132,7 @@ public final class NavigationService extends Service implements LocationListener
     @Override public void onCreate() {
         super.onCreate();
         waze.restore();
-        waze.reader = (snapshot, at) -> { if (running) watch.read(snapshot, at, bluetooth.vehicle()); };
+        waze.reader = (snapshot, at) -> { if (running && demo == null) watch.read(snapshot, at, bluetooth.vehicle()); };
         // Left behind by 0.7.0, whose warnings buzzed the wrist.
         getSystemService(NotificationManager.class).deleteNotificationChannel("waydial_wrist");
         locator = getSystemService(LocationManager.class);
@@ -93,7 +144,11 @@ public final class NavigationService extends Service implements LocationListener
             changed();
         });
         extras = new Extras(this, bluetooth);
-        map = new MapSource(this, bluetooth::sendMap);
+        map = new MapSource(this, patch -> {
+            liveMap = patch;
+            if (demo == null) bluetooth.sendMap(patch);
+            changed();
+        });
         try (android.content.res.AssetFileDescriptor file = getAssets().openFd("hanoi.wdh");
              java.io.FileInputStream input = file.createInputStream()) {
             offlineRoad = new OfflineRoad(input.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
@@ -109,6 +164,7 @@ public final class NavigationService extends Service implements LocationListener
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) {
             running = false;
+            stopDemo();
             bluetooth.clearScreen();
             // Let the empty packet leave before the connection closes.
             main.postDelayed(() -> { if (!running) halt(); }, 400);
@@ -156,9 +212,9 @@ public final class NavigationService extends Service implements LocationListener
         Intent stop = new Intent(this, NavigationService.class).setAction(STOP);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_directions)
-            .setContentTitle(locating ? "WayDial chạy ngầm" : "Bản đồ đồng hồ đang tạm dừng")
+            .setContentTitle(locating ? "MotoHUD chạy ngầm" : "Bản đồ đồng hồ đang tạm dừng")
             .setContentText(locating ? "Tự gửi bản đồ khi đồng hồ kết nối. GPS chỉ bật lúc đó."
-                : "Chạm để mở WayDial và bật lại bản đồ.")
+                : "Chạm để mở MotoHUD và bật lại bản đồ.")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, options))
             .addAction(new Notification.Action.Builder(null, "Dừng",
                 PendingIntent.getService(this, 1, stop, options)).build())
@@ -180,7 +236,8 @@ public final class NavigationService extends Service implements LocationListener
 
     /** Matches GPS, the Waze link and the wake lock to whether the screen is connected. */
     private void follow() {
-        boolean wanted = running && bluetooth != null && bluetooth.isReady();
+        boolean connected = running && bluetooth != null && bluetooth.isReady();
+        boolean wanted = running && (connected || previewActive) && demo == null;
         if (wanted && !listening && locating) {
             try {
                 locator.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
@@ -196,10 +253,10 @@ public final class NavigationService extends Service implements LocationListener
         }
         if (running && bluetooth != null && bluetooth.busy()) wakeLock.acquire();
         else if (wakeLock.isHeld()) wakeLock.release();
-        if (!wanted) waze.sync(false);
-        if (!wanted && extras != null) extras.stop();
+        if (!connected || demo != null) waze.sync(false);
+        if ((!connected || demo != null) && extras != null) extras.stop();
         main.removeCallbacks(tick);
-        if (wanted) main.post(tick);
+        if (demo != null || wanted || connected) main.post(tick);
     }
 
     /** Good enough for the weather, also indoors. */
@@ -237,9 +294,23 @@ public final class NavigationService extends Service implements LocationListener
 
     private void heartbeat() {
         long now = SystemClock.elapsedRealtime();
+        if (demo != null) {
+            DemoRide.Frame sample = demo.at(now);
+            if (sample.done || !previewActive || "updating".equals(screen.optString("state"))) {
+                stopDemo();
+                return;
+            }
+            previewFrame = sample.place; previewShape = sample.shape;
+            previewTurn = sample.maneuver; previewMeters = sample.meters;
+            previewSpeed = sample.speedTenths; previewGuidance = true; previewArea = "Tuyến thử nghiệm";
+            bluetooth.publish(true, true, sample.maneuver, sample.meters, sample.speedTenths, 0, 0,
+                sample.shape, sample.place, 0, 0);
+            changed();
+            main.postDelayed(tick, TICK_MS);
+            return;
+        }
         if (fix != null && !fix.fresh(now)) lostFix();
-        waze.sync(true);
-        extras.tick(lastPlace());
+        if (bluetooth.isReady()) { waze.sync(true); extras.tick(lastPlace()); }
         double speed = fix == null ? Double.NaN : fix.kmh(now);
         boolean validSpeed = Double.isFinite(speed);
         // The screen prefers Waze Mod's own limit and alerts; these fill in where it has none.
@@ -278,7 +349,14 @@ public final class NavigationService extends Service implements LocationListener
                 frame = place;
             }
         }
-        if (place != null && bluetooth.showsMap()) map.update(place);
+        if (place != null && (previewActive || bluetooth.showsMap())) map.update(place);
+        previewFrame = place;
+        previewShape = shape;
+        previewTurn = dialTurn(wazeTurn, meters);
+        previewMeters = meters;
+        previewSpeed = validSpeed ? (int)Math.round(speed*10) : -1;
+        previewGuidance = wazeTurn != 0;
+        previewArea = place == null ? "" : Places.near(place.origin.lat, place.origin.lon);
         bluetooth.publish(wazeTurn != 0, dialTurn(wazeTurn, meters), meters,
             validSpeed ? (int) Math.round(speed * 10) : -1, limit, alerts,
             shape, place, sign == null ? 0 : sign.signType(), sign == null ? 0 : sign.meters);
@@ -330,6 +408,8 @@ public final class NavigationService extends Service implements LocationListener
 
     @Override public void onDestroy() {
         running = false;
+        previewActive = false;
+        demo = null;
         listener = null;
         follow();
         main.removeCallbacksAndMessages(null);

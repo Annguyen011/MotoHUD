@@ -44,12 +44,17 @@ done
 [[ -n "$BUILD_TOOLS" ]] || { echo "Android build-tools apksigner/aapt2 missing"; exit 1; }
 "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
 BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK")"
-grep -q "^package: name='vn.motohud.waydial'" <<< "$BADGING"
-grep -q "^sdkVersion:'26'" <<< "$BADGING"
-grep -q "^targetSdkVersion:'34'" <<< "$BADGING"
-grep -q "^launchable-activity: name='vn.waydial.app.MainActivity'" <<< "$BADGING"
-printf '%s\n' "$BADGING" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:)'
+printf '%s\n' "$BADGING"
+grep -Eq "^package: name='vn.motohud.waydial'" <<< "$BADGING" || { echo "Unexpected application ID"; exit 1; }
+grep -Eq "^(sdkVersion|minSdkVersion):[[:space:]]*'26'" <<< "$BADGING" || { echo "Unexpected min SDK"; exit 1; }
+grep -Eq "^targetSdkVersion:[[:space:]]*'34'" <<< "$BADGING" || { echo "Unexpected target SDK"; exit 1; }
+# Check the merged manifest for the launcher even if aapt2 omits its badging line.
+if ! grep -Eq "^launchable-activity: name='vn.waydial.app.MainActivity'" <<< "$BADGING"; then
+    "$BUILD_TOOLS/aapt2" dump xmltree "$APK" --file AndroidManifest.xml | grep -F 'vn.waydial.app.MainActivity' || {
+        echo "Launcher activity missing"; exit 1;
+    }
+fi
 mkdir -p "$HOME/Downloads"
-cp "$APK" "$HOME/Downloads/WayDial-LCD147-Gradle-debug.apk"
-sha256sum "$HOME/Downloads/WayDial-LCD147-Gradle-debug.apk"
-ls -lh "$HOME/Downloads/WayDial-LCD147-Gradle-debug.apk"
+cp "$APK" "$HOME/Downloads/MotoHUD-Gradle-debug.apk"
+sha256sum "$HOME/Downloads/MotoHUD-Gradle-debug.apk"
+ls -lh "$HOME/Downloads/MotoHUD-Gradle-debug.apk"

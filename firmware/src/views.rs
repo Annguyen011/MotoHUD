@@ -71,7 +71,7 @@ pub fn paint_map(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, map
 /// Tells the rider why the map is gone: the phone has closed WayDial.
 pub(crate) fn paint_no_map(c: &mut Framebuffer, y: i32) {
     card(c, (77, y - 8), (163, y + 8), PANEL);
-    text::centered(c, Face::Small, "Mở WayDial", MIDDLE, y, WHITE);
+    text::centered(c, Face::Small, "Mở MotoHUD", MIDDLE, y, WHITE);
 }
 
 /// A small sign with its distance, on a plate over the map.
@@ -213,9 +213,9 @@ pub fn paint_waiting(c: &mut Framebuffer, connected: bool) {
     c.pixels.fill(BLACK);
     turn_arrow(c, 1, 0, 120.0, 78.0, 30.0);
     let (title, detail) = if connected {
-        ("Đang chờ dữ liệu", "Mở Waze Mod trên điện thoại")
+        ("Đang chờ dữ liệu", "Mở MotoHUD trên điện thoại")
     } else {
-        ("Chưa kết nối", "Bật Bluetooth và mở Waze Mod")
+        ("Chưa kết nối", "Bật Bluetooth và mở MotoHUD")
     };
     text::centered(c, Face::Medium, title, MIDDLE, 136, WHITE);
     text::centered(c, Face::Small, detail, MIDDLE, 160, MUTED);
