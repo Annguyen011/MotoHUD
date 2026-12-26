@@ -133,13 +133,13 @@ class RoadMap(context: Context): FrameLayout(context) {
                 style.addSource(GeoJsonSource("moto-destination",emptyFeatures()))
                 style.addSource(GeoJsonSource("moto-search",emptyFeatures()))
                 style.addLayer(LineLayer("moto-route-border","moto-route").withProperties(
-                    lineColor(Color.rgb(20,52,105)),lineWidth(10f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+                    lineColor(if(dark)Color.rgb(6,48,88) else Color.rgb(32,82,154)),lineWidth(9.5f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
                 style.addLayer(LineLayer("moto-route-main","moto-route").withProperties(
-                    lineColor(Color.rgb(37,112,255)),lineWidth(6.5f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+                    lineColor(if(dark)Color.rgb(66,207,255) else Color.rgb(31,112,244)),lineWidth(6.5f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
                 style.addLayer(CircleLayer("moto-search-pins","moto-search").withProperties(
                     circleColor(Color.rgb(224,93,50)),circleRadius(5.5f),circleStrokeWidth(2f),circleStrokeColor(Color.WHITE)))
                 style.addLayer(CircleLayer("moto-destination-pin","moto-destination").withProperties(
-                    circleColor(Color.rgb(225,91,57)),circleRadius(9f),circleStrokeWidth(3f),circleStrokeColor(Color.WHITE)))
+                    circleColor(Color.rgb(215,78,51)),circleRadius(10f),circleStrokeWidth(3f),circleStrokeColor(Color.WHITE)))
                 style.addLayer(CircleLayer("moto-position-halo","moto-location").withProperties(
                     circleColor(Color.rgb(37,112,255)),circleRadius(17f),circleOpacity(.20f)))
                 style.addLayer(CircleLayer("moto-position-dot","moto-location").withProperties(

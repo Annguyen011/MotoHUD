@@ -31,7 +31,7 @@ internal object TransferPolicy {
         1->150L;2->300L;3->600L;4->1000L;5->1500L;else->null
     }
     // Preserve forward selection, but avoid fragmented large map scenes.
-    fun roadLimit(maxFrame:Int)=((maxFrame-14)/9).coerceIn(0,80)
+    fun roadLimit(maxFrame:Int)=((maxFrame-14)/9).coerceIn(0,160)
     // At default ATT MTU a drive frame needs two writes even without a path.
     // Larger MTU: use a single ATT write for the complete atomic drive frame.
     fun driveBudget(maxFrame:Int)=if(maxFrame<31)maxFrame*2 else maxFrame

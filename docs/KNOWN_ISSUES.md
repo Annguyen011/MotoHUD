@@ -1,18 +1,52 @@
-# Open issues at import
-These are user-reported symptoms, NOT verified fixed.
+# Known issues and release gates
 
 ## BLE / GATT busy
-On Android 13, scanner finds NAV-OSM2, connection state CONNECTED, service discovery OK, MTU 247 confirmed. Then Android API returns 201 write request busy, even for a 7-byte clock/test frame. Earlier failures also occurred at GATT connect and MTU timeout. Fedora Bleak connected in previous tests. Don't assume radio hardware is broken or cured. Inspect BleLink.kt and firmware/src/ble/ble_nav.cpp, add bounded instrumentation and review ordering/callback state. Collect Android log and ESP32 serial log for exact attempt. Demo reset needs serial panic/backtrace; never guess the cause.
+Android 13 scanner previously found NAV-OSM2, connected, discovered services
+and confirmed MTU 247, but returned write error 201 even for a 7-byte test
+frame. Fedora Bleak and nRF Connect sometimes worked. The root cause has
+not been proven. DualLink now offers authenticated local Wi-Fi as an
+alternative; it does not claim to repair Android's Bluetooth stack.
+Keep BLE as a low-power option; use Wi-Fi direct if BLE cannot transmit.
+The existing BLE address and UUIDs are retained. No phone reset required
+for normal retry/fallback.
 
-## v4 DualLink experiment not installed
-`prepare_dev.sh` returned:
-```
-ERROR: Cannot locate disabled-WiFi configuration; do not overwrite custom WiFi setup
-```
-The patch preflight stopped. The existing real firmware is the baseline; no blind replacement. Next feature branch can implement alternative local Wi-Fi after inspecting actual startup, Wi-Fi mode, BLE co-existence, ownership, PSRAM, and parser, retaining legacy SD/Wi-Fi behavior. Use private local credentials only. No reset phone requirement.
+## DualLink implementation
+The previously distributed v4 patch failed before installation because a
+startup anchor was not present. The current implementation edits actual
+repository files. Build APK and firmware together with the same private
+pairing config. AP starts after roughly 12 s if BLE has no recent writes.
+The phone may have to approve Android's local network request. Mobile
+data or another usable default internet network is needed for online map
+and route services. Some OEMs may route traffic differently; test on the
+target phone. The Wi-Fi task has additional RAM and power cost. AP is
+not a replacement for Internet and is not a hotspot router.
 
 ## Map / UI
-Reports: ESP32 viewport doesn't match phone; detail appears only nearby; poor readability, stutter, or earlier reset after zoom. Keep actual route geometry, coordinate/heading tests and lookahead. Physical LCD has 172×320 pixels; don't promise HD. Keep native font/contrast and avoid unnecessary SD tile reads.
+Real road geometry is still vector-only on ESP32, not a phone screenshot.
+A local Wi-Fi scene can contain up to 160 road segments (BLE MTU 247:
+25 segments). Current GPS and actual upcoming route points drive the
+tile/segment prioritization. Two-pass road casings and a high-contrast
+route retain the original portrait design. Missing or stale coverage
+is explicitly shown. Dense areas can still exceed the segment budget;
+buildings, water, parks and street labels are not rasterized on ESP32
+in this branch. The physical 172×320 LCD cannot display phone resolution.
+MapLibre on Android remains a GPU vector map, with direct pin/camera search
+and a map expansion control. Online route/search providers are prototypes,
+not guaranteed commercial navigation or motorcycle routing services.
 
-## Verification
-Build Android and ESP32 on Fedora. Then test BLE scan/connection/write, no route, demo, true GPS, repeated reconnect, screenshot, zoom and crash logging. Do not test while driving.
+## Release verification (not yet performed on device)
+- Build Android (including JUnit) and ESP32 with the pinned toolchains.
+- Test BLE scan/connect/write and bounded retry. Select Wi-Fi direct; then
+  test automatic fallback following a BLE failure. Check phone Internet,
+  reconnect, one active transport, no NVS erase, and screenshot on both.
+- Test route and road coverage 900 m, 400 m, 100 m before real turns and
+  during demo. Verify current position, direction, route and destination.
+- Test >10 minutes with serial logging, measure FPS, free internal heap,
+  stack high-water mark, and check resets including screenshot and zoom.
+- Test search/pins, app lifecycle, offline SD mode, day/night, and errors.
+- Do not test while driving. Collect panic/backtrace if ESP32 resets.
+
+Host tests in this branch include actual TCP framing and Wi-Fi session code
+with mocks; they do NOT exercise the radio, screen, or hardware. Kotlin tests
+are included and must be run on Fedora; the local review environment lacks
+the Android SDK and PlatformIO toolchain.

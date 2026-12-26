@@ -43,7 +43,7 @@ fun simplifyRoad(points:List<LocalPoint>,epsilon:Double=2.8):List<LocalPoint>{
     }
     return points.filterIndexed{i,_->keep[i]}
 }
-fun selectRoads(roads:List<RoadEdge>,limit:Int,heading:Double=0.0):List<RoadEdge> {
+fun selectRoads(roads:List<RoadEdge>,limit:Int,heading:Double=0.0,lookahead:List<LocalPoint> = emptyList()):List<RoadEdge> {
     // Deduplicate carriageways/layer casing duplicates to reduce BLE load.
     fun key(v:RoadEdge):String{
         val a="${(v.x1/4.0).roundToInt()},${(v.y1/4.0).roundToInt()}"
@@ -58,31 +58,44 @@ fun selectRoads(roads:List<RoadEdge>,limit:Int,heading:Double=0.0):List<RoadEdge
         val t=if(den==0.0)0.0 else (((x-v.x1)*dx+(y-v.y1)*dy)/den).coerceIn(0.0,1.0)
         return hypot(v.x1+t*dx-x,v.y1+t*dy-y)
     }
-    val cap=limit.coerceIn(0,80)
+    val cap=limit.coerceIn(0,160)
     if(cap==0)return emptyList()
     val unique=roads.sortedByDescending{it.kind}.distinctBy{key(it)}
     // Reserve seats for upcoming junctions, not just the 80 nearest segments.
     // No points are manufactured; each selected edge is from an actual tile.
     val selected=LinkedHashSet<RoadEdge>()
-    fun selectAt(meters:Double,n:Int){
+    fun selectAt(point:LocalPoint,n:Int){
         if(n<=0)return
-        val x=aheadX*meters;val y=aheadY*meters
+        val x=point.x;val y=point.y
         val candidates=unique.asSequence().filter{it !in selected}.map{
             it to (distance(it,x,y)-if(it.kind==2)20.0 else 0.0)
         }.sortedBy{it.second}.take(n).map{it.first}.toList()
         selected.addAll(candidates)
     }
-    val near=(cap*.40).roundToInt()
-    val mid=(cap*.35).roundToInt()
-    selectAt(30.0,near);selectAt(400.0,mid)
-    selectAt(850.0,cap-selected.size)
+    val targets=if(lookahead.isNotEmpty())lookahead.take(4)
+        else listOf(30.0, 300.0, 600.0, 900.0).map{LocalPoint(aheadX*it,aheadY*it)}
+    selectAt(LocalPoint(0.0,0.0),(cap*.30).roundToInt())
+    for((i,target) in targets.withIndex()){
+        val n=(cap-selected.size)/(targets.size-i)
+        selectAt(target,n)
+    }
+    if(selected.size<cap)selectAt(LocalPoint(0.0,0.0),cap-selected.size)
     return selected.take(cap)
+}
+/** Sample the real upcoming route by along-route distance, not a straight ray.
+ * Constant number of binary searches even on a long route. */
+fun routeLookahead(anchor:Geo,route:Route,along:Double):List<LocalPoint>{
+    val cl=cos(Math.toRadians(anchor.lat)).coerceAtLeast(.01)
+    return listOf(180.0,420.0,700.0,950.0).map{
+        val p=pointAtDistance(route,along+it)
+        LocalPoint(((p.lon-anchor.lon+540)%360-180)*111320*cl,(p.lat-anchor.lat)*110540)
+    }.distinct()
 }
 object RoadSceneWire {
     // 0x0C: anchor lat/lon E7, count, N*(two local meter endpoints + class).
-    fun segmentLimit(maxFrame:Int)=((maxFrame-14)/9).coerceIn(0,80)
+    fun segmentLimit(maxFrame:Int)=((maxFrame-14)/9).coerceIn(0,160)
     fun encode(anchor:Geo,edges:List<RoadEdge>):ByteArray{
-        val n=edges.size.coerceAtMost(80)
+        val n=edges.size.coerceAtMost(160)
         val b=ByteBuffer.allocate(9+9*n).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt((anchor.lat*1e7).roundToInt());b.putInt((anchor.lon*1e7).roundToInt())
         b.put(n.toByte())

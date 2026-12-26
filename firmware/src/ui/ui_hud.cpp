@@ -655,7 +655,7 @@ static void motoRoutePreview(LGFX_Sprite &s, const NavPos *p, uint16_t bg, uint1
         x=(float)(cx+(east*co-north*si)*scale);
         y=(float)(cy-(north*co+east*si)*scale);
     };
-    MotoRoadScene scene;
+    static MotoRoadScene scene;
     bool have=navRoadSceneCopy(scene);
     if(have){
         double e=(scene.lonE7/1e7-p->lon)*111320.0*cl;
@@ -903,24 +903,27 @@ static void driveMap(LGFX_Sprite &s,const NavPos &p,const NavManeuver &m,const N
     const double a=p.hdg*rad,co=cos(a),si=sin(a),cl=cos(p.lat*rad);
     // Stable scale changes only across useful distance ranges.
     const double scale=driveZoom(m.valid,m.dist,millis());
-    const uint16_t minor=s.color565(84,111,126),major=s.color565(237,183,86);
+    const uint16_t minor=s.color565(124,153,169),major=s.color565(255,195,92);
     const uint16_t routeEdge=s.color565(16,89,154);
     auto project=[&](double e,double n,float &x,float &y){
         x=cx+(e*co-n*si)*scale;y=cy-(n*co+e*si)*scale;
     };
-    MotoRoadScene scene;bool have=navRoadSceneCopy(scene);
+    static MotoRoadScene scene;bool have=navRoadSceneCopy(scene);
     if(have){
-        double e=(scene.lonE7/1e7-p.lon)*111320.0*cl,n=(scene.latE7/1e7-p.lat)*110540.0;
+        double e=(fmod(scene.lonE7/1e7-p.lon+540.0,360.0)-180.0)*111320.0*cl,n=(scene.latE7/1e7-p.lat)*110540.0;
         if(fabs(e)>350||fabs(n)>350)have=false;
         if(have){
             // Thin side streets, amber main roads. Road widths are a visual
             // hierarchy, not a measurement of the physical road.
-            for(int pass=0;pass<2;pass++)for(unsigned i=0;i<scene.count;i++){
+            // Draw casings before road interiors, then overlay route.
+            for(int pass=0;pass<4;pass++)for(unsigned i=0;i<scene.count;i++){
                 const MotoRoadEdge &v=scene.roads[i];
-                if((pass==0 && v.kind!=1)||(pass>0 && v.kind!=2))continue;
+                const bool mainRoad=(pass%2)==1;
+                if((v.kind==2)!=mainRoad)continue;
                 float ax,ay,bx,by;project(e+v.x1,n+v.y1,ax,ay);project(e+v.x2,n+v.y2,bx,by);
-                float w=pass==0?(scale<0.20?1.3f:1.9f):(scale<0.20?3.0f:4.0f);
-                motoClippedLine(s,ax,ay,bx,by,l,t,r,b,pass==0?minor:major,w);
+                const float core=mainRoad?(scale<0.20?2.8f:4.3f):(scale<0.20?1.0f:2.1f);
+                const uint16_t color=pass<2?s.color565(31,49,63):(mainRoad?major:minor);
+                motoClippedLine(s,ax,ay,bx,by,l,t,r,b,color,core+(pass<2?2.0f:0.0f));
             }
         }
     }
@@ -931,7 +934,7 @@ static void driveMap(LGFX_Sprite &s,const NavPos &p,const NavManeuver &m,const N
             float px=0,py=0;
             for(int i=0;i<n;i++){
                 float x,y;
-                project((route.pts[i].lon-p.lon)*111320.0*cl,(route.pts[i].lat-p.lat)*110540.0,x,y);
+                project((fmod(route.pts[i].lon-p.lon+540.0,360.0)-180.0)*111320.0*cl,(route.pts[i].lat-p.lat)*110540.0,x,y);
                 if(i>0 && (fabs(x-px)>0.02 || fabs(y-py)>0.02)){
                     if(fmaxf(x,px)>=l && fminf(x,px)<=r && fmaxf(y,py)>=t && fminf(y,py)<=b)visible=true;
                     motoClippedLine(s,px,py,x,y,l,t,r,b,pass==0?routeEdge:cyan,

@@ -19,6 +19,11 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <WiFi.h>
+#include <atomic>
+#include "freertos/semphr.h"
+#include "motohud_wifi_pair.h"
+#include "wifi_wire.h"
 #include "esp_gap_ble_api.h"
 #include "esp_gatts_api.h"
 #include "esp_gatt_common_api.h"
@@ -553,13 +558,13 @@ void navScreenshotPoll(LGFX_Sprite &spr){
 }
 // Read response length always below ATT MTU-1, preventing long read offsets.
 // Only Android's next GATT read advances the stream; no notification bursts.
-static void shotRead(BLECharacteristic *c){
-    uint8_t pkt[244];size_t n=6;
+static size_t shotPacket(uint8_t *pkt){
+    size_t n=6;
     uint32_t now=millis();
     portENTER_CRITICAL(&shotMux);
     if(!shotPhase){
         portEXIT_CRITICAL(&shotMux);
-        c->setValue("NAV-OSM ready");return;
+        return 0;
     }
     shotLast=now;
     pkt[0]='M';pkt[1]='H';pkt[2]=1;pkt[3]=0;shotLE16(pkt+4,shotId);
@@ -576,7 +581,11 @@ static void shotRead(BLECharacteristic *c){
         }else pkt[3]=4;
     }
     portEXIT_CRITICAL(&shotMux);
-    c->setValue(pkt,n);
+    return n;
+}
+static void shotRead(BLECharacteristic *c){
+    uint8_t pkt[244];size_t n=shotPacket(pkt);
+    if(n)c->setValue(pkt,n);else c->setValue("NAV-OSM ready");
 }
 
 // MOTOHUD_DRIVE_V23 -- one consistent pose, turn and route window.
@@ -818,10 +827,19 @@ static void link_guard_task(void *arg){
     }
 }
 
+#include "wifi_link.inc"
+
 class NavCharCB : public BLECharacteristicCallbacks {
-  void onRead(BLECharacteristic *c) override { linkUsed(); shotRead(c); }
+  void onRead(BLECharacteristic *c) override {
+    if(!navTransportTake())return;
+    if(g_wifiLinked)c->setValue("WIFI active");
+    else {linkUsed();shotRead(c);}
+    navTransportGive();
+  }
   void onWrite(BLECharacteristic *c) override {
-    linkUsed();
+    if(!navTransportTake())return;
+    if(g_wifiLinked){navTransportGive();return;}
+    linkUsed();g_bleWrote=true;g_bleWriteAt=xTaskGetTickCount();
     /* Use the RAW value, NOT c_str(): binary frames contain 0x00 bytes in the
      * middle (length high-byte, distances, empty streets...), and c_str()
      * truncates at the first NUL — which made the parser wait forever.
@@ -829,6 +847,7 @@ class NavCharCB : public BLECharacteristicCallbacks {
      * length()/operator[] are NUL-safe. */
     String v = c->getValue();
     for (size_t i = 0; i < v.length(); i++) rx_put(v[i]);
+    navTransportGive();
   }
 };
 
@@ -836,9 +855,12 @@ class NavCharCB : public BLECharacteristicCallbacks {
  * shared parser via rx_put so weather and nav share one code path. */
 class WeatherCharCB : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override {
-    linkUsed();
+    if(!navTransportTake())return;
+    if(g_wifiLinked){navTransportGive();return;}
+    linkUsed();g_bleWrote=true;g_bleWriteAt=xTaskGetTickCount();
     String v = c->getValue();
     for (size_t i = 0; i < v.length(); i++) rx_put(v[i]);
+    navTransportGive();
   }
 };
 
@@ -846,16 +868,22 @@ class WeatherCharCB : public BLECharacteristicCallbacks {
 
 class NavSrvCB : public BLEServerCallbacks {
   void onConnect(BLEServer *s) override {
-    shotReset();
     linkOnConnect();
+    if(navTransportTake()){
+        g_bleWrote=false;
+        if(!g_wifiLinked)shotReset();
+        navTransportGive();
+    }
     g_manDirty=true;
     ESP_LOGI(TAG, "[nav] BLE connected (GATT link established)");
   }
   void onDisconnect(BLEServer *s) override {
     linkOnDisconnect();
-    shotReset();
-    motoClearNav();
-    rx_len=0; rx_buf[0]=0;
+    if(navTransportTake()){
+        g_bleWrote=false;
+        if(!g_wifiLinked){shotReset();motoClearNav();rx_len=0;rx_buf[0]=0;}
+        navTransportGive();
+    }
     ESP_LOGI(TAG, "[nav] BLE disconnected");
   }
 };
@@ -865,6 +893,8 @@ class NavSrvCB : public BLEServerCallbacks {
 static void gps_ble_task(void *arg);   /* defined after bleNavBegin */
 
 void bleNavBegin(void) {
+  g_transportLock=xSemaphoreCreateMutex();
+  if(!g_transportLock)ESP_LOGE(TAG,"[nav] transport mutex failed; WiFi disabled");
   // MOTOHUD_ANDROID_COMPAT_V1
 
   uint8_t original[6] = {};
@@ -937,7 +967,7 @@ void bleNavBegin(void) {
 static void gps_ble_task(void *arg) {
   char line[128];
   for (;;) {
-    if (g_connected && !shotActive() && gps_broadcast_enabled() && g_navChar) {
+    if (g_connected && !g_wifiLinked && !shotActive() && gps_broadcast_enabled() && g_navChar) {
       int n = gps_read_nmea(line, sizeof line);
       if (n > 0) {
         g_navChar->setValue((uint8_t *)line, n);
@@ -948,7 +978,7 @@ static void gps_ble_task(void *arg) {
   }
 }
 
-bool navConnected(void) { return g_connected; }
+bool navConnected(void) { return g_connected || g_wifiLinked; }
 
 bool navRouteDirty(void)   { return g_routeDirty; }
 void navRouteClearDirty(void)   { g_routeDirty = false; }

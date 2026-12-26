@@ -15,7 +15,7 @@ import kotlin.math.*
 internal data class RoadTile(val z:Int,val x:Int,val y:Int)
 internal data class GeoRoad(val points:List<Geo>,val kind:Int)
 
-internal fun roadTileKeys(anchor:Geo,heading:Double):List<RoadTile> {
+internal fun roadTileKeys(anchor:Geo,heading:Double,lookahead:List<LocalPoint> = emptyList()):List<RoadTile> {
     val c=cos(Math.toRadians(anchor.lat.coerceIn(-85.0,85.0))).coerceAtLeast(.087)
     // Keep roughly kilometre-sized tiles, including at high latitudes.
     val z=(14+log2(c).roundToInt()).coerceIn(10,14)
@@ -31,17 +31,20 @@ internal fun roadTileKeys(anchor:Geo,heading:Double):List<RoadTile> {
     val a=Math.toRadians(heading)
     val fx=tx(anchor.lon+sin(a)*650.0/(111320*c))
     val fy=ty(anchor.lat+cos(a)*650.0/110540)
+    val routeTiles=lookahead.map{
+        tx(anchor.lon+it.x/(111320*c)) to ty(anchor.lat+it.y/110540)
+    }
     val keys=ArrayList<Pair<RoadTile,Double>>()
     for(x in tx(anchor.lon-dlon)..tx(anchor.lon+dlon)){
         for(y in ty(anchor.lat+dlat)..ty(anchor.lat-dlat)){
             val wrapped=((x%n)+n)%n
             // Current GPS tile first, then the forward tile, then surrounding tiles.
-            val score=if(x==cx && y==cy)-10.0 else if(x==fx&&y==fy)-5.0
+            val score=if(x==cx && y==cy)-10.0 else if(routeTiles.any{it.first==x && it.second==y})-8.0 else if(x==fx&&y==fy)-5.0
                 else min(hypot((x-cx).toDouble(),(y-cy).toDouble()),hypot((x-fx).toDouble(),(y-fy).toDouble()))
             keys.add(RoadTile(z,wrapped,y) to score)
         }
     }
-    return keys.sortedBy{it.second}.map{it.first}.distinct().take(9)
+    return keys.sortedBy{it.second}.map{it.first}.distinct().take(if(lookahead.isEmpty())9 else 12)
 }
 
 private class Pb(private val bytes:ByteArray,private var pos:Int=0,private val end:Int=bytes.size) {
@@ -207,10 +210,10 @@ internal class RoadTileCache {
             return MvtRoadDecoder.decode(data,tile)
         }finally{c.disconnect()}
     }
-    fun scene(anchor:Geo,heading:Double,limit:Int):List<RoadEdge>{
+    fun scene(anchor:Geo,heading:Double,limit:Int,lookahead:List<LocalPoint> = emptyList()):List<RoadEdge>{
         val now=System.currentTimeMillis()
         failed.entries.removeIf{now-it.value>30000}
-        val keys=roadTileKeys(anchor,heading)
+        val keys=roadTileKeys(anchor,heading,lookahead)
         val began=System.nanoTime()
         for(key in keys){
             if(Thread.currentThread().isInterrupted || System.nanoTime()-began>9_000_000_000L)break
@@ -231,6 +234,6 @@ internal class RoadTileCache {
                 }
             }
         }
-        return selectRoads(rows,limit,heading)
+        return selectRoads(rows,limit,heading,lookahead)
     }
 }

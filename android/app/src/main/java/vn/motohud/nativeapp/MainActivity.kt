@@ -40,7 +40,7 @@ class MainActivity:Activity() {
     private var lastRoadAttempt=0L
     private var lastRoadFallback=0L
     private lateinit var map:RoadMap
-    private lateinit var ble:BleLink
+    private lateinit var ble:LinkHub
     private lateinit var location:LocationManager
     private lateinit var root:LinearLayout
     private lateinit var status:TextView
@@ -59,6 +59,8 @@ class MainActivity:Activity() {
     private var searchResults:List<Place> = emptyList()
     private lateinit var resultsButton:TextView
     private lateinit var themeButton:TextView
+    private lateinit var expandButton:TextView
+    private var mapExpanded=false
     private var lastRealTick=0L
     private var calculating=false
     private var locationFix:Location?=null
@@ -114,7 +116,7 @@ class MainActivity:Activity() {
         val header=row()
         val brand=label("MotoHUD",24f,ink,true)
         header.addWeight(brand)
-        connect=button("Quét BLE"){toggleBle()}
+        connect=button("Kết nối ESP"){toggleBle()}
         header.addView(connect)
         connect.setOnLongClickListener{
             if(ble.active){toast("Hủy kết nối trước khi nhập MAC");true}
@@ -125,7 +127,7 @@ class MainActivity:Activity() {
         root.addView(status);root.addSpace(6)
         status.setOnLongClickListener{
             val details=ble.diagnostics()
-            AlertDialog.Builder(this).setTitle("Nhật ký kết nối BLE")
+            AlertDialog.Builder(this).setTitle("Nhật ký kết nối ESP32")
                 .setMessage(details)
                 .setPositiveButton("Sao chép"){_,_->
                     val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -137,7 +139,7 @@ class MainActivity:Activity() {
 
         val searchRow=row()
         search=EditText(this).apply{
-            textSize=16f;setSingleLine(true);setHintTextColor(muted);setTextColor(ink);hint="Tìm địa chỉ, quán, địa điểm"
+            textSize=15f;setSingleLine(true);setHintTextColor(muted);setTextColor(ink);hint="Tìm địa chỉ, quán, địa điểm"
             setPadding(d(14),d(9),d(12),d(9));background=shape(surface);imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener{_,_,_->findPlaces();true}
         }
@@ -145,7 +147,7 @@ class MainActivity:Activity() {
         searchRow.addView(button("Tìm",true){findPlaces()})
         root.addView(searchRow);root.addSpace(6)
 
-        val mapFrame=FrameLayout(this).apply{background=shape(surface);clipToOutline=true}
+        val mapFrame=FrameLayout(this).apply{background=shape(surface,18);clipToOutline=true}
         map=RoadMap(this)
         mapFrame.addView(map,FrameLayout.LayoutParams(-1,-1))
         root.addView(mapFrame,LinearLayout.LayoutParams(-1,0,1f))
@@ -159,8 +161,11 @@ class MainActivity:Activity() {
         mapControls.addWeight(resultsButton,1.5f)
         mapControls.addSpace(4)
         themeButton=button("Đêm"){ }
-        themeButton.setOnClickListener{themeButton.text=if(map.toggleTheme())"Ngày"else"Đêm"}
+        themeButton.setOnClickListener{themeButton.text=if(map.toggleTheme())"Ngày" else "Đêm"}
         mapControls.addWeight(themeButton)
+        mapControls.addSpace(4)
+        expandButton=button("Mở rộng"){}
+        mapControls.addWeight(expandButton,1.15f)
         root.addView(mapControls)
         map.longTap={p->if(!running){searchResults=listOf(Place("Điểm đã chọn",p));selectPlace(searchResults.first())}}
         map.placeTap={p->if(!running)selectPlace(p)}
@@ -180,7 +185,7 @@ class MainActivity:Activity() {
         controls.addView(button("•••"){showTools()})
         root.addView(controls);root.addSpace(7)
         val extra=row()
-        displayMode=button("ESP: Dọc"){useMap=!useMap;displayMode.text=if(useMap)"ESP: SD cũ"else"ESP: Dọc";if(ble.ready)ble.send(Wire.control(if(useMap)2 else 1));lastSceneAt=0;toast(if(useMap)"Đã yêu cầu bản đồ SD"else"Đã chọn bản đồ vector trên ESP")}
+        displayMode=button("ESP: Dọc"){useMap=!useMap;displayMode.text=if(useMap)"ESP: SD cũ" else "ESP: Dọc";if(ble.ready)ble.send(Wire.control(if(useMap)2 else 1));lastSceneAt=0;toast(if(useMap)"Đã yêu cầu bản đồ SD" else "Đã chọn bản đồ vector trên ESP")}
         displayMode.setOnLongClickListener{
             if(ble.ready && !useMap){ble.send(Wire.control(4));toast("Đã yêu cầu xoay ESP 180°")}
             else toast("Kết nối BLE và chọn ESP: Dọc trước")
@@ -191,14 +196,22 @@ class MainActivity:Activity() {
         captureButton.alpha=0.55f
         extra.addWeight(captureButton,1.3f)
         root.addView(extra)
-        root.addView(label("OSRM · tuyến ô tô thử nghiệm",10f,muted))
+        val attribution=label("OSRM · tuyến ô tô thử nghiệm",10f,muted)
+        root.addView(attribution)
+        expandButton.setOnClickListener{
+            mapExpanded=!mapExpanded
+            val visible=if(mapExpanded)View.GONE else View.VISIBLE
+            searchRow.visibility=visible
+            extra.visibility=visible
+            expandButton.text=if(mapExpanded)"Thu gọn" else "Mở rộng"
+        }
         setContentView(root)
-        ble=BleLink(this){message,ready->
+        ble=LinkHub(this,{message,ready->
             status.text=message;status.setTextColor(if(ready)mint else muted)
-            connect.text=if(ready)"Ngắt BLE"else if(ble.active)"Hủy kết nối"else"Quét BLE"
+            connect.text=if(ready)if(ble.isWifi)"Ngắt Wi-Fi" else "Ngắt BLE" else if(ble.active)"Hủy kết nối" else "Kết nối ESP"
             captureButton.alpha=if(ready)1f else 0.55f
             if(ready){idleInvalid=false;sentSegment=-200;sentRouteAt=0;lastEtaAt=0;lastSceneAt=0;lastRoadAttempt=0;lastRoadFallback=0;ble.send(Wire.control(if(useMap)2 else 1));if(waitingGps)ble.send(Wire.control(3))}
-        }
+        },{ wifiAllowed() })
     }
     private fun captureScreen(){
         if(!ble.ready){toast("Kết nối ESP32 trước khi chụp");return}
@@ -254,7 +267,7 @@ class MainActivity:Activity() {
                     contentResolver.update(target,updated,null,null)
                 }
                 if(result.isFailure)uri?.let{runCatching{contentResolver.delete(it,null,null)}}
-                handler.post{if(alive)toast(if(result.isSuccess)"Đã lưu vào Pictures/MotoHUD"else"Không lưu được ảnh")}
+                handler.post{if(alive)toast(if(result.isSuccess)"Đã lưu vào Pictures/MotoHUD" else "Không lưu được ảnh")}
             }
         }else{
             pendingPng=bitmap
@@ -274,7 +287,7 @@ class MainActivity:Activity() {
                 val ok=runCatching{contentResolver.openOutputStream(uri)?.use{
                     check(image.compress(Bitmap.CompressFormat.PNG,100,it))
                 }?:error("Không mở được tệp")}.isSuccess
-                handler.post{if(alive)toast(if(ok)"Đã lưu ảnh"else"Lưu ảnh thất bại")}
+                handler.post{if(alive)toast(if(ok)"Đã lưu ảnh" else "Lưu ảnh thất bại")}
             }
         }
     }
@@ -332,8 +345,8 @@ class MainActivity:Activity() {
         }
         if(Build.VERSION.SDK_INT<31 && !gpsAllowed()){toggleBle();return}
         val input=EditText(this).apply{
-            setSingleLine(true);hint="2A:84:85:88:1E:3A"
-            setText(ble.lastAddress.ifBlank{"2A:84:85:88:1E:3A"})
+            setSingleLine(true);hint="AA:BB:CC:DD:EE:FF"
+            setText(ble.lastAddress)
             inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
         AlertDialog.Builder(this).setTitle("Kết nối theo địa chỉ MAC")
@@ -343,8 +356,27 @@ class MainActivity:Activity() {
                 ble.connect(address)
             }.setNegativeButton("Hủy",null).show()
     }
+    private fun wifiAllowed():Boolean=Build.VERSION.SDK_INT>=29 &&
+        (if(Build.VERSION.SDK_INT>=33)has(Manifest.permission.NEARBY_WIFI_DEVICES)else gpsAllowed())
+    private fun requestLocalWifi(autoThenBle:Boolean,manual:Boolean=false){
+        if(Build.VERSION.SDK_INT<29){if(autoThenBle)beginBle()else toast("Wi-Fi dự phòng cần Android 10+");return}
+        if(wifiAllowed()){if(autoThenBle)beginBle()else ble.connectWifi(manual);return}
+        val permission=if(Build.VERSION.SDK_INT>=33)Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        requestPermissions(arrayOf(permission),if(autoThenBle)12 else if(manual)14 else 13)
+    }
     private fun toggleBle(){
         if(ble.active){ble.disconnect();return}
+        AlertDialog.Builder(this).setTitle("Kết nối ESP32")
+            .setItems(arrayOf("Tự động · BLE → Wi-Fi dự phòng","Wi-Fi trực tiếp · không dùng BLE","Chỉ Bluetooth · quét thiết bị","Wi-Fi đã kết nối trong Cài đặt")){_,i->
+                when(i){
+                    0->{ble.setAuto(true);requestLocalWifi(true)}
+                    1->{ble.setAuto(false);requestLocalWifi(false)}
+                    2->{ble.setAuto(false);beginBle()}
+                    3->{ble.setAuto(false);requestLocalWifi(false,true)}
+                }
+            }.setNegativeButton("Hủy",null).show()
+    }
+    private fun beginBle(){
         if(Build.VERSION.SDK_INT>=31 && (!has(Manifest.permission.BLUETOOTH_SCAN)||!has(Manifest.permission.BLUETOOTH_CONNECT))){
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT),11);return
         }
@@ -376,7 +408,7 @@ class MainActivity:Activity() {
         ble.scanDevices({found->
             if(dialog.isShowing){
                 devices=found;rows.clear();rows.addAll(found.map{
-                    "${if(it.nav)"ESP32 · "else""}${it.name}\n${it.address} · ${it.rssi} dBm"
+                    "${if(it.nav)"ESP32 · " else ""}${it.name}\n${it.address} · ${it.rssi} dBm"
                 });rows.notifyDataSetChanged()
                 info.text="${found.size} thiết bị · chọn NAV-OSM / NAV-OSM2"
             }
@@ -405,6 +437,8 @@ class MainActivity:Activity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==10 && gpsAllowed())startGps()
+        if(requestCode==12){beginBle()}
+        if(requestCode==13 || requestCode==14){if(wifiAllowed())ble.connectWifi(requestCode==14)else toast("Cần quyền thiết bị lân cận cho Wi-Fi")}
         if(requestCode==11){
             val allowed=if(Build.VERSION.SDK_INT>=31)has(Manifest.permission.BLUETOOTH_SCAN)&&has(Manifest.permission.BLUETOOTH_CONNECT)else gpsAllowed()
             if(allowed)showBlePicker()else toast("Cần quyền Bluetooth/Thiết bị lân cận")
@@ -417,7 +451,7 @@ class MainActivity:Activity() {
         search.clearFocus()
         if(running){toast("Dừng dẫn đường trước khi tìm điểm mới");return}
         demoLoading=false;calculating=false
-        if(destination!=null)action.text=if(route!=null)"Bắt đầu"else"Chỉ đường"
+        if(destination!=null)action.text=if(route!=null)"Bắt đầu" else "Chỉ đường"
         val token=++generation
         val near=freshFix()?.let{Geo(it.latitude,it.longitude)}
         guidance.text="Đang tìm…"
@@ -429,6 +463,7 @@ class MainActivity:Activity() {
                     if(places.isEmpty()){guidance.text="Không có kết quả";return@onSuccess}
                     searchResults=places
                     selectPlace(places.first())
+                    if(places.size>1)toast("Đã ghim kết quả đầu tiên; xem ${places.size} kết quả bằng nút Kết quả")
                 }.onFailure{guidance.text="Tìm kiếm thất bại";toast(it.message?:"Không kết nối được máy chủ")}
             }
         }
@@ -528,7 +563,7 @@ class MainActivity:Activity() {
     private fun tick(){
         if(!alive)return
         val f=freshFix()
-        gps.text=if(demo)"MÔ PHỎNG • Không phải GPS thật"else if(f!=null)"GPS ±${f.accuracy.roundToInt()} m"else"Chờ GPS chính xác…"
+        gps.text=if(demo)"MÔ PHỎNG • Không phải GPS thật" else if(f!=null)"GPS ±${f.accuracy.roundToInt()} m" else "Chờ GPS chính xác…"
         gps.setTextColor(if(demo)amber else if(f!=null)mint else muted)
         if(!running){
             if(ble.ready)sendClockIfDue()
@@ -562,7 +597,7 @@ class MainActivity:Activity() {
                 if(demoPauseAt!=0L){demoStarted+=tickTime-demoPauseAt;demoPauseAt=0L}
             }else if(demoHadBle){
                 if(demoPauseAt==0L)demoPauseAt=tickTime
-                guidance.text="Demo • chờ ESP32";stats.text="Tạm dừng mô phỏng khi BLE bị ngắt"
+                guidance.text="Demo • chờ ESP32";stats.text="Tạm dừng mô phỏng khi ESP bị ngắt"
                 return
             }
             // 5-second pause at the beginning, then 30 km/h along real route.
@@ -618,16 +653,16 @@ class MainActivity:Activity() {
                     sentSegment=m.segment;sentRouteAt=now
                 }
                 ble.send(Wire.pos(navPoint,speed,lastHeading.roundToInt()))
-                ble.send(Wire.nav(dist.roundToInt(),s.maneuver,String(Wire.utf(if(demo)"MO PHONG"else street,(maxFrame-9).coerceAtLeast(0)),Charsets.UTF_8)))
+                ble.send(Wire.nav(dist.roundToInt(),s.maneuver,String(Wire.utf(if(demo)"MO PHONG" else street,(maxFrame-9).coerceAtLeast(0)),Charsets.UTF_8)))
             }else{
                 val window=driveWindow(r,m,limit)
                 // Atomic pose+route+turn frame, no mismatched positions between packets.
                 ble.send(DriveWire.encode(navPoint,speed,lastHeading.roundToInt(),s.maneuver,
                     dist.roundToInt(),safeStreet,window,true,demo))
-                sendRoadContext(navPoint,now,lastHeading)
+                sendRoadContext(navPoint,now,lastHeading,routeLookahead(navPoint,r,m.along))
             }
             if(now-lastEtaAt>=10_000 || lastEtaAt==0L){
-                ble.send(Wire.eta(eta,String(Wire.utf(if(demo)"MO PHONG"else destination?.name.orEmpty(),(maxFrame-8).coerceAtLeast(0)),Charsets.UTF_8)));ble.send(Wire.clock());lastEtaAt=now
+                ble.send(Wire.eta(eta,String(Wire.utf(if(demo)"MO PHONG" else destination?.name.orEmpty(),(maxFrame-8).coerceAtLeast(0)),Charsets.UTF_8)));ble.send(Wire.clock());lastEtaAt=now
             }
         }
     }
@@ -637,7 +672,7 @@ class MainActivity:Activity() {
             ble.send(Wire.clock());lastEtaAt=now
         }
     }
-    private fun sendRoadContext(p:Geo,now:Long,heading:Double){
+    private fun sendRoadContext(p:Geo,now:Long,heading:Double,lookahead:List<LocalPoint> = emptyList()){
         if(useMap || !ble.ready)return
         val moved=lastSceneAnchor?.let{metersBetween(it,p)}?:10000.0
         val rotated=abs((heading-lastSceneHeading+540)%360-180)
@@ -653,13 +688,13 @@ class MainActivity:Activity() {
             val token=generation
             val wasDemo=demo
             roadIo.execute{
-                val result=runCatching{roadCache.scene(p,heading,limit)}.getOrDefault(emptyList())
+                val result=runCatching{roadCache.scene(p,heading,limit,lookahead)}.getOrDefault(emptyList())
                 handler.post{
                     roadLoading=false
                     if(!alive || !roadForeground || !ble.ready || useMap || token!=generation || wasDemo!=demo)return@post
                     val current=map.fix?:return@post
                     if(result.isNotEmpty() && metersBetween(current,p)<250){
-                        publishRoads(p,heading,result)
+                        publishRoads(p,heading,result,lookahead)
                     }
                 }
             }
@@ -671,13 +706,13 @@ class MainActivity:Activity() {
             (lastRoadFallback==0L || now-lastRoadFallback>=3000)){
             lastRoadFallback=now
             val fallback=map.nearbyRoads(p,limit,heading)
-            if(fallback.isNotEmpty())publishRoads(p,heading,fallback)
+            if(fallback.isNotEmpty())publishRoads(p,heading,fallback,lookahead)
         }
     }
-    private fun publishRoads(p:Geo,heading:Double,edges:List<RoadEdge>){
+    private fun publishRoads(p:Geo,heading:Double,edges:List<RoadEdge>,lookahead:List<LocalPoint>){
         val limit=TransferPolicy.roadLimit(ble.maxFrameBytes)
         if(limit==0)return
-        val selected=selectRoads(edges,limit,heading)
+        val selected=selectRoads(edges,limit,heading,lookahead)
         if(selected.isEmpty())return
         ble.send(RoadSceneWire.encode(p,selected))
         lastSceneAt=SystemClock.elapsedRealtime();lastSceneAnchor=p;lastSceneHeading=heading
@@ -701,6 +736,6 @@ class MainActivity:Activity() {
         map.stopMap();super.onStop()
     }
     override fun onDestroy(){
-        alive=false;handler.removeCallbacksAndMessages(null);map.close();ble.disconnect(false);io.shutdownNow();roadIo.shutdownNow();super.onDestroy()
+        alive=false;handler.removeCallbacksAndMessages(null);map.close();ble.dispose();io.shutdownNow();roadIo.shutdownNow();super.onDestroy()
     }
 }

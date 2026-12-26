@@ -95,6 +95,7 @@ bool ui_moto_animating();
 void ui_moto_reset_motion();
 // MOTOHUD_SCREENSHOT_V22
 void navScreenshotPoll(LGFX_Sprite &spr);
+void navWifiBegin();
 static LGFX_Sprite *s_lastScreen=nullptr;
 static LGFX_Sprite s_motoPortrait(&display);
 static int s_motoLandscapeRotation=-1;
@@ -362,7 +363,7 @@ void setup()
     /* arm wake-on-touch (FT6336 INT) regardless of WiFi outcome */
     power_mgr_init();
 
-    /* WiFi disabled for test builds — the display runs fully offline (SD tiles + BLE) */
+    /* No automatic home-network connection. Local navigation fallback starts separately. */
     // LCD147_WIFI_DIAGNOSTIC_V1
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
@@ -371,7 +372,8 @@ void setup()
             printf("[WIFI] Connected, got IP\n");
         }
     });
-    // MOTOHUD_BLE_WIFI_TEST: wifi_net_connect();
+    // STA remains disabled; only the private MotoHUD access point may start.
+    navWifiBegin();
 
     /* Stop the animated splash task, then let the first map draw replace it. */
     ui_splash_stop();

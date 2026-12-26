@@ -6,8 +6,8 @@ android {
         applicationId = "vn.motohud.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.3-steady"
+        versionCode = 11
+        versionName = "4.1-duallink-preview"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

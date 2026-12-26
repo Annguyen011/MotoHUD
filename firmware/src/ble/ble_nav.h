@@ -87,7 +87,7 @@ bool navMotoMapMode(void); // MOTOHUD_NATIVE_V1
 bool navMotoPortraitFlip(void); // MOTOHUD_PORTRAIT_V21
 
 // MOTOHUD_VECTOR_V2 / packet 0x0C (meters around an E7 anchor)
-#define MOTO_ROAD_MAX 80 // MOTOHUD_DRIVE_V23
+#define MOTO_ROAD_MAX 160 // dense local Wi-Fi scene; BLE retains its ATT budget
 struct MotoRoadEdge {
     int16_t x1, y1, x2, y2;
     uint8_t kind;
