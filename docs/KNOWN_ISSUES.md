@@ -4,9 +4,9 @@
 Android 13 scanner previously found NAV-OSM2, connected, discovered services
 and confirmed MTU 247, but returned write error 201 even for a 7-byte test
 frame. Fedora Bleak and nRF Connect sometimes worked. The root cause has
-not been proven. DualLink now offers authenticated local Wi-Fi as an
-alternative; it does not claim to repair Android's Bluetooth stack.
-Keep BLE as a low-power option; use Wi-Fi direct if BLE cannot transmit.
+not been proven. DualLink contains an authenticated Wi-Fi alternative, but AP startup is
+now disabled by default after a hardware regression. It does not repair
+Android's Bluetooth stack. Select Bluetooth-only in the current app.
 The existing BLE address and UUIDs are retained. No phone reset required
 for normal retry/fallback.
 
@@ -14,8 +14,19 @@ for normal retry/fallback.
 The previously distributed v4 patch failed before installation because a
 startup anchor was not present. The current implementation edits actual
 repository files. Build APK and firmware together with the same private
-pairing config. AP starts after roughly 12 s if BLE has no recent writes.
-The phone may have to approve Android's local network request. Mobile
+pairing config if testing the optional AP. AP is disabled in normal builds.
+On the real LCD147 with commit 6d89c86, AP startup at about 17.9 s produced
+`wifi:alloc eb len=752 type=4 fail`, then LoadProhibited in
+`ieee80211_hostap_attach`, repeatedly rebooting the device. This is
+consistent with internal/driver buffer pressure, but the precise allocator
+failure has not been measured. The previous `sram` heartbeat incorrectly
+included non-internal heap; it is replaced by internal 8-bit free bytes
+and largest internal DMA block. Normal builds never launch the AP task.
+Advanced experimental builds require an explicit compiler definition
+`MOTOHUD_ENABLE_EXPERIMENTAL_AP=1` and a provisional internal/DMA budget
+gate (96 KiB total internal free and a 24 KiB largest DMA block); these
+limits do not guarantee driver stability. Do not enable for daily use
+before board-specific tests. The phone may have to approve Android's local network request. Mobile
 data or another usable default internet network is needed for online map
 and route services. Some OEMs may route traffic differently; test on the
 target phone. The Wi-Fi task has additional RAM and power cost. AP is
@@ -36,9 +47,11 @@ not guaranteed commercial navigation or motorcycle routing services.
 
 ## Release verification (not yet performed on device)
 - Build Android (including JUnit) and ESP32 with the pinned toolchains.
-- Test BLE scan/connect/write and bounded retry. Select Wi-Fi direct; then
-  test automatic fallback following a BLE failure. Check phone Internet,
-  reconnect, one active transport, no NVS erase, and screenshot on both.
+- First confirm BLE-only firmware boots without reset for at least 10 min,
+  then test BLE scan/connect/write and bounded retry, plus screenshot.
+- Separately profile internal/DMA heap before enabling experimental AP.
+  Test Wi-Fi direct and automatic fallback only on a controlled bench,
+  including phone Internet, reconnect and one active transport.
 - Test route and road coverage 900 m, 400 m, 100 m before real turns and
   during demo. Verify current position, direction, route and destination.
 - Test >10 minutes with serial logging, measure FPS, free internal heap,

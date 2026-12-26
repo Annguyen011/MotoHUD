@@ -1,5 +1,11 @@
 // MOTOHUD_DUAL_V40 -- private local AP, alternate TCP path; never joins the
 // user's home network or changes existing BLE MAC, UUID, MTU or SD data.
+// Hardware regression (6d89c86): AP beacon allocation failed, then the
+// closed-source Wi-Fi driver dereferenced a null pointer and rebooted.
+// Keep this opt-in until BLE + AP is profiled on the LCD147 board.
+#ifndef MOTOHUD_ENABLE_EXPERIMENTAL_AP
+#define MOTOHUD_ENABLE_EXPERIMENTAL_AP 0
+#endif
 static SemaphoreHandle_t g_transportLock=nullptr;
 static std::atomic<bool> g_wifiLinked{false};
 static std::atomic<bool> g_bleWrote{false};
@@ -79,7 +85,17 @@ static void navWifiSession(WiFiClient &client){
     navTransportGive();
     ESP_LOGI(TAG,"[nav] WiFi session closed");
 }
-static void navWifiTask(void *arg){
+// Conservative experimental admission check, NOT proof the driver can start.
+// PSRAM is not counted: Wi-Fi also needs internal/DMA-capable allocations.
+static bool navWifiHeapReady(){
+    const size_t freeInternal=heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t largestDma=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    const bool ok=freeInternal>=96u*1024u && largestDma>=24u*1024u;
+    if(!ok)ESP_LOGW(TAG,"[nav] Experimental AP blocked: internal=%u largest DMA=%u",
+                    (unsigned)freeInternal,(unsigned)largestDma);
+    return ok;
+}
+[[maybe_unused]] static void navWifiTask(void *arg){
     (void)arg;
     // Wait for map/display startup. Open the AP only while BLE has no
     // recent successful writes. Stop it when BLE is healthy and no station.
@@ -88,6 +104,10 @@ static void navWifiTask(void *arg){
     bool ap=false;
     for(;;){
         if(!ap && !bleRecentWrite()){
+            if(!navWifiHeapReady()){
+                vTaskDelay(pdMS_TO_TICKS(30000));
+                continue;
+            }
             if(WiFi.softAP(MOTOHUD_AP_SSID,MOTOHUD_AP_KEY,6,0,1)){
                 const IPAddress ip(192,168,4,1),mask(255,255,255,0);
                 if(!WiFi.softAPConfig(ip,ip,mask)){
@@ -117,7 +137,12 @@ static void navWifiTask(void *arg){
     }
 }
 void navWifiBegin(){
-    if(!g_transportLock)return;
+#if MOTOHUD_ENABLE_EXPERIMENTAL_AP
+    if(!g_transportLock || !navWifiHeapReady())return;
     if(xTaskCreate(navWifiTask,"moto_wifi",8192,nullptr,3,nullptr)!=pdPASS)
         ESP_LOGE(TAG,"[nav] WiFi task allocation failed");
+#else
+    // Do not allocate an AP task or invoke the failing radio path in normal builds.
+    ESP_LOGI(TAG,"[nav] WiFi AP disabled (boot-loop mitigation); BLE only");
+#endif
 }

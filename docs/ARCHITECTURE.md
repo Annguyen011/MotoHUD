@@ -6,6 +6,9 @@ DualLink was attempted but the v4 firmware patch failed preflight on real code. 
 SD map datasets live outside Git. Preserve existing app identity, port, hardware configuration and licenses. Keep runtime credentials local. For future clone, local empty secrets.h is generated if referenced; re-enter own network config if needed.
 
 ## DualLink and dense road scenes (preview branch)
+The AP is disabled by default following the observed beacon allocation
+failure and driver crash. Its protocol remains implemented for later
+controlled experiments; normal firmware is BLE-only.
 The AA55 navigation payloads are unchanged. TCP port 42424 on the private
 ESP access point (192.168.4.1) adds a little-endian 16-bit packet length
 including one opcode byte. Auth opcode 1 checks the generated local key;

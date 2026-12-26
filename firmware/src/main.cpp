@@ -372,7 +372,7 @@ void setup()
             printf("[WIFI] Connected, got IP\n");
         }
     });
-    // STA remains disabled; only the private MotoHUD access point may start.
+    // STA remains disabled; navWifiBegin is a no-op unless the experimental AP is enabled.
     navWifiBegin();
 
     /* Stop the animated splash task, then let the first map draw replace it. */
@@ -398,10 +398,11 @@ void loop()
     if ((++hb % 200) == 0)
         /* heartbeat also reports free internal SRAM + free PSRAM so a long
          * monitor run can confirm there's no memory leak over time */
-        ESP_LOGI(TAG, "loop alive (mapDirty=%d, hw=%u, sram=%u, psram=%u)",
+        ESP_LOGI(TAG, "loop alive (mapDirty=%d, hw=%u, internal=%u, largest_dma=%u, psram=%u)",
                  (int)s_mapDirty,
                  (unsigned)uxTaskGetStackHighWaterMark(NULL),
-                 (unsigned)esp_get_free_heap_size(),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
     // In HUD mode there are no hidden map buttons; change mode from MotoHUD.

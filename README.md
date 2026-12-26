@@ -17,8 +17,8 @@ Requirements: JDK21 at ~/esp/jdk21 (or env MOTOHUD_JAVA_HOME), Android SDK 36 at
 No passwords or keys in Git. Original copied secrets.h stays local and ignored. Fresh clones generate an empty local header if referenced. Both build commands also generate or reuse one local pairing in ~/esp/motohud_wifi_pairing.json; the matching private ESP access-point header and APK asset are ignored by Git. Build both sides on the same machine with the same config. Do not commit local credentials or logs, and do not send private map coordinates or keys. Preserve upstream licenses and attribution. Check for additional secrets in source before publishing.
 
 ## Connect and navigate (preview)
-1. Build both targets, flash ESP32 and install the new APK. Wait about 15 seconds after boot.
-2. In the Android app choose Kết nối ESP → Tự động, or Wi-Fi trực tiếp if Android GATT stalls. Approve the local Wi-Fi connection if requested. Scan/pick NAV-OSM2 for BLE. No system reset.
+1. Build both targets, flash ESP32 and install the new APK. If only applying the boot-loop hotfix, rebuild/flash ESP32; the existing APK can stay installed.
+2. In the Android app choose Kết nối ESP → Chỉ Bluetooth (BLE). Scan/pick NAV-OSM2. The Wi-Fi AP experiment is disabled by default following a real-device crash (see docs/KNOWN_ISSUES.md); do not select Wi-Fi or automatic fallback for the hotfix.
 3. Search a location. The first result is pinned immediately; choose another using Kết quả. Tap Chỉ đường then Bắt đầu. The map can expand while keeping driving instructions visible.
 4. Use Demo and Chụp ESP32 to verify while stationary. No actual road navigation until device tests pass.
 

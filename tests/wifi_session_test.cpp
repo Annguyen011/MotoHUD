@@ -24,7 +24,14 @@ static uint32_t millis(){return tick;}
 static void vTaskDelay(uint32_t n){tick+=n;}
 static int xSemaphoreTake(SemaphoreHandle_t,uint32_t){return pdTRUE;}
 static void xSemaphoreGive(SemaphoreHandle_t){}
-static int xTaskCreate(void(*)(void*),const char*,int,void*,int,void*){return pdPASS;}
+static int tasksCreated=0;
+static int xTaskCreate(void(*)(void*),const char*,int,void*,int,void*){++tasksCreated;return pdPASS;}
+#define MALLOC_CAP_INTERNAL 1
+#define MALLOC_CAP_8BIT 2
+#define MALLOC_CAP_DMA 4
+static size_t internalFree=100*1024,largestDma=30*1024;
+static size_t heap_caps_get_free_size(unsigned caps){assert(caps==(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));return internalFree;}
+static size_t heap_caps_get_largest_free_block(unsigned caps){assert(caps==(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));return largestDma;}
 static bool g_connected=false;
 static char rx_buf[100]={};
 static int rx_len=0,dispatches=0,clears=0;
@@ -54,6 +61,26 @@ static void frame(WiFiClient &c,uint8_t op,const std::vector<uint8_t> &body){
     c.incoming.insert(c.incoming.end(),body.begin(),body.end());
 }
 int main(){
+    int fakeMutex=0;
+    g_transportLock=&fakeMutex;
+    assert(navWifiHeapReady());
+    internalFree=47*1024;
+    assert(!navWifiHeapReady());
+    navWifiBegin();
+    assert(tasksCreated==0);
+    internalFree=100*1024;largestDma=16*1024;
+    assert(!navWifiHeapReady());
+    navWifiBegin();
+    assert(tasksCreated==0);
+    largestDma=30*1024;
+    assert(navWifiHeapReady());
+    navWifiBegin();
+#if MOTOHUD_ENABLE_EXPERIMENTAL_AP
+    assert(tasksCreated==1);
+#else
+    assert(tasksCreated==0);
+#endif
+    puts("AP boot guard + internal/DMA heap admission PASS");
     const std::string key=MOTOHUD_AP_KEY;
     WiFiClient c;
     frame(c,1,std::vector<uint8_t>(key.begin(),key.end()));
