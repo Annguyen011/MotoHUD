@@ -62,8 +62,7 @@ final class WayDialBle {
     private static final String TAG = "WayDialBle";
     private static final String SCREEN_ADDRESS = "screen_address";
     private static final String SCREEN_NAME = "screen_name";
-    private static final long[] RETRY_DELAYS_MS = {250, 750, 1500, 3500, 6000};
-    private static final long DIRECT_CONNECT_MS = 4500;
+    private static final long DIRECT_CONNECT_MS = 12000;
     private static final long AUTO_CONNECT_MS = 30000;
     private static final long DISCOVERY_MS = 6500;
     private static final long FRAME_MAX_AGE_MS = 1800;
@@ -87,7 +86,8 @@ final class WayDialBle {
     private final BondEvents bondEvents = new BondEvents();
     private final Runnable scanTimeout = this::finishScan;
     private final Runnable connectTimeout = this::onConnectTimeout;
-    private final Runnable writeTimeout = () -> connectionFailed("Đồng hồ không phản hồi. Đang nối lại.", true);
+    private final Runnable writeTimeout = this::onWriteTimeout;
+    private final Runnable initialMtuTimeout = this::onInitialMtuTimeout;
     private final Runnable retryWrite = this::flush;
     private final Runnable reconnectTask = this::reconnect;
     private final Runnable otaTimeout = () -> updateFailed("Đồng hồ quá thời gian phản hồi.");
@@ -103,6 +103,10 @@ final class WayDialBle {
     private boolean destroyed;
     private int retries;
     private int busyWrites;
+    private long writeBlockedUntil, busySince = -1, bulkAfter, readySince, optionalAfter;
+    private int bulkFailures;
+    private boolean bulkSuspended, skipMtuRequest;
+    private boolean reconnectPending, initializingMtu, mtuRequested, navConfirmed;
     private int session;
     private int sequence;
     private long acknowledgedFrames;
@@ -165,12 +169,13 @@ final class WayDialBle {
     }
 
     void setActive(boolean enabled) {
+        if (active == enabled) return;
         active = enabled;
         if (!active) {
             lostAt = -1;
             stopScan();
             if ("scanning".equals(state)) update("idle", "Quét đã tạm dừng.");
-            main.removeCallbacks(reconnectTask);
+            cancelReconnect();
             if (upgrade != null) updateFailed("Đã dừng cập nhật.");
             else if (isReady()) clearScreen();
             else if (!waitingForBond) {
@@ -187,7 +192,8 @@ final class WayDialBle {
 
     String diagnostic() {
         return "ble=" + state + " acknowledged=" + acknowledgedFrames + " signs=" + roadSigns + " detail=" + signDetail
-            + " reconnects=" + recoveries + " recoveryMs=" + lastRecovery + " retry=" + retries;
+            + " reconnects=" + recoveries + " recoveryMs=" + lastRecovery + " retry=" + retries
+            + " mtu=" + negotiatedMtu + " navConfirmed=" + navConfirmed + " bulkPaused=" + bulkSuspended;
     }
 
     void report() {
@@ -223,7 +229,7 @@ final class WayDialBle {
                 update("error", "Bật Bluetooth trên điện thoại rồi quét lại.");
                 return;
             }
-            main.removeCallbacks(reconnectTask);
+            cancelReconnect();
             stopScan();
             closeGatt();
             scanner = adapter.getBluetoothLeScanner();
@@ -263,6 +269,9 @@ final class WayDialBle {
         Device device = found.get(address);
         if (device == null || !active || destroyed) return;
         retries = 0;
+        bulkFailures = 0;
+        bulkSuspended = false;
+        skipMtuRequest = false;
         lostAt = -1;
         allowPairing = true;
         preferred = device;
@@ -284,7 +293,7 @@ final class WayDialBle {
 
     private void connect(Device target, boolean autoConnect) {
         if (destroyed || !active) return;
-        main.removeCallbacks(reconnectTask);
+        cancelReconnect();
         stopScan();
         closeGatt();
         try {
@@ -294,6 +303,7 @@ final class WayDialBle {
             }
             update(autoConnect ? "lost" : "connecting", autoConnect
                 ? "Đang chờ " + target.name + " vào vùng kết nối…" : "Đang kết nối " + target.name + "…");
+            Log.i(TAG, "connect attempt=" + retries + " auto=" + autoConnect);
             gatt = target.device.connectGatt(context, autoConnect, gattEvents, BluetoothDevice.TRANSPORT_LE);
             if (gatt == null) {
                 connectionFailed("Chưa kết nối được đồng hồ.", true);
@@ -309,7 +319,7 @@ final class WayDialBle {
         lostAt = -1;
         allowPairing = false;
         preferences.edit().remove(SCREEN_ADDRESS).remove(SCREEN_NAME).apply();
-        main.removeCallbacks(reconnectTask);
+        cancelReconnect();
         stopScan();
         queued = null;
         closeGatt();
@@ -317,9 +327,46 @@ final class WayDialBle {
     }
 
     private void ready() {
+        if (initializingMtu || isReady() || gatt == null) return;
         main.removeCallbacks(connectTimeout);
         waitingForBond = false;
         allowPairing = false;
+        // A previous automatic exchange may already have supplied the MTU.
+        // Do not start any ATT write while our request is in flight.
+        initializingMtu = true;
+        update("connecting", "Đang chuẩn bị đường truyền BLE…");
+        if (routeShape && negotiatedMtu == 0 && !mtuRequested && !skipMtuRequest) {
+            try {
+                mtuRequested = gatt.requestMtu(517);
+                if (mtuRequested) {
+                    main.postDelayed(initialMtuTimeout, 5000);
+                    return;
+                }
+            } catch (SecurityException error) {
+                connectionFailed("Bluetooth chưa được cấp quyền.", false);
+                return;
+            }
+        }
+        finishReady();
+    }
+
+    private void onInitialMtuTimeout() {
+        if (!initializingMtu) return;
+        // Some phone stacks never deliver this callback. Try the default MTU rather
+        // than asking the same stack to exchange MTU on each short-lived session.
+        skipMtuRequest = true;
+        Log.w(TAG, "Initial MTU timeout; using default payload and skipping request on recovery");
+        finishReady();
+    }
+
+    private void finishReady() {
+        if (!initializingMtu || gatt == null || destroyed) return;
+        main.removeCallbacks(initialMtuTimeout);
+        initializingMtu = false;
+        negotiatedMtu = Math.max(23, negotiatedMtu);
+        readySince = SystemClock.elapsedRealtime();
+        optionalAfter = readySince + BlePolicy.optionalDelay(retries);
+        navConfirmed = false;
         session = ThreadLocalRandom.current().nextInt();
         sequence = 0;
         queued = null;
@@ -327,13 +374,8 @@ final class WayDialBle {
         if (!address.equals(preferences.getString(SCREEN_ADDRESS, ""))) {
             preferences.edit().putString(SCREEN_ADDRESS, address).putString(SCREEN_NAME, preferred.name).apply();
         }
-        update("ready", "Đã kết nối " + preferred.name + ".");
-        // The route shape makes packets up to 85 bytes; one write at a larger MTU beats a long write.
-        // Ask for the same 517 the firmware update uses: the MTU can be exchanged only once per
-        // connection, and the update then reuses it instead of falling back to long writes.
-        if (routeShape && gatt != null) {
-            try { gatt.requestMtu(517); } catch (SecurityException ignored) {}
-        }
+        Log.i(TAG, "GATT initialized mtu=" + negotiatedMtu + " requested=" + mtuRequested);
+        update("ready", "BLE đã nối • đang xác nhận gói dẫn đường…");
     }
 
     void publish(boolean guidance, int maneuver, int meters, int speedTenths, int speedLimit, int roadAlerts,
@@ -350,14 +392,15 @@ final class WayDialBle {
             speedLimit, roadAlerts);
         if (demo) packet = NavPacket.demo(packet);
         // Older firmware rejects anything longer than 20 bytes.
-        if (routeShape && guidance) packet = NavPacket.withShape(packet, shape);
-        if (shownMap != null && frame != null) packet = NavPacket.withPose(packet, shownMap.pose(frame));
+        if (routeShape && guidance) packet = BlePolicy.fit(packet, NavPacket.withShape(packet, shape), negotiatedMtu);
+        if (shownMap != null && frame != null)
+            packet = BlePolicy.fit(packet, NavPacket.withPose(packet, shownMap.pose(frame)), negotiatedMtu);
         if (signDetail && roadSigns && roadAlerts != 0)
             packet = NavPacket.withSign(packet, sign, signMeters, negotiatedMtu);
         enqueue(packet);
     }
 
-    boolean showsMap() { return isReady() && mapCharacteristic != null && negotiatedMtu >= 100; }
+    boolean showsMap() { return isReady() && !bulkSuspended && mapCharacteristic != null && negotiatedMtu >= 100; }
 
     /** 0 motorcycle, 1 car, 2 taxi: the rider's choice, kept on the phone and by the screen. */
     int vehicle() { return preferences.getInt(VEHICLE_KEY, 0); }
@@ -420,7 +463,7 @@ final class WayDialBle {
     }
 
     private byte[] nextPictureChunk() {
-        if (picture == null || negotiatedMtu < 100) return null;
+        if (picture == null || negotiatedMtu < 100 || bulkSuspended) return null;
         int size = pictureBytes(), count = (picture.length + size - 1) / size, from = pictureChunk * size;
         int length = Math.min(size, picture.length - from);
         return ByteBuffer.allocate(5 + length).order(ByteOrder.LITTLE_ENDIAN).put((byte) 5)
@@ -432,7 +475,7 @@ final class WayDialBle {
         main.removeCallbacks(writeTimeout);
         sending = false;
         boolean done = status == BluetoothGatt.GATT_SUCCESS;
-        if (done) busyWrites = 0;
+        if (done) writeSucceeded();
         else Log.w(TAG, sentKind + " write refused, status=" + status);
         switch (sentKind) {
             case VEHICLE:
@@ -491,13 +534,15 @@ final class WayDialBle {
         main.removeCallbacks(writeTimeout);
         sending = false;
         if (status == BluetoothGatt.GATT_SUCCESS) {
-            busyWrites = 0;
+            writeSucceeded();
             // A patch that arrived during this write has restarted the count at 0.
             if (sentMap == latestMap && ++mapChunk == mapChunks) {
+                bulkFailures = 0;
                 MapPatch sent = latestMap;
                 // The screen unpacks a patch beside its drawing; name it only once it is ready.
+                BluetoothGatt client = gatt;
                 main.postDelayed(() -> {
-                    if (sent == latestMap && mapChunk > 0 && mapChunk == mapChunks && mapCharacteristic != null) shownMap = sent;
+                    if (client == gatt && sent == latestMap && mapChunk > 0 && mapChunk == mapChunks && mapCharacteristic != null) shownMap = sent;
                 }, MAP_UNPACK_MS);
             }
         } else {
@@ -537,7 +582,7 @@ final class WayDialBle {
         try {
             gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
             if (negotiatedMtu > 23) startTransfer(negotiatedMtu - 3);
-            else if (gatt.requestMtu(517)) main.postDelayed(mtuTimeout, 3000);
+            else if (!mtuRequested && (mtuRequested = gatt.requestMtu(517))) main.postDelayed(mtuTimeout, 3000);
             else startTransfer(20);
         } catch (SecurityException error) { updateFailed("Bluetooth chưa được cấp quyền."); }
     }
@@ -632,9 +677,8 @@ final class WayDialBle {
 
     /** Tries again after an error that stopped the automatic reconnection. */
     void retry() {
-        if (!active || gatt != null || scanning) return;
+        if (!active || gatt != null || scanning || reconnectPending || "error".equals(state)) return;
         restoreScreen();
-        retries = 0;
         scheduleReconnect(0);
     }
 
@@ -658,15 +702,25 @@ final class WayDialBle {
     }
 
     private void flush() {
-        if (sending || gatt == null || packetCharacteristic == null || !"ready".equals(state)) return;
+        if (sending || initializingMtu || gatt == null || packetCharacteristic == null || !"ready".equals(state)) return;
+        long now = SystemClock.elapsedRealtime();
         main.removeCallbacks(retryWrite);
-        if (queued != null && SystemClock.elapsedRealtime() - queuedAt > FRAME_MAX_AGE_MS) queued = null;
+        if (now < writeBlockedUntil) {
+            main.postDelayed(retryWrite, writeBlockedUntil - now);
+            return;
+        }
+        if (queued != null && now - queuedAt > FRAME_MAX_AGE_MS) queued = null;
+        // Verify authenticated navigation before optional writes on each connection.
+        if (queued == null && !navConfirmed) return;
         Kind kind;
         byte[] bytes = queued;
         BluetoothGattCharacteristic target = packetCharacteristic;
         byte[] extra = nextExtra();
         if (bytes != null) kind = Kind.NAV;
-        else if (tapSwitch != null) {
+        else if (now < optionalAfter) {
+            main.postDelayed(retryWrite, optionalAfter - now);
+            return;
+        } else if (tapSwitch != null) {
             kind = Kind.TAPS;
             bytes = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
         } else if (extra != null) {
@@ -677,6 +731,9 @@ final class WayDialBle {
             kind = Kind.VEHICLE;
             target = vehicleCharacteristic;
             bytes = new byte[] {(byte) vehicle()};
+        } else if (now < bulkAfter) {
+            main.postDelayed(retryWrite, bulkAfter - now);
+            return;
         } else if ((bytes = nextMapChunk()) != null) {
             kind = Kind.MAP;
             target = mapCharacteristic;
@@ -698,13 +755,16 @@ final class WayDialBle {
             connectionFailed("Bluetooth chưa được cấp quyền.", false);
             return;
         }
-        if (result == BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY && busyWrites++ < 3) {
-            if (kind == Kind.NAV) queued = bytes;
-            main.postDelayed(retryWrite, 125);
-            return;
-        }
         if (result != BluetoothStatusCodes.SUCCESS) {
-            connectionFailed("Chưa gửi được dữ liệu. Đang nối lại.", true);
+            Log.w(TAG, "write start kind=" + kind + " code=" + result + " mtu=" + negotiatedMtu);
+            // API <33 only returns false, not the reason why GATT rejected the operation.
+            if (result == BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY ||
+                (Build.VERSION.SDK_INT < 33 && result == BluetoothStatusCodes.ERROR_UNKNOWN)) {
+                if (kind == Kind.NAV) queued = bytes;
+                deferBusyWrite();
+            } else if (kind == Kind.MAP) onMapWrite(result);
+            else if (kind != Kind.NAV) onExtraWrite(result);
+            else connectionFailed("Chưa gửi được dữ liệu BLE • mã " + result, true);
             return;
         }
         if (kind == Kind.NAV) {
@@ -716,7 +776,33 @@ final class WayDialBle {
             pendingMeters=detail ? (bytes[tail+3]&255) | ((bytes[tail+4]&255)<<8) : 0;
         }
         sending = true;
-        main.postDelayed(writeTimeout, 3500);
+        if (kind == Kind.MAP || kind == Kind.PICTURE) bulkAfter = now + BlePolicy.BULK_GAP_MS;
+        main.postDelayed(writeTimeout, BlePolicy.WRITE_TIMEOUT_MS);
+    }
+
+    private void writeSucceeded() {
+        busyWrites = 0;
+        busySince = -1;
+        writeBlockedUntil = 0;
+    }
+
+    private void deferBusyWrite() {
+        long now = SystemClock.elapsedRealtime();
+        if (busySince < 0) busySince = now;
+        if (now - busySince >= BlePolicy.BUSY_BUDGET_MS) {
+            connectionFailed("Hàng đợi BLE không phản hồi • đang phục hồi kết nối.", true);
+            return;
+        }
+        long delay = BlePolicy.busyDelay(busyWrites++);
+        writeBlockedUntil = now + delay;
+        main.removeCallbacks(retryWrite);
+        main.postDelayed(retryWrite, delay);
+    }
+
+    private void onWriteTimeout() {
+        Log.w(TAG, "write callback timeout kind=" + sentKind + " mtu=" + negotiatedMtu);
+        // Do not overlap a new write with a possibly still-in-flight ATT operation.
+        connectionFailed("Đồng hồ không phản hồi gói " + sentKind + " • đang phục hồi BLE.", true);
     }
 
     private boolean write(BluetoothGattCharacteristic target, byte[] bytes) {
@@ -764,8 +850,11 @@ final class WayDialBle {
         main.removeCallbacks(retryWrite);
         main.removeCallbacks(otaTimeout);
         main.removeCallbacks(mtuTimeout);
+        main.removeCallbacks(initialMtuTimeout);
         waitingForBond = false;
-        busyWrites = 0;
+        initializingMtu = mtuRequested = navConfirmed = false;
+        bulkAfter = 0;
+        writeSucceeded();
         sending = false;
         queued = null;
         packetCharacteristic = null;
@@ -794,19 +883,28 @@ final class WayDialBle {
         }
     }
 
-    private void scheduleReconnect(long delay) {
+    private void cancelReconnect() {
         main.removeCallbacks(reconnectTask);
+        reconnectPending = false;
+    }
+
+    private void scheduleReconnect(long delay) {
+        cancelReconnect();
         if (!active || preferred == null || adapter == null) return;
         try {
-            if (adapter.isEnabled()) main.postDelayed(reconnectTask, delay);
+            if (adapter.isEnabled()) {
+                reconnectPending = true;
+                main.postDelayed(reconnectTask, delay);
+            }
             else update("lost", "Bluetooth đang tắt. WayDial sẽ kết nối lại khi bật.");
         } catch (SecurityException error) { permissionDenied(); }
     }
 
     private void reconnect() {
+        reconnectPending = false;
         if (!active || preferred == null || gatt != null || scanning) return;
         boolean autoConnect = retries >= 2;
-        retries = Math.min(retries + 1, RETRY_DELAYS_MS.length - 1);
+        retries = Math.min(retries + 1, BlePolicy.MAX_RETRY_LEVEL);
         connect(preferred, autoConnect);
     }
 
@@ -816,12 +914,18 @@ final class WayDialBle {
     }
 
     private void connectionFailed(String text, boolean retry) {
+        if (retry && (sending || busySince >= 0) && (sentKind == Kind.MAP || sentKind == Kind.PICTURE) && ++bulkFailures >= 2) {
+            bulkSuspended = true;
+            Log.w(TAG, "Bulk transfer suspended after repeated transport failures; navigation remains enabled");
+        }
+        Log.w(TAG, "link failure state=" + state + " mtu=" + negotiatedMtu + " navAck=" + navConfirmed + " retry=" + retry + ": " + text);
         if (retry && isReady() && lostAt < 0) lostAt = SystemClock.elapsedRealtime();
-        main.removeCallbacks(reconnectTask);
+        cancelReconnect();
         closeGatt();
         boolean willRetry = retry && preferred != null;
-        update(willRetry ? "lost" : "error", text);
-        if (willRetry) scheduleReconnect(RETRY_DELAYS_MS[retries]);
+        long delay = BlePolicy.reconnectDelay(retries);
+        if (willRetry) scheduleReconnect(delay);
+        update(willRetry ? "lost" : "error", willRetry ? text + " • thử lại sau " + (delay / 1000) + "s" : text);
     }
 
     void close() {
@@ -868,6 +972,7 @@ final class WayDialBle {
             main.post(() -> {
                 if (client != gatt || destroyed) return;
                 if (status == BluetoothGatt.GATT_SUCCESS && connection == BluetoothProfile.STATE_CONNECTED) {
+                    if (isReady() || initializingMtu || waitingForBond || upgrade != null) return;
                     try {
                         // Reported so the service keeps the phone awake until the screen is ready.
                         update("connecting", "Đang kết nối " + preferred.name + "…");
@@ -876,10 +981,10 @@ final class WayDialBle {
                         if (!client.discoverServices()) connectionFailed("Không đọc được dịch vụ của đồng hồ.", true);
                     } catch (SecurityException error) { connectionFailed("Bluetooth chưa được cấp quyền.", false); }
                 } else if (connection == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-                    Log.i(TAG, "GATT disconnected, status=" + status);
+                    Log.i(TAG, "GATT disconnected, status=" + status + " connection=" + connection);
                     if (upgrade == Upgrade.REBOOT) connectionFailed("Đồng hồ đang khởi động lại.", true);
                     else if (upgrade != null) updateFailed("Mất kết nối khi cập nhật. Có thể ghép lại và thử lại.");
-                    else connectionFailed(waitingForBond ? "Ghép nối chưa hoàn tất. Hãy quét lại." : "Đồng hồ mất kết nối.", !waitingForBond);
+                    else connectionFailed(waitingForBond ? "Ghép nối chưa hoàn tất. Hãy quét lại." : "Đồng hồ mất kết nối • GATT=" + status, !waitingForBond);
                 }
             });
         }
@@ -887,7 +992,7 @@ final class WayDialBle {
         @Override
         public void onServicesDiscovered(BluetoothGatt client, int status) {
             main.post(() -> {
-                if (client != gatt || destroyed) return;
+                if (client != gatt || destroyed || isReady() || initializingMtu || waitingForBond || upgrade != null) return;
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     connectionFailed("Chưa đọc được dịch vụ Bluetooth. Đang nối lại.", true);
                     return;
@@ -946,21 +1051,24 @@ final class WayDialBle {
                     onOtaWrite(characteristic, status);
                     return;
                 }
-                if (characteristic == mapCharacteristic && mapCharacteristic != null) {
+                if (!sending) return;
+                if (sentKind == Kind.MAP && MAP.equals(characteristic.getUuid())) {
                     onMapWrite(status);
                     return;
                 }
-                if (characteristic != packetCharacteristic
-                    && (characteristic == vehicleCharacteristic || characteristic == extrasCharacteristic)) {
+                if ((sentKind == Kind.VEHICLE && VEHICLE.equals(characteristic.getUuid()))
+                    || ((sentKind == Kind.EXTRA || sentKind == Kind.PICTURE) && EXTRAS.equals(characteristic.getUuid()))) {
                     onExtraWrite(status);
                     return;
                 }
-                if (characteristic != packetCharacteristic) return;
+                if (sentKind != Kind.NAV || !PACKET.equals(characteristic.getUuid())) return;
                 main.removeCallbacks(writeTimeout);
                 sending = false;
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    retries = 0;
-                    busyWrites = 0;
+                    if (SystemClock.elapsedRealtime() - readySince >= BlePolicy.STABLE_MS) retries = 0;
+                    writeSucceeded();
+                    boolean first = !navConfirmed;
+                    navConfirmed = true;
                     acknowledgedFrames++;
                     ackSeq = pendingSeq;
                     ackLimit = pendingLimit;
@@ -972,6 +1080,11 @@ final class WayDialBle {
                         recoveries++;
                         Log.i(TAG, "Navigation write acknowledged after reconnect in " + lastRecovery + " ms");
                     }
+                    if (first && upgrade == null) {
+                        Log.i(TAG, "First authenticated navigation write acknowledged");
+                        update("ready", "Đã kết nối " + preferred.name + " • MTU " + negotiatedMtu
+                            + (bulkSuspended ? " • chế độ ổn định (tạm dừng truyền ảnh/bản đồ)" : ""));
+                    }
                     if (upgrade == Upgrade.WAIT_NAV) prepareTransfer();
                     else flush();
                 }
@@ -980,9 +1093,9 @@ final class WayDialBle {
                     boolean retry = retries < 2;
                     connectionFailed(retry ? "Đang khôi phục liên kết Bluetooth đã ghép nối."
                         : "Không xác thực được đồng hồ. Hãy quét và ghép nối lại.", retry);
-                } else if (upgrade == null && status == BluetoothGatt.GATT_CONNECTION_CONGESTED && busyWrites++ < 3) {
-                    main.postDelayed(retryWrite, 125);
-                } else connectionFailed("Gửi dữ liệu đến đồng hồ chưa thành công.", true);
+                } else if (upgrade == null && status == BluetoothGatt.GATT_CONNECTION_CONGESTED) {
+                    deferBusyWrite();
+                } else connectionFailed("Gửi dữ liệu BLE chưa thành công • GATT=" + status, true);
             });
         }
 
@@ -1003,8 +1116,13 @@ final class WayDialBle {
         @Override public void onMtuChanged(BluetoothGatt client, int mtu, int status) {
             main.post(() -> {
                 if (client != gatt) return;
-                if (status == BluetoothGatt.GATT_SUCCESS) negotiatedMtu = mtu;
-                if (upgrade == Upgrade.MTU) startTransfer(status == BluetoothGatt.GATT_SUCCESS ? mtu - 3 : 20);
+                Log.i(TAG, "MTU callback status=" + status + " mtu=" + mtu);
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    negotiatedMtu = Math.max(23, mtu);
+                    if (mtu > 23) skipMtuRequest = false;
+                }
+                if (initializingMtu) finishReady();
+                else if (upgrade == Upgrade.MTU) startTransfer(status == BluetoothGatt.GATT_SUCCESS ? mtu - 3 : 20);
             });
         }
 

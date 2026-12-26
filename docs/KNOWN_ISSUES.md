@@ -56,3 +56,25 @@ key is changed. Device may still advertise as WayDial S3 for compatibility.
 The brand, dashboard and demo source are not yet target-built or tested on a
 phone here; run host tests and both target builds before flashing. APK
 manifest checks now print diagnostic output, including aapt2 key spelling.
+
+## MotoHUD 0.8.1 BLE stability candidate
+
+Reported symptom: connects then reconnects repeatedly. Source inspection found
+the previous app declared readiness before the MTU exchange, allowed optional
+transfers immediately, and disconnected after a few busy write starts.
+The replacement waits for the initial MTU callback (or a bounded fallback to
+23), fits route extensions to the known MTU, verifies the first authenticated
+navigation write, serializes writes, slows bulk chunks, backs off on congestion
+and retains reconnect backoff across brief successful sessions. Two repeated
+lost connections during bulk writes pause bulk transfer until the user selects
+the device again; basic navigation remains enabled. This does not weaken BLE
+authentication or signed OTA verification, or change the firmware.
+
+Two APK package IDs may be installed from previous builds. Stop the unused
+WayDial/MotoHUD variants and other BLE scanners before a test; they can compete
+for the single ESP32 connection. No phone restart, unbond or flash is required
+for this APK-only test. Use `adb logcat -v time -s WayDialBle WayDial` plus
+ESP32 serial logs to identify remaining GATT errors, authentication problems,
+or controller-initiated disconnects. Test idle for 2 minutes, demo for 5 minutes,
+and reconnection after ESP32 power loss. Test only while stationary.
+The exact physical disconnect reason is not yet confirmed by device logs.
