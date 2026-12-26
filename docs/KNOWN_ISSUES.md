@@ -25,3 +25,11 @@
   against real road signs.
 
 Local verification: the three Python tests (partition alignment/NVS preservation, asset manifest, generated font ABI) passed. Bash syntax and Python compile checks passed. Java test is supplied but not executed here because the JDK compiler is absent; Rust and Android SDK are also absent.
+
+The user's Fedora log confirms the original SDK APK, Java wire test, 48 Rust
+tests (4 ignored), and ESP32 target build/flash completed. Android installation
+and target runtime still need confirmation. The separate Gradle APK
+(`vn.motohud.waydial`) is a packaging alternative with unchanged protocol and
+permissions, not a verified fix for an unknown installation error. The new
+host-side manifest/ZIP checks can run without the Android SDK; Gradle APK
+compilation and installation must be verified on the user's system.

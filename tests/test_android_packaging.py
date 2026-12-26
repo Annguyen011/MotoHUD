@@ -1,0 +1,41 @@
+import sys, tempfile, unittest, zipfile
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from prepare_gradle_manifest import prepare, ANDROID
+from verify_apk import verify
+
+class AndroidPackagingTests(unittest.TestCase):
+    def test_manifest_same_permissions_and_components(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ROOT / "android/app/src/main/AndroidManifest.xml"
+            generated = Path(tmp) / "AndroidManifest.xml"
+            prepare(source, generated)
+            old = ET.parse(source).getroot()
+            new = ET.parse(generated).getroot()
+            self.assertNotIn("package", new.attrib)
+            self.assertIsNone(new.find("uses-sdk"))
+            self.assertEqual([x.attrib for x in old.findall("uses-permission")],
+                             [x.attrib for x in new.findall("uses-permission")])
+            for tag in ("activity", "service"):
+                old_entries = old.findall("application/" + tag)
+                new_entries = new.findall("application/" + tag)
+                self.assertEqual(len(old_entries), len(new_entries))
+                for before, after in zip(old_entries, new_entries):
+                    expected = before.get(ANDROID + "name")
+                    if expected.startswith("."):
+                        expected = "vn.waydial.app" + expected
+                    self.assertEqual(after.get(ANDROID + "name"), expected)
+                    self.assertEqual(after.get(ANDROID + "exported"), before.get(ANDROID + "exported"))
+    def test_reject_invalid_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "bad.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", b"manifest")
+            with self.assertRaises(ValueError):
+                verify(apk)
+
+if __name__ == "__main__":
+    unittest.main()

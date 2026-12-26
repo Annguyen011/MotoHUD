@@ -53,6 +53,23 @@
       }
     },
     {
+      "label": "WayDial: Android build (Gradle)",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "scripts/dev.sh",
+        "android-build-gradle"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
       "label": "WayDial: ESP32 build",
       "type": "shell",
       "command": "bash",

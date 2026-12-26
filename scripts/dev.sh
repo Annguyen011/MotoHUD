@@ -20,6 +20,7 @@ case "${1:-}" in
     mkdir -p "$HOME/Downloads"
     cp android/WayDial-LCD147-debug.apk "$HOME/Downloads/WayDial-LCD147-debug.apk"
     echo "APK: $HOME/Downloads/WayDial-LCD147-debug.apk" ;;
+  android-build-gradle) bash android/build-gradle.sh ;;
   android-install)
     [[ -f android/WayDial-LCD147-debug.apk ]] || { echo "Build the app first."; exit 1; }
     adb install -r android/WayDial-LCD147-debug.apk ;;
@@ -42,5 +43,5 @@ case "${1:-}" in
         --partition-table firmware/partitions.csv --target-app-partition app0 \
         --bootloader "$(dirname "$elf")/bootloader.bin" "$elf" ;;
   esp-monitor) port_free; espflash monitor --port "$PORT" --baud 115200 ;;
-  *) echo "Use: scripts/dev.sh setup-local|android-build|android-install|host-tests|esp-build|esp-upload|esp-monitor"; exit 2 ;;
+  *) echo "Use: scripts/dev.sh setup-local|android-build|android-build-gradle|android-install|host-tests|esp-build|esp-upload|esp-monitor"; exit 2 ;;
 esac

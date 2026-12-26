@@ -85,3 +85,23 @@ chủ đích của lần port. Không sử dụng khi đang lái xe cho tới kh
 - Chi tiết kỹ thuật giao thức ở `firmware/README.md` và `android/README.md`
   của WayDial gốc; các chân màn tròn và lệnh nạp merged image trong tài liệu
   gốc **không sử dụng cho LCD147**.
+
+### APK Android Gradle tùy chọn
+
+Nếu Android không cài được APK đóng gói bằng SDK script, thử bản build độc lập
+bằng Android Gradle Plugin 9.1.1, Gradle 9.3.1, SDK 36, JDK 21:
+
+```bash
+bash scripts/dev.sh android-build-gradle
+```
+
+APK: `~/Downloads/WayDial-LCD147-Gradle-debug.apk`. Package riêng
+`vn.motohud.waydial`, giữ nguyên mã Java, BLE và quyền ứng dụng; không cần
+nạp firmware lại. Tên hiển thị WayDial LCD147 Gradle. Mỗi bản có dữ liệu
+và cài đặt riêng; chỉ mở một app BLE mỗi lần. Script kiểm CRC, DEX,
+manifest, chữ ký và in SHA-256. Không thêm dữ liệu thừa chỉ để tăng kích cỡ.
+Mặc định lấy wrapper Gradle có sẵn của NavBridge; nếu cần chọn wrapper khác
+qua `WAYDIAL_GRADLE_WRAPPER`. Bản Gradle chưa được build target trong
+môi trường trợ lý; cần kiểm tra trên Fedora và điện thoại. Nếu không cài được,
+lấy mã lỗi bằng `adb install -r ~/Downloads/WayDial-LCD147-Gradle-debug.apk`;
+không tắt Play Protect hoặc bỏ qua cảnh báo an toàn.
