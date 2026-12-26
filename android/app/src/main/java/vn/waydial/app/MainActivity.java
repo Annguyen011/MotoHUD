@@ -50,7 +50,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private byte[] selected;
     private TextView watchTitle, watchDetail, mapTitle, mapDetail;
     private ProgressBar progress;
-    private Button update, connect, forget, mapAction;
+    private Button update, connect, forget, mapAction, basicBle;
     private LinearLayout devices;
     private final Button[] vehicles = new Button[3];
     private final LinearLayout[] dials = new LinearLayout[4];
@@ -84,7 +84,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         header.addView(brand,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
         connectionButton=button("Kết nối HUD",false,v->{
             showPage(false);
-            if(service!=null && !service.bluetooth.knowsScreen()) service.bluetooth.scan();
+            if(service!=null && !service.bluetooth.isReady() && !service.bluetooth.busy()) service.bluetooth.retryNow();
         });
         header.addView(connectionButton,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)));
         root.addView(header);
@@ -151,7 +151,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }));
         update = add(watch, button("Chọn tệp firmware (.mnav)", false, v -> chooseFirmware()));
         show(update,false);
-        connect = add(watch, button("Tìm đồng hồ", true, v -> { if (service != null) service.bluetooth.scan(); }));
+        connect = add(watch, button("Tìm đồng hồ", true, v -> { if (service != null) service.bluetooth.retryNow(); }));
+        basicBle = add(watch, button("BLE cơ bản: Tắt", false, v -> {
+            if (service != null) service.bluetooth.setBasicMode(!service.bluetooth.basicMode());
+        }));
+        add(watch, text("Dùng BLE cơ bản để kiểm tra hướng rẽ và tốc độ, không truyền ảnh hoặc bản đồ HUD.", 13, MUTED, false));
         devices = column();
         watch.addView(devices);
         forget = add(watch, button("Quên đồng hồ này", false, v -> new AlertDialog.Builder(this)
@@ -315,9 +319,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
             service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
         preview.show(service.previewMap(),service.previewFrame(),service.previewShape(),demo);
         update.setAlpha(update.isEnabled() ? 1f : .45f);
-        show(connect, !known && !updating && hasBluetooth());
+        show(connect, !ready && !updating && hasBluetooth());
         connect.setEnabled(!busy);
-        connect.setText("scanning".equals(state) ? "Đang tìm…" : "Tìm đồng hồ");
+        connect.setText("scanning".equals(state) ? "Đang tìm…" : known ? "Nối lại HUD" : "Tìm đồng hồ");
+        basicBle.setEnabled(!updating);
+        basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
         show(forget, known && !updating);
         for (int i = 0; i < vehicles.length; i++) {
             boolean chosen = i == service.bluetooth.vehicle();
@@ -352,7 +358,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         if (demo) {
-            map("Mô phỏng", WAIT, ready ? "Đang gửi tuyến thử và tốc độ mẫu tới HUD." :
+            map("Mô phỏng", WAIT, ready ? (service.bluetooth.basicMode() ?
+                "BLE cơ bản: gửi hướng rẽ và tốc độ mẫu, không gửi bản đồ HUD." :
+                "Đang gửi tuyến thử và tốc độ mẫu tới HUD.") :
                 "Chỉ xem trên điện thoại; kết nối HUD để kiểm thử BLE.", null, null);
         } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()) {
             map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác và Thiết bị ở gần để vẽ bản đồ quanh xe.",

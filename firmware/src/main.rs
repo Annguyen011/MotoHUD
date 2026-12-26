@@ -121,12 +121,7 @@ mod device {
                 let psram=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) };
                 log::info!("LCD147 alive internal={} psram={}",internal,psram);
             }
-            let (state, reboot, changed, map) = link.lock().unwrap().snapshot(now);
-            if changed {
-                if let Err(err) = bluetooth::announce_services() {
-                    log::warn!("Could not record the announced services: {err}");
-                }
-            }
+            let (state, reboot, map) = link.lock().unwrap().snapshot(now);
             if reboot {
                 unsafe { sys::esp_restart() };
             }

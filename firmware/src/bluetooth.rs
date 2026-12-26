@@ -6,6 +6,7 @@ use esp32_nimble::{
 use esp_idf_svc::sys;
 use std::ffi::CStr;
 use std::sync::{
+    atomic::{AtomicU16, Ordering},
     mpsc::{channel, Sender},
     Arc, Mutex,
 };
@@ -27,6 +28,8 @@ const GATT_REVISION: u8 = 4;
 #[derive(Default)]
 pub struct Link {
     peer: Option<u16>,
+    connected_at: u64,
+    nav_frames: u32,
     generation: u32,
     hud: Option<(Navigation, Arc<hlp::Waze>, u64)>,
     hud_frames: u32,
@@ -50,8 +53,9 @@ pub struct Link {
     maps: [Option<Arc<MapTexture>>; 2],
     ota: Ota,
     secured: bool,
-    announced_services: bool,
-    changed_services: bool,
+    // If a previous Service Changed transaction timed out, retry the narrowly
+    // scoped repair before NimBLE restores this same peer's subscriptions.
+    repair_peer: Option<sys::ble_addr_t>,
 }
 
 /// What the Waze Mod channel hands to its own thread.
@@ -171,7 +175,7 @@ fn start_unpacking(link: Arc<Mutex<Link>>) -> anyhow::Result<Sender<Packed>> {
 }
 
 impl Link {
-    pub fn snapshot(&mut self, now: u64) -> (DisplayState, bool, bool, Option<Arc<MapTexture>>) {
+    pub fn snapshot(&mut self, now: u64) -> (DisplayState, bool, Option<Arc<MapTexture>>) {
         let waydial = self.navigation.fresh(now);
         // A clearly marked, explicit simulation is isolated from real Waze data.
         let demo = waydial.is_some_and(|nav| nav.has(DEMO));
@@ -220,7 +224,6 @@ impl Link {
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
             },
             self.ota.reboot_due(now),
-            std::mem::take(&mut self.changed_services),
             map.cloned(),
         )
     }
@@ -305,23 +308,91 @@ pub fn announce_services() -> anyhow::Result<()> {
     }
 }
 
-/// Drops this phone's pending indications. NimBLE ends a connection 30 s after an indication the
-/// phone never confirms, then sends it again on the next one, so the link would drop every 30 s.
-fn forget_pending_indications(peer: sys::ble_addr_t) {
+// ESP-IDF 5.5.3's NimBLE terminates the link when a GATT indication times out.
+// Capture the actual Service Changed transaction before the disconnect callback;
+// do not treat ordinary notifications or failed pairing as the same problem.
+const NO_CONN: u16 = u16::MAX;
+static SERVICE_CHANGE_TIMEOUT: AtomicU16 = AtomicU16::new(NO_CONN);
+static SERVICE_CHANGE_HANDLE: AtomicU16 = AtomicU16::new(0);
+
+fn find_service_change_handle() {
+    // ble_svc_gatt_changed_handle() is feature-gated on GATT caching in IDF
+    // 5.5.3. The public characteristic lookup works with either SDK config.
+    let uuid16 = |value| sys::ble_uuid16_t {
+        u: sys::ble_uuid_t { type_: sys::BLE_UUID_TYPE_16 as u8 },
+        value,
+    };
+    let service = uuid16(0x1801);
+    let characteristic = uuid16(0x2a05);
+    let mut handle = 0u16;
+    let rc = unsafe {
+        sys::ble_gatts_find_chr(&service.u, &characteristic.u, std::ptr::null_mut(), &mut handle)
+    };
+    if rc == 0 {
+        SERVICE_CHANGE_HANDLE.store(handle, Ordering::Relaxed);
+    }
+    log::info!("BLE Service Changed lookup: rc={rc} attribute={handle}");
+}
+
+unsafe extern "C" fn trace_gap_event(
+    event: *mut sys::ble_gap_event,
+    _arg: *mut std::ffi::c_void,
+) -> i32 {
+    if event.is_null() { return 0; }
+    let event = unsafe { &*event };
+    if event.type_ as u32 == sys::BLE_GAP_EVENT_NOTIFY_TX as u32 {
+        let tx = unsafe { &event.__bindgen_anon_1.notify_tx };
+        let service_changed = SERVICE_CHANGE_HANDLE.load(Ordering::Relaxed);
+        if tx.indication() != 0 && service_changed != 0 && tx.attr_handle == service_changed {
+            log::info!("BLE Service Changed handle={} status={}", tx.conn_handle, tx.status);
+            if tx.status == sys::BLE_HS_ETIMEOUT as i32 {
+                SERVICE_CHANGE_TIMEOUT.store(tx.conn_handle, Ordering::Relaxed);
+                log::warn!("BLE Service Changed confirmation timeout");
+            }
+        }
+    }
+    0
+}
+
+fn install_gap_trace() {
+    // NimBLE retains this listener for the lifetime of the host (one init per boot).
+    let listener = Box::leak(Box::new(
+        std::mem::MaybeUninit::<sys::ble_gap_event_listener>::zeroed()
+    ));
+    let rc = unsafe {
+        sys::ble_gap_event_listener_register(
+            listener.as_mut_ptr(), Some(trace_gap_event), std::ptr::null_mut()
+        )
+    };
+    if rc != 0 { log::warn!("BLE GAP trace registration failed: {rc}"); }
+}
+
+/// Clear only the pending Service Changed indication for this authenticated peer.
+/// Other CCCD entries, subscription flags, bond keys and revision remain intact.
+/// An unconfirmed notification should not be retried forever after a usable
+/// navigation session, or after NimBLE explicitly timed out that indication.
+fn same_identity(a: &sys::ble_addr_t, b: &sys::ble_addr_t) -> bool {
+    (a.type_ & 1) == (b.type_ & 1) && a.val == b.val
+}
+
+fn clear_pending_service_change(peer: sys::ble_addr_t) {
+    let handle = SERVICE_CHANGE_HANDLE.load(Ordering::Relaxed);
+    if handle == 0 { return; }
     let mut key = sys::ble_store_key_cccd {
         peer_addr: peer,
+        chr_val_handle: handle,
         ..Default::default()
     };
-    // The store keys bonds by plain public/random type, without the "resolved identity" bit.
+    // The store uses public/random identity address types (without resolved bit).
     key.peer_addr.type_ &= 1;
     let mut value = sys::ble_store_value_cccd::default();
-    while unsafe { sys::ble_store_read_cccd(&key, &mut value) } == 0 {
-        if value.value_changed() != 0 {
-            value.set_value_changed(0);
-            let result = unsafe { sys::ble_store_write_cccd(&value) };
-            log::info!("Cleared an unconfirmed indication: {result}");
-        }
-        key.idx += 1;
+    let rc = unsafe { sys::ble_store_read_cccd(&key, &mut value) };
+    if rc == 0 && value.chr_val_handle == handle && value.value_changed() != 0 {
+        value.set_value_changed(0);
+        let result = unsafe { sys::ble_store_write_cccd(&value) };
+        log::info!("BLE Service Changed pending cleared: rc={result}");
+    } else {
+        log::info!("BLE Service Changed pending check: rc={rc}");
     }
 }
 
@@ -411,11 +482,19 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     let data = Arc::clone(&link);
     server.on_connect(move |server, peer| {
         let mut state = data.lock().unwrap();
+        if state.peer == Some(peer.conn_handle()) {
+            log::warn!("BLE duplicate connect event ignored: handle={}", peer.conn_handle());
+            return;
+        }
         if state.peer.is_some() {
+            drop(state);
             let _ = server.disconnect(peer.conn_handle());
             return;
         }
+        SERVICE_CHANGE_TIMEOUT.store(NO_CONN, Ordering::Relaxed);
         state.peer = Some(peer.conn_handle());
+        state.connected_at = millis();
+        state.nav_frames = 0;
         state.generation = state.generation.wrapping_add(1);
         state.hud = None;
         state.secured = false;
@@ -423,24 +502,44 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.maps = Default::default();
         state.navigation = Receiver::default();
         state.passkey = None;
-        log::info!("BLE peer connected");
+        drop(state);
+        log::info!("BLE peer connected handle={} interval={:.2}ms latency={} supervision={}ms bonded={}",
+            peer.conn_handle(), f32::from(peer.interval()) * 1.25, peer.latency(),
+            u32::from(peer.timeout()) * 10, peer.bonded());
     });
     let data = Arc::clone(&link);
     server.on_disconnect(move |peer, reason| {
         let mut state = data.lock().unwrap();
-        if state.peer == Some(peer.conn_handle()) {
-            state.peer = None;
-            state.hud = None;
-            state.song = None;
-            state.incoming_picture = Parts::default();
-            state.passkey = None;
-            state.navigation = Receiver::default();
-            state.ota.disconnect();
-            if std::mem::take(&mut state.secured) {
-                forget_pending_indications(peer.id_address().into());
-            }
+        let status = reason.as_ref().err().map_or(0, |error| error.code());
+        if state.peer != Some(peer.conn_handle()) {
+            log::warn!("BLE disconnect for inactive handle={} reason=0x{status:x}", peer.conn_handle());
+            return;
         }
-        log::info!("BLE peer disconnected {reason:?}");
+        let elapsed = millis().saturating_sub(state.connected_at);
+        let nav_frames = state.nav_frames;
+        let timed_out = SERVICE_CHANGE_TIMEOUT.swap(NO_CONN, Ordering::Relaxed) == peer.conn_handle();
+        // Navigation writes have WRITE_ENC | WRITE_AUTHEN; a decoded packet proves
+        // that this application could use the secured characteristics.
+        let usable = nav_frames > 0 && (state.secured || peer.bonded());
+        state.peer = None;
+        state.hud = None;
+        state.song = None;
+        state.incoming_picture = Parts::default();
+        state.incoming_map = Assembler::default();
+        state.passkey = None;
+        state.navigation = Receiver::default();
+        state.ota.disconnect();
+        state.secured = false;
+        let peer_id: sys::ble_addr_t = peer.id_address().into();
+        if timed_out {
+            state.repair_peer = Some(peer_id);
+        }
+        drop(state);
+        log::info!("BLE peer disconnected reason=0x{status:x} {reason:?} duration={}ms nav={} service_timeout={} bonded={} encrypted={}",
+            elapsed, nav_frames, timed_out, peer.bonded(), peer.encrypted());
+        if timed_out || usable {
+            clear_pending_service_change(peer_id);
+        }
     });
     let data = Arc::clone(&link);
     server.on_passkey_request(move || {
@@ -458,13 +557,18 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         let mut state = data.lock().unwrap();
         if state.peer == Some(peer.conn_handle()) {
             state.passkey = None;
-            state.secured = result.is_ok();
+            state.secured = result.is_ok() && peer.encrypted() && peer.authenticated();
         }
-        if result.is_ok() && !state.announced_services {
-            state.announced_services = true;
-            state.changed_services = true;
-        }
-        log::info!("BLE authentication {result:?}");
+        let peer_id: sys::ble_addr_t = peer.id_address().into();
+        let repair = state.peer == Some(peer.conn_handle()) && state.secured
+            && state.repair_peer.as_ref().is_some_and(|previous| same_identity(previous, &peer_id));
+        drop(state);
+        // In this pinned NimBLE version ENC_CHANGE is delivered before
+        // ble_gatts_bonding_restored(). A failed pending CCCD write from the
+        // disconnect can be retried now, before the same indication is sent.
+        if repair { clear_pending_service_change(peer_id); }
+        log::info!("BLE authentication {result:?} bonded={} encrypted={} authenticated={}",
+            peer.bonded(), peer.encrypted(), peer.authenticated());
     });
 
     let service_id = uuid128!("9e4d0001-4c6b-4f74-901a-e9bb870d2fc2");
@@ -482,7 +586,9 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 if state.navigation.session() != Some(packet.session) {
                     log::info!("WayDial session started");
                 }
-                state.navigation.accept(packet, millis());
+                if state.navigation.accept(packet, millis()) {
+                    state.nav_frames = state.nav_frames.saturating_add(1);
+                }
             }
         }
     });
@@ -796,6 +902,15 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     })?;
     drop(hud);
     server.start()?;
+    find_service_change_handle();
+    install_gap_trace();
+    // Record a genuine GATT revision change before accepting any connection.
+    // Do not inject Service Changed into the phone's active navigation writes
+    // after its first authentication. New phones discover the current layout.
+    if let Err(err) = announce_services() {
+        log::warn!("Could not record the GATT revision: {err}");
+    }
+    log::info!("MotoHUD BLE stability 0.8.2");
     let mut advertising = device.get_advertising().lock();
     advertising.scan_response(true).set_raw_data(hlp::ADV)?;
     advertising.set_raw_scan_response_data(hlp::SCAN)?;

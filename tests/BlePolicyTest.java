@@ -16,6 +16,7 @@ final class BlePolicyTest {
         check(BlePolicy.busyDelay(100) <= 1500, "Busy retry cap");
         check(BlePolicy.reconnectDelay(100) == 30000, "Reconnect bounded");
         check(BlePolicy.optionalDelay(3) > BlePolicy.optionalDelay(0), "Probation on repeated failure");
+        check(BlePolicy.STABLE_MS > 35000, "Do not reset reconnect backoff during observed 30-second loop");
         System.out.println("BLE policy tests passed");
     }
 }

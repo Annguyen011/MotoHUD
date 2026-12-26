@@ -78,3 +78,44 @@ ESP32 serial logs to identify remaining GATT errors, authentication problems,
 or controller-initiated disconnects. Test idle for 2 minutes, demo for 5 minutes,
 and reconnection after ESP32 power loss. Test only while stationary.
 The exact physical disconnect reason is not yet confirmed by device logs.
+
+## MotoHUD 0.8.2: 25–35 second BLE disconnect candidate
+
+The user measured a 25–35 s connection lifetime, consistent with an unacknowledged
+GATT Service Changed indication. The project pins ESP-IDF v5.5.3, whose NimBLE
+`ble_gattc_timer` terminates a link when an indication transaction times out.
+The timer resemblance is not a confirmed disconnect cause until logs show it.
+
+The firmware now announces an actual GATT revision before advertising, instead
+of injecting Service Changed from the LCD render loop after authentication.
+It observes the actual Service Changed indication status, reports disconnect
+reason, connection age and accepted navigation frame count, and clears only
+the pending value-changed bit of that indication's CCCD for the appropriate
+peer after a timeout or a usable authenticated navigation session. If the
+timed-out peer reconnects, it retries that scoped repair before restoring the
+bonded subscriptions. A duplicate CONNECT for the identical handle is ignored.
+The service layout and revision, identity, authenticated characteristic
+permissions, bond keys, subscription flags, other CCCDs and signed OTA are
+unchanged. A previously persisted indication might still cause one initial
+disconnect before the repair; an unconfirmed service timeout is logged.
+The source-level GAP/CCCD calls were checked against the pinned esp-nimble
+submodule (039d2d62ed97fed632827fd51294f04068b2ca60) and
+esp32-nimble v0.14.0; target build/runtime remain unverified here.
+
+Android 0.8.2 has an optional **BLE cơ bản** mode: 20-byte authenticated
+navigation only, with map/route extensions, pictures and optional writes
+paused. Phone preview still works. There is an explicit reconnect action
+which retains the saved bond, and link failures include connection age.
+The normal default is full navigation. Reconnect backoff is no longer reset
+by a session that only survives the reported 25–35 second window.
+
+Use `bash scripts/ble-trace.sh /dev/ttyACM0 120` on Fedora with USB debugging
+authorized, ESP32 connected over USB, and the previous serial monitor closed.
+Reproduce while stationary. The script requires espflash monitor's
+`--no-reset` and `--non-interactive`, and captures both link logs into a
+private local Downloads folder (no upload, reboot, flash or logcat clear).
+Review summary.txt before sharing. If a 30 s timeout persists, look for
+`BLE Service Changed confirmation timeout`, `duration=...ms`,
+`service_timeout=true`, and the Android GATT status; if no such timeout is
+logged, investigate controller supervision, task starvation, or process
+lifecycle using the actual reason instead. Test BLE basic and full-map modes.

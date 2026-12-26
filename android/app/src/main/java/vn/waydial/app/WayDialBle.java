@@ -62,6 +62,7 @@ final class WayDialBle {
     private static final String TAG = "WayDialBle";
     private static final String SCREEN_ADDRESS = "screen_address";
     private static final String SCREEN_NAME = "screen_name";
+    private static final String BASIC_MODE = "basic_ble_mode";
     private static final long DIRECT_CONNECT_MS = 12000;
     private static final long AUTO_CONNECT_MS = 30000;
     private static final long DISCOVERY_MS = 6500;
@@ -193,7 +194,8 @@ final class WayDialBle {
     String diagnostic() {
         return "ble=" + state + " acknowledged=" + acknowledgedFrames + " signs=" + roadSigns + " detail=" + signDetail
             + " reconnects=" + recoveries + " recoveryMs=" + lastRecovery + " retry=" + retries
-            + " mtu=" + negotiatedMtu + " navConfirmed=" + navConfirmed + " bulkPaused=" + bulkSuspended;
+            + " mtu=" + negotiatedMtu + " navConfirmed=" + navConfirmed + " bulkPaused=" + bulkSuspended
+            + " basic=" + basicMode();
     }
 
     void report() {
@@ -392,15 +394,49 @@ final class WayDialBle {
             speedLimit, roadAlerts);
         if (demo) packet = NavPacket.demo(packet);
         // Older firmware rejects anything longer than 20 bytes.
-        if (routeShape && guidance) packet = BlePolicy.fit(packet, NavPacket.withShape(packet, shape), negotiatedMtu);
-        if (shownMap != null && frame != null)
-            packet = BlePolicy.fit(packet, NavPacket.withPose(packet, shownMap.pose(frame)), negotiatedMtu);
-        if (signDetail && roadSigns && roadAlerts != 0)
-            packet = NavPacket.withSign(packet, sign, signMeters, negotiatedMtu);
+        if (!basicMode()) {
+            if (routeShape && guidance) packet = BlePolicy.fit(packet, NavPacket.withShape(packet, shape), negotiatedMtu);
+            if (shownMap != null && frame != null)
+                packet = BlePolicy.fit(packet, NavPacket.withPose(packet, shownMap.pose(frame)), negotiatedMtu);
+            if (signDetail && roadSigns && roadAlerts != 0)
+                packet = NavPacket.withSign(packet, sign, signMeters, negotiatedMtu);
+        }
         enqueue(packet);
     }
 
-    boolean showsMap() { return isReady() && !bulkSuspended && mapCharacteristic != null && negotiatedMtu >= 100; }
+    boolean showsMap() { return isReady() && !basicMode() && !bulkSuspended && mapCharacteristic != null && negotiatedMtu >= 100; }
+
+    boolean basicMode() { return preferences.getBoolean(BASIC_MODE, false); }
+
+    void setBasicMode(boolean enabled) {
+        if (upgrade != null) return;
+        preferences.edit().putBoolean(BASIC_MODE, enabled).apply();
+        // An already accepted ATT operation is allowed to complete, but cannot
+        // acknowledge a patch from the previous mode.
+        queued = null;
+        shownMap = null;
+        sentMap = null;
+        mapChunk = 0;
+        if (!enabled) {
+            bulkSuspended = false;
+            bulkFailures = 0;
+        }
+        Log.i(TAG, "basic mode=" + enabled);
+        report();
+        flush();
+    }
+
+    /** The user's retry does not forget the bond, change the MAC or reset the phone. */
+    void retryNow() {
+        if (!active || destroyed || scanning || isReady() || upgrade != null || waitingForBond) return;
+        restoreScreen();
+        if (preferred == null) { scan(); return; }
+        cancelReconnect();
+        closeGatt();
+        retries = 0;
+        scheduleReconnect(1200);
+        update("lost", "Đang nối lại HUD đã lưu…");
+    }
 
     /** 0 motorcycle, 1 car, 2 taxi: the rider's choice, kept on the phone and by the screen. */
     int vehicle() { return preferences.getInt(VEHICLE_KEY, 0); }
@@ -463,7 +499,7 @@ final class WayDialBle {
     }
 
     private byte[] nextPictureChunk() {
-        if (picture == null || negotiatedMtu < 100 || bulkSuspended) return null;
+        if (picture == null || negotiatedMtu < 100 || bulkSuspended || basicMode()) return null;
         int size = pictureBytes(), count = (picture.length + size - 1) / size, from = pictureChunk * size;
         int length = Math.min(size, picture.length - from);
         return ByteBuffer.allocate(5 + length).order(ByteOrder.LITTLE_ENDIAN).put((byte) 5)
@@ -542,7 +578,7 @@ final class WayDialBle {
                 // The screen unpacks a patch beside its drawing; name it only once it is ready.
                 BluetoothGatt client = gatt;
                 main.postDelayed(() -> {
-                    if (client == gatt && sent == latestMap && mapChunk > 0 && mapChunk == mapChunks && mapCharacteristic != null) shownMap = sent;
+                    if (client == gatt && !basicMode() && sent == latestMap && mapChunk > 0 && mapChunk == mapChunks && mapCharacteristic != null) shownMap = sent;
                 }, MAP_UNPACK_MS);
             }
         } else {
@@ -711,7 +747,7 @@ final class WayDialBle {
         }
         if (queued != null && now - queuedAt > FRAME_MAX_AGE_MS) queued = null;
         // Verify authenticated navigation before optional writes on each connection.
-        if (queued == null && !navConfirmed) return;
+        if (queued == null && (!navConfirmed || basicMode())) return;
         Kind kind;
         byte[] bytes = queued;
         BluetoothGattCharacteristic target = packetCharacteristic;
@@ -918,7 +954,10 @@ final class WayDialBle {
             bulkSuspended = true;
             Log.w(TAG, "Bulk transfer suspended after repeated transport failures; navigation remains enabled");
         }
-        Log.w(TAG, "link failure state=" + state + " mtu=" + negotiatedMtu + " navAck=" + navConfirmed + " retry=" + retry + ": " + text);
+        Log.w(TAG, "link failure state=" + state + " mtu=" + negotiatedMtu + " navAck=" + navConfirmed
+            + " readyMs=" + (isReady() ? SystemClock.elapsedRealtime() - readySince : 0)
+            + " sending=" + sending + " kind=" + sentKind + " basic=" + basicMode()
+            + " retry=" + retry + ": " + text);
         if (retry && isReady() && lostAt < 0) lostAt = SystemClock.elapsedRealtime();
         cancelReconnect();
         closeGatt();
@@ -961,6 +1000,7 @@ final class WayDialBle {
     private final class GattEvents extends BluetoothGattCallback {
         @Override public void onServiceChanged(BluetoothGatt client) {
             main.post(() -> {
+                if (client == gatt) Log.i(TAG, "Service Changed callback state=" + state);
                 if (client == gatt && "ready".equals(state) && otaControl == null) {
                     connectionFailed("Đồng hồ vừa cập nhật dịch vụ Bluetooth. Đang kết nối lại.", true);
                 }
@@ -1083,7 +1123,7 @@ final class WayDialBle {
                     if (first && upgrade == null) {
                         Log.i(TAG, "First authenticated navigation write acknowledged");
                         update("ready", "Đã kết nối " + preferred.name + " • MTU " + negotiatedMtu
-                            + (bulkSuspended ? " • chế độ ổn định (tạm dừng truyền ảnh/bản đồ)" : ""));
+                            + (basicMode() ? " • BLE cơ bản" : bulkSuspended ? " • chế độ ổn định (tạm dừng truyền ảnh/bản đồ)" : ""));
                     }
                     if (upgrade == Upgrade.WAIT_NAV) prepareTransfer();
                     else flush();
