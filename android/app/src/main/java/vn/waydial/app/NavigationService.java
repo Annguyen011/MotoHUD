@@ -33,7 +33,7 @@ public final class NavigationService extends Service implements LocationListener
     private static final String RUN = "vn.waydial.app.RUN", STOP = "vn.waydial.app.STOP";
     private static final int NOTICE = 301;
     private static final String CHANNEL = "waydial_navigation";
-    private static final long TICK_MS = 850, DRIVE_TICK_MS = 250, HOLD_MS = 30000, PARKED_MS = 300000;
+    private static final long TICK_MS = 850, DRIVE_TICK_MS = 200, HOLD_MS = 30000, PARKED_MS = 300000;
     /** Less accurate than this, a position says too little to draw a map around. */
     private static final double MAP_ACCURACY = 100;
     /** Below this speed the GPS bearing is noise, so the map keeps its last heading. */
@@ -772,7 +772,7 @@ public final class NavigationService extends Service implements LocationListener
             for(String provider:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER,"fused"}){
                 try {
                     if(!locator.getAllProviders().contains(provider))continue;
-                    locator.requestLocationUpdates(provider,500L,0f,this,Looper.getMainLooper());
+                    locator.requestLocationUpdates(provider,250L,0f,this,Looper.getMainLooper());
                     listening=true;
                     Location last=locator.getLastKnownLocation(provider);
                     if(last!=null)onLocationChanged(last);
@@ -831,7 +831,7 @@ public final class NavigationService extends Service implements LocationListener
             changed();
         }
         if (navigating || waitingForFix
-                || (running && bluetooth != null && bluetooth.isReady() && !inspecting && now - publishedAt >= 180)) {
+                || (running && bluetooth != null && bluetooth.isReady() && !inspecting && now - publishedAt >= 120)) {
             main.removeCallbacks(tick);
             main.post(tick);
         }
@@ -858,7 +858,7 @@ public final class NavigationService extends Service implements LocationListener
                 sample.cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0,
                 sample.shape, sample.place, sample.cameraMeters > 0 ? 6 : 0, sample.cameraMeters);
             changed();
-            main.postDelayed(tick, 180);
+            main.postDelayed(tick, 120);
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();

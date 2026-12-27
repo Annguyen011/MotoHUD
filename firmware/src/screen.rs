@@ -184,7 +184,9 @@ pub struct DisplayState {
 }
 
 pub fn scene_index(state: Navigation, now: u64) -> usize {
-    let scene = if state.meters > 130 {
+    // Ride upright (scene 0) on straight stretches and while cruising; only lean
+    // into a turn when actually entering the corner (within 35 m).
+    let scene = if !state.has(GUIDANCE) || state.meters > 35 {
         0
     } else {
         match state.maneuver {

@@ -181,7 +181,7 @@ mod device {
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
             // Only schedule animation when the last frame actually had overflowing text.
-            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 20;
+            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 16;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
@@ -227,7 +227,7 @@ mod device {
             // light and always yield after slow SPI transfers.
             let busy=last_state.as_ref().is_some_and(|s| matches!(s.view,View::Map|View::Bike)
                 && !s.lighting && s.destination.is_none() && s.navigation.is_some());
-            let budget=if busy {16u64}else{25u64};
+            let budget=if busy {12u64}else{16u64};
             FreeRtos::delay_ms(budget.saturating_sub(spent).max(1) as u32);
         }
     }
@@ -242,7 +242,7 @@ mod device {
         let mut connected=false;
         let mut invalid=false;
         loop {
-            FreeRtos::delay_ms(if active { 8 } else { 12 });
+            FreeRtos::delay_ms(if active { 6 } else { 10 });
             let mut packet = [0u8; 14];
             let now = bluetooth::millis();
             // The original panel driver explicitly sent STOP before requestFrom.
