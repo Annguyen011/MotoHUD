@@ -304,8 +304,7 @@ impl Receiver {
         (now.saturating_sub(received) < EXPIRY_MS).then_some(packet)
     }
 
-    /// Decimetres ridden since the latest guidance or map packet at its speed, in 80 ms steps (the scene's
-    /// frame rate) and at most 1.5 s, so the map can scroll between packets.
+    /// Sample once per rendered frame. Freeze after 1.5 s without fresh data.
     pub fn travelled_dm(&self, now: u64) -> u16 {
         let Some((packet, received)) = self.latest else {
             return 0;
@@ -313,7 +312,7 @@ impl Receiver {
         if !(packet.has(GUIDANCE) || packet.pose.is_some()) || !packet.has(SPEED) {
             return 0;
         }
-        let age = now.saturating_sub(received).min(1500) / 80 * 80;
+        let age = now.saturating_sub(received).min(1500);
         // speed_tenths is km/h × 10; km/h × 10 × ms / 3600 = decimetres.
         (u64::from(packet.speed_tenths) * age / 3600) as u16
     }
@@ -488,10 +487,10 @@ mod tests {
         let mut receiver = Receiver::default();
         assert_eq!(receiver.travelled_dm(0), 0);
         assert!(receiver.accept(packet, 1000));
-        // 36 km/h is 10 m/s: 960 ms (rounded down to 80 ms steps) is 9.6 m.
-        assert_eq!(receiver.travelled_dm(2000), 96);
-        // Capped at 1.5 s, then rounded down to 1.44 s.
-        assert_eq!(receiver.travelled_dm(9000), 144);
+        assert_eq!(receiver.travelled_dm(1033), 3);
+        assert_eq!(receiver.travelled_dm(1066), 6);
+        assert_eq!(receiver.travelled_dm(2000), 100);
+        assert_eq!(receiver.travelled_dm(9000), 150);
     }
 
     #[test]

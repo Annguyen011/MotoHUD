@@ -145,9 +145,10 @@ impl MapTexture {
     /// One screen row. `forward` is metres ahead of the rider, `step` metres between pixels, and
     /// `depth_step` the metres of ground to the next row, which picks the level of detail.
     /// `alpha` (0..=32) fades the map into `far`. Pixels outside the patch are left alone.
-    pub fn row(
+    pub(crate) fn row(
         &self,
         pose: MapPose,
+        (sin, cos): (f32, f32),
         forward: f32,
         step: f32,
         depth_step: f32,
@@ -166,7 +167,6 @@ impl MapTexture {
         let size = (SIZE >> level) as i32;
         let texels = &self.levels[level];
         let scale = 65536.0 / (1 << level) as f32;
-        let (sin, cos) = pose.heading().sin_cos();
         let (x, y) = pose.position();
         let left = -(out.len() as f32) / 2.0 + 0.5;
         let across = step / METERS_PER_PIXEL;
@@ -232,7 +232,7 @@ mod tests {
         let sample = |degrees: f32, forward: f32| {
             let pose = MapPose::new(1, (224.0, 224.0), degrees.to_radians());
             let mut out = [0u16; 41];
-            map.row(pose, forward, 1.0, 1.0, 32, 0, &mut out);
+            map.row(pose, pose.heading().sin_cos(), forward, 1.0, 1.0, 32, 0, &mut out);
             (out[0], out[40])
         };
         assert_eq!(sample(0.0, 30.0), (COLORS[2], COLORS[2]));

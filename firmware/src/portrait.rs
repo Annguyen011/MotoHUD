@@ -31,6 +31,24 @@ const BG: Rgb565 = color(0x0883);
 const WHITE: Rgb565 = color(0xffff);
 const MUTED: Rgb565 = color(0xa5f9);
 const ACTIVE: Rgb565 = color(0x7f97);
+/// Reuse the inactive square framebuffer. Return inclusive LCD row bounds.
+/// A full frame is mandatory after any other consumer has used the scratch area.
+pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Option<(u16,u16)> {
+    let w = WIDTH as usize;
+    let old = &mut scratch[..pixels.len()];
+    let (first, last) = if valid {
+        let mut rows = old.chunks_exact(w).zip(pixels.chunks_exact(w)).enumerate();
+        let first = rows.find(|(_, (a,b))| a != b)?.0;
+        let last = rows.rfind(|(_, (a,b))| a != b).map_or(first, |(i,_)| i);
+        (first, last)
+    } else {
+        (0, HEIGHT as usize - 1)
+    };
+    let span = first*w..(last+1)*w;
+    old[span.clone()].copy_from_slice(&pixels[span]);
+    Some((first as u16, last as u16))
+}
+
 pub struct Portrait { pub pixels: Vec<Rgb565> }
 impl Default for Portrait {
     fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)] } }
@@ -56,7 +74,6 @@ impl Portrait {
         let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
-        self.pixels.fill(BG);
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
             let nav=state.navigation.unwrap_or_default();
             if state.navigation.is_none() {
@@ -68,6 +85,7 @@ impl Portrait {
             }
             return;
         }
+        self.pixels.fill(BG);
         // Interpolate without any second source image allocation. Each output
         // coordinate maps exactly into a square; no stretched roads or icons.
         let n=usize::from(SIZE);
@@ -320,15 +338,19 @@ impl Portrait {
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
             self.header(state,nav);
-            self.limit(nav,39,116,34.0);
+            // Leave the upper part of the route clear for distant bends.
+            self.limit(nav,36,152,31.0);
             if let Some(a)=primary {
-                self.alert_icon(a,133,109,34.0);
-                self.plate(91,147,170,193,10,DIAL);
-                self.alert_distance(a,130,161,75);
-                if a.distance().is_some(){self.centered(Face::Small,&a.label,130,182,75,AMBER);}
+                self.alert_icon(a,136,146,31.0);
+                self.plate(101,181,171,216,11,DIAL);
+                self.alert_distance(a,136,198,66);
             }
-            self.dial(nav,39,if secondary.is_some(){235}else{253},35.0);
-            if let Some(a)=secondary {self.small_alert(a,273);}
+            self.dial(nav,37,247,34.0);
+            if let Some(a)=secondary {
+                self.plate(99,263,171,296,10,DIAL);
+                self.alert_icon(a,113,279,12.0);
+                self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,WHITE);
+            }
         }
         if matching.is_none() && nav.pose.is_none() && nav.route.is_empty() && !bike {
             self.centered(Face::Small,"Chưa có dữ liệu bản đồ",86,195,160,MUTED);
@@ -392,6 +414,39 @@ mod tests {
         }
     }
 
+    #[test] fn clipped_discs_match_capsules() {
+        let mut a = Portrait::default();
+        let mut b = Portrait::default();
+        for c in [(37.0,247.0), (0.5,0.5), (170.0,316.0)] {
+            for opacity in [0.5,1.0] {
+                MapLayer{pixels:&mut a.pixels,width:172}.disc(c,34.0,WHITE,opacity);
+                MapLayer{pixels:&mut b.pixels,width:172}.capsule(c,c,34.0,34.0,WHITE,opacity);
+                assert_eq!(a.pixels,b.pixels);
+            }
+        }
+    }
+
+    #[test] fn lcd_rows_cache_and_invalidation() {
+        let mut src=Framebuffer::default();
+        let mut out=Portrait::default();
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,false),Some((0,319)));
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),None);
+        out.pixels[172*82+171]=WHITE;
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),Some((82,82)));
+        out.pixels[0]=BLACK;
+        *out.pixels.last_mut().unwrap()=BLACK;
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),Some((0,319)));
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),None);
+    }
+
+    #[test] fn far_bend_visible_on_portrait() {
+        let mut out=Portrait::default();
+        let nav=Navigation{route:crate::navigation::RouteShape::from_meters(
+            &[(0.0,0.0),(0.0,320.0),(-90.0,320.0)]),..Default::default()};
+        draw_portrait_map(&mut out.pixels[..230*172],172,nav,0.0,None);
+        assert!(out.pixels[6*172+65..6*172+72].contains(&color(0x229f)));
+    }
+
     #[test] fn portrait_map_and_bike_have_independent_viewports(){
         let (mut state,map)=demo_fixture();
         let mut src=Framebuffer::default();
@@ -402,7 +457,7 @@ mod tests {
         // Real native map does not copy the sentinel square framebuffer.
         assert_ne!(out.pixels[MAP_TOP*172+86],Rgb565::RED);
         assert!(out.pixels[82*172..155*172].contains(&Rgb565::RED));
-        assert!(out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x2e7f)));
+        assert!(out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x229f)));
         preview(&out,"lcd147-map");
         state.view=View::Bike;
         assert!(crate::scene::Frames::default().paint(state.vehicle,3,&mut src));
@@ -425,7 +480,7 @@ mod tests {
         state.navigation=Some(nav);
         let mut out=Portrait::default();
         out.compose(&Framebuffer::default(),&state,Some(&map),false);
-        assert!(!out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x2e7f)));
+        assert!(!out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x229f)));
         let mismatched=out.pixels.clone();
         out.compose(&Framebuffer::default(),&state,None,false);
         assert_eq!(out.pixels,mismatched);

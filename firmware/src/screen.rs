@@ -572,7 +572,26 @@ impl MapLayer<'_> {
     }
 
     pub(crate) fn disc(&mut self, center: (f32, f32), radius: f32, color: Rgb565, opacity: f32) {
-        self.capsule(center, center, radius, radius, color, opacity);
+        // Full coverage inside the rim. Only edge pixels need a square root.
+        let (cx,cy) = center;
+        let outer = radius + 0.5;
+        let inner = (radius - 0.5).max(0.0);
+        let left = ((cx - outer).floor() as i32).max(0);
+        let right = ((cx + outer).ceil() as i32).min(self.width);
+        let top = ((cy - outer).floor() as i32).max(0);
+        let bottom = ((cy + outer).ceil() as i32).min(self.rows());
+        for y in top..bottom {
+            let dy = cy - (y as f32 + 0.5);
+            for x in left..right {
+                let dx = cx - (x as f32 + 0.5);
+                let d2 = dx*dx + dy*dy;
+                if d2 >= outer*outer { continue; }
+                let coverage = if d2 < inner*inner { 1.0 } else {
+                    (radius - d2.sqrt() + 0.5).clamp(0.0,1.0)
+                };
+                self.cover(x,y,color,coverage*opacity);
+            }
+        }
     }
 
     /// The union of several triangles, so shared edges leave no seam.
@@ -650,6 +669,7 @@ fn draw_ground(
     let far = MAP_FAR.into_storage();
     let mut buffer = [0u16; SIZE as usize];
     let row = &mut buffer[..width];
+    let heading = pose.heading().sin_cos();
     for y in 0..camera.bottom {
         let rise = (camera.rider_y as f32 - camera.horizon) * camera.depth;
         let z_at = |y: f32| rise / (y - camera.horizon);
@@ -661,7 +681,7 @@ fn draw_ground(
         }
         let depth_step = z - z_at(y as f32 + 1.5);
         map.row(
-            pose,
+            pose, heading,
             z - camera.depth + travelled,
             z / camera.focal,
             depth_step,
@@ -694,9 +714,9 @@ pub(crate) fn draw_portrait_map(
 ) {
     let height = (pixels.len() / width) as i32;
     let camera = Camera {
-        center: width as f32 / 2.0, horizon: -67.0, depth: 80.0,
-        focal: width as f32 * 0.72, rider_y: if height < 150 { height * 2 / 3 } else { height * 3 / 4 },
-        bottom: height, fade: 65.0, stroke: 1.5,
+        center: width as f32 / 2.0, horizon: -32.0, depth: 80.0,
+        focal: width as f32 * 0.72, rider_y: if height < 150 { height * 2 / 3 } else { height * 69 / 100 },
+        bottom: height, fade: 54.0, stroke: 1.25,
     };
     draw_map_surface(pixels, width, nav, travelled, map, camera, false);
 }
@@ -725,27 +745,28 @@ fn draw_map_surface(
     }
     // Draw only supplied route geometry. A manoeuvre alone cannot locate a road.
     let route = nav.route;
-    let points: Vec<(f32, f32)> = route
-        .points()
-        .map(|(x, y)| (x, y - travelled))
-        .collect();
-    let mut segments = Vec::new();
-    for pair in points.windows(2) {
-        let Some((a, b)) = clip_segment(pair[0], pair[1]) else {
-            continue;
-        };
+    // At most two clipped pieces per edge, including a crossing at the rider.
+    const CAP: usize = 2 * (crate::navigation::ROUTE_POINTS - 1);
+    let mut storage = [((0.0, 0.0), (0.0, 0.0), false); CAP];
+    let mut count = 0;
+    let mut push = |segment| { storage[count] = segment; count += 1; };
+    let points = || route.points().map(|(x, y)| (x, y - travelled));
+    for (first, second) in points().zip(points().skip(1)) {
+        let Some((a, b)) = clip_segment(first, second) else { continue; };
         if (a.1 < 0.0) != (b.1 < 0.0) {
             let t = -a.1 / (b.1 - a.1);
             let middle = (a.0 + (b.0 - a.0) * t, 0.0);
-            segments.push((a, middle, a.1 < 0.0));
-            segments.push((middle, b, b.1 < 0.0));
+            push((a, middle, a.1 < 0.0));
+            push((middle, b, b.1 < 0.0));
         } else {
-            segments.push((a, b, a.1 < 0.0));
+            push((a, b, a.1 < 0.0));
         }
     }
+    let segments = &storage[..count];
+    let blue = if schematic { ROUTE_FILL } else { color(0x229f) };
     for (stroke, ahead, passed) in [
         (13.0, ROUTE_CASING, ROUTE_PASSED_CASING),
-        (8.0, ROUTE_FILL, ROUTE_PASSED),
+        (8.0, blue, ROUTE_PASSED),
     ] {
         // Ridden part first, so the route ahead sits on top where they meet.
         for behind in [true, false] {
@@ -754,8 +775,8 @@ fn draw_map_surface(
                 map.capsule(
                     camera.project(a),
                     camera.project(b),
-                    camera.radius(stroke, a.1),
-                    camera.radius(stroke, b.1),
+                    camera.radius(stroke, a.1).max(if schematic { 0.8 } else { stroke * 0.18 }),
+                    camera.radius(stroke, b.1).max(if schematic { 0.8 } else { stroke * 0.18 }),
                     color,
                     1.0,
                 );

@@ -248,3 +248,9 @@ HLP input, which has priority on the board. BLE basic mode omits geometry.
 Java host tests cover synthetic route progress, invalid fixes, turn codes,
 arrival and wire shape encoding. Android build, live APIs, OPPO installation,
 background GPS and HUD behavior require device verification.
+
+## LCD147 firmware 0.4.6 — portrait motion and SPI
+- Map samples motion at render time (1.5 s maximum prediction). The 33 ms frame budget includes compose and SPI. It is a target, not measured throughput. Static content intentionally sends no frames.
+- Map and Turn reuse the inactive 240-square canvas to compare RGB565 rows. Other views invalidate that cache. Bike reuses the decoded scene until its vehicle or frame changes.
+- The 172×230 map projects a straight 320 m approach to about row 6 within the viewport. Actual coverage depends on phone geometry, GPS and map patches. No alerts are synthesized outside demo.
+- Run host-tests with WAYDIAL_PREVIEW set to an existing directory. Inspect lcd147-map.ppm. On hardware, run a moving demo for 60 seconds and switch Map → Bike → Turn → Map. Check for stale rows, clipped turns and disconnects. In LCD147 alive, sent × 1000 / window_ms gives LCD writes per second, rows / sent gives average transferred height when sent > 0. render_ms and spi_ms are totals per window. Verify with a live route separately.

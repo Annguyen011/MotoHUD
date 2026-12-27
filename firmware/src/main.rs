@@ -109,7 +109,13 @@ mod device {
             }
             Err(err) => log::warn!("Touch I2C unavailable: {err}"),
         }
-        let mut heartbeat_at=0;
+        let mut heartbeat_at=bluetooth::millis();
+        let mut cached_scene = None;
+        let mut cache_valid = false;
+        let mut sent = 0u64;
+        let mut rows = 0u64;
+        let mut render_ms = 0u64;
+        let mut spi_ms = 0u64;
         let mut last_state = None;
         let mut last_frame = None;
         let mut last_map_id = None;
@@ -117,12 +123,18 @@ mod device {
         loop {
             let now = bluetooth::millis();
             if now.saturating_sub(heartbeat_at) >= 5000 {
+                let elapsed = now.saturating_sub(heartbeat_at);
                 heartbeat_at=now;
                 let internal=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) };
                 let psram=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) };
-                log::info!("LCD147 alive internal={} psram={}",internal,psram);
+                log::info!("LCD147 alive internal={} psram={} sent={} window_ms={} rows={} render_ms={} spi_ms={}",
+                    internal,psram,sent,elapsed,rows,render_ms,spi_ms);
+                sent=0; rows=0; render_ms=0; spi_ms=0;
             }
-            let (state, reboot, map) = link.lock().unwrap().snapshot(now);
+            let (mut state, reboot, map) = link.lock().unwrap().snapshot(now);
+            if !matches!(state.view, View::Map | View::Bike) {
+                state.travelled_dm = 0;
+            }
             if reboot {
                 unsafe { sys::esp_restart() };
             }
@@ -142,21 +154,44 @@ mod device {
                 .map(|nav| screen::scene_index(nav, if nav.has(SPEED) && nav.speed_tenths > 5 { now } else { 0 }));
             let map_id = map.as_ref().map(|map| map.id());
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id {
-                let scene = frame.is_some_and(|index| frames.paint(state.vehicle, index, &mut canvas));
-                // The native portrait map is rendered directly, not first drawn as a
-                // 240x240 dial. Other views retain the complete upstream renderer.
-                if !matches!(state.view,View::Map|View::Bike|View::Turn) || state.update != Update::Idle || state.passkey.is_some() || state.lighting {
+                let native = matches!(state.view, View::Map | View::Bike | View::Turn)
+                    && state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
+                let scene = native && frame.is_some_and(|index| {
+                    let key = (state.vehicle, index);
+                    if cached_scene == Some(key) { return true; }
+                    cached_scene = frames.paint(state.vehicle,index,&mut canvas).then_some(key);
+                    cached_scene.is_some()
+                });
+                if !scene { cached_scene = None; }
+                if !native {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
                 }
                 portrait.compose(&canvas, &state, map.as_deref(), scene);
-                display
-                    .set_pixels(0, 0, WIDTH - 1, HEIGHT - 1, portrait.pixels.iter().copied())
-                    .map_err(|err| anyhow!("LCD147 frame: {err:?}"))?;
+                let can_cache = native && state.view != View::Bike;
+                let dirty = if can_cache {
+                    portrait::dirty_rows(&mut canvas.pixels, &portrait.pixels, cache_valid)
+                } else {
+                    Some((0, HEIGHT - 1))
+                };
+                cache_valid = can_cache;
+                let rendered = bluetooth::millis();
+                render_ms += rendered.saturating_sub(now);
+                if let Some((first,last)) = dirty {
+                    let start = first as usize * WIDTH as usize;
+                    let end = (last as usize + 1) * WIDTH as usize;
+                    display.set_pixels(0, first, WIDTH - 1, last, portrait.pixels[start..end].iter().copied())
+                        .map_err(|err| anyhow!("LCD147 frame: {err:?}"))?;
+                    spi_ms += bluetooth::millis().saturating_sub(rendered);
+                    sent += 1;
+                    rows += u64::from(last-first+1);
+                }
                 last_state = Some(state);
                 last_frame = frame;
                 last_map_id = map_id;
             }
-            FreeRtos::delay_ms(10);
+            // Include drawing and transfer in the budget. Always yield to BLE.
+            let spent = bluetooth::millis().saturating_sub(now);
+            FreeRtos::delay_ms(33u64.saturating_sub(spent).max(1) as u32);
         }
     }
 
