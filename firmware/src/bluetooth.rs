@@ -1,6 +1,6 @@
 use crate::ota::Ota;
 use esp32_nimble::{
-    enums::{AuthReq, SecurityIOCap},
+    enums::{AuthReq, PowerLevel, PowerType, SecurityIOCap},
     uuid128, BLEDevice, NimbleProperties,
 };
 use esp_idf_svc::sys;
@@ -602,6 +602,9 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     // dropped chunk even if the bounded queue was full when it arrived.
     let (queue, inputs) = std::sync::mpsc::sync_channel::<HudInput>(12);
     let device = BLEDevice::take();
+    let _ = device.set_power(PowerType::Default, PowerLevel::P9);
+    let _ = device.set_power(PowerType::Advertising, PowerLevel::P9);
+    let _ = device.set_power(PowerType::ConnHdl0, PowerLevel::P9);
     device.set_preferred_mtu(517)?;
     device
         .security()
@@ -626,6 +629,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.peer = Some(peer.conn_handle());
         state.connected_at = millis();
         state.nav_frames = 0;
+        let _ = server.update_conn_params(peer.conn_handle(), 12, 24, 0, 500);
         state.generation = state.generation.wrapping_add(1);
         state.hud = None;
         state.secured = false;
@@ -1081,7 +1085,11 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     }
     log::info!("MotoHUD BLE stability 0.8.2");
     let mut advertising = device.get_advertising().lock();
-    advertising.scan_response(true).set_raw_data(hlp::ADV)?;
+    advertising
+        .min_interval(32)
+        .max_interval(64)
+        .scan_response(true)
+        .set_raw_data(hlp::ADV)?;
     advertising.set_raw_scan_response_data(hlp::SCAN)?;
     advertising.start()?;
     log::info!("BLE advertising");

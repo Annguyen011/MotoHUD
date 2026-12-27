@@ -518,8 +518,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         home=column();
         home.setPadding(dp(12),0,dp(12),dp(8));
         searchButton=button("Bạn muốn đến đâu?",false,v->{weatherSearch=false;originSearch=false;searchDialog();});
-        searchButton.setBackground(shape(CARD,26));
-        searchButton.setElevation(dp(3));
+        searchButton.setBackground(shapeBorder(CARD, borderInk(), 26));
+        searchButton.setElevation(dp(4));
         searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         searchButton.setPadding(dp(18),0,dp(12),0);
         searchButton.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0);
@@ -589,7 +589,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         expand=button("Rộng",false,v->wide(!expanded));
         expand.setTextSize(12);expand.setSingleLine();expand.setPadding(0,0,0,0);
         for(Button action:new Button[]{expand,fitButton,plus,minus,gps}) {
-            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(52),dp(48));
+            action.setBackground(shapeBorder(darkMode ? 0xe6182729 : 0xf2ffffff, borderInk(), 16));
+            action.setElevation(dp(3));
+            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(50),dp(46));
             item.bottomMargin=dp(7); tools.addView(action,item);
         }
         show(fitButton,false);
@@ -612,7 +614,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout glance=new LinearLayout(this);glance.setGravity(Gravity.CENTER_VERTICAL);
         navTitle=text("Chờ GPS",23,INK,true);
         glance.addView(navTitle,new LinearLayout.LayoutParams(0,-2,1));
-        speedTitle=text("-- km/h",24,ACCENT,true);
+        speedTitle=text("-- km/h",20,ACCENT,true);
+        speedTitle.setBackground(shapeBorder(tintOf(ACCENT, 26), tintOf(ACCENT, 80), 14));
+        speedTitle.setPadding(dp(12), dp(6), dp(12), dp(6));
         glance.addView(speedTitle);
         navigation.addView(glance);
         mapTitle=add(navigation,text("Sẵn sàng",15,INK,true));
@@ -924,6 +928,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             colors[i].setBackground(chip);
         }
         speedTitle.setTextColor(ACCENT);
+        speedTitle.setBackground(shapeBorder(tintOf(ACCENT, 26), tintOf(ACCENT, 80), 14));
         progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         searchButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
         preview.routeColor=ACCENT; preview.invalidate();
@@ -1041,8 +1046,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
             show(update, maintenanceOpen && known && !updating);
             update.setEnabled(screen.optBoolean("canUpdate") && !service.demoActive());
         }
-        connectionButton.setText(ready?"●  HUD đã nối":busy?"Đang kết nối":"Kết nối HUD");
-        connectionButton.setTextColor(ready?GOOD:INK);
+        connectionButton.setText(ready ? ("●  HUD · " + service.bluetooth.mtu()) : busy ? "◐  Đang nối…" : "Kết nối HUD");
+        connectionButton.setTextColor(ready ? GOOD : busy ? WAIT : INK);
+        connectionButton.setBackground(shapeBorder(ready ? tintOf(GOOD, 28) : busy ? tintOf(WAIT, 28) : SOFT,
+            ready ? tintOf(GOOD, 90) : busy ? tintOf(WAIT, 90) : borderInk(), 22));
         boolean demo=service.demoActive();
         boolean selectedPlace=service.destination!=null;
         boolean basicModeOn=service.bluetooth.basicMode();
@@ -1050,6 +1057,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(readyStrip,!demo && !selectedPlace && !expanded);
         badgeHud.setText(ready?"● HUD đã nối":busy?"◐ Đang nối HUD":"○ Chưa nối HUD");
         badgeHud.setTextColor(ready?GOOD:MUTED);
+        badgeHud.setBackground(shapeBorder(ready ? tintOf(GOOD, 26) : SOFT, ready ? tintOf(GOOD, 85) : borderInk(), 14));
         int acc = service.fixAccuracyMeters();
         badgeGps.setText(service.hasFix()
             ? (acc > 0 ? "● GPS tốt (±" + acc + "m)" : "● GPS sẵn sàng")
@@ -1057,8 +1065,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 ? "◐ Trong nhà (±" + acc + "m)"
                 : "○ Chờ GPS");
         badgeGps.setTextColor(service.hasFix()?GOOD:WAIT);
+        badgeGps.setBackground(shapeBorder(service.hasFix() ? tintOf(GOOD, 26) : tintOf(WAIT, 24),
+            service.hasFix() ? tintOf(GOOD, 85) : tintOf(WAIT, 80), 14));
         badgeMap.setText(sendingMap?"● Bản đồ ESP32":(ready && basicModeOn)?"○ BLE cơ bản (tắt map)":ready?"○ Bản đồ: Chờ GPS":"○ Chờ bản đồ ESP32");
         badgeMap.setTextColor(sendingMap?GOOD:(ready && basicModeOn)?WAIT:MUTED);
+        badgeMap.setBackground(shapeBorder(sendingMap ? tintOf(GOOD, 26) : (ready && basicModeOn) ? tintOf(WAIT, 26) : SOFT,
+            sendingMap ? tintOf(GOOD, 85) : (ready && basicModeOn) ? tintOf(WAIT, 85) : borderInk(), 14));
         loadRecent();
         boolean showRecent = !demo && !selectedPlace && !expanded && !recent.isEmpty();
         show(recentStripScroll, showRecent);
@@ -1454,19 +1466,32 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private LinearLayout card(LinearLayout page) {
         LinearLayout view = column();
-        view.setBackground(shape(CARD, 20));
-        view.setPadding(dp(18), dp(18), dp(18), dp(18));
+        view.setBackground(shapeBorder(CARD, borderInk(), 22));
+        view.setElevation(dp(2));
+        view.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        place.topMargin = dp(18);
+        place.topMargin = dp(14);
         page.addView(view, place);
         return view;
+    }
+
+    private int borderInk() { return darkMode ? 0x33ffffff : 0x1a152f2d; }
+
+    private static int tintOf(int color, int alpha) {
+        return (color & 0x00ffffff) | ((alpha & 255) << 24);
     }
 
     private GradientDrawable shape(int color, float radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private GradientDrawable shapeBorder(int color, int stroke, float radius) {
+        GradientDrawable shape = shape(color, radius);
+        shape.setStroke(Math.max(1, dp(1)), stroke);
         return shape;
     }
 
@@ -1481,8 +1506,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
 
     private android.graphics.drawable.Drawable face(boolean main) {
+        GradientDrawable bg = main ? shape(ACCENT, 16) : shapeBorder(SOFT, borderInk(), 16);
         return new android.graphics.drawable.RippleDrawable(
-            ColorStateList.valueOf(Color.argb(35, 0, 60, 60)), shape(main ? ACCENT : SOFT, 14), null);
+            ColorStateList.valueOf(Color.argb(40, 0, 60, 60)), bg, null);
     }
 
     private Button button(String label, boolean main, View.OnClickListener click) {

@@ -11,19 +11,19 @@ const LEVELS: usize = 3;
 /// Land, green, water, building, alley, street, middle road, main road, road edge, building edge,
 /// built-up land, ground grid; the rest is unused and shown as land.
 const COLORS: [u16; 16] = {
-    const LAND: u16 = rgb(0x18, 0x26, 0x34);
+    const LAND: u16 = rgb(0x14, 0x22, 0x30);
     let mut colors = [LAND; 16];
-    colors[1] = rgb(0x20, 0x44, 0x34);
-    colors[2] = rgb(0x12, 0x40, 0x66);
-    colors[3] = rgb(0x2c, 0x3e, 0x50);
-    colors[4] = rgb(0x53, 0x5f, 0x70);
-    colors[5] = rgb(0x83, 0x91, 0xa0);
-    colors[6] = rgb(0xb2, 0xbf, 0xcd);
-    colors[7] = rgb(0xf0, 0xb7, 0x67);
-    colors[8] = rgb(0x0e, 0x18, 0x22);
-    colors[9] = rgb(0x40, 0x56, 0x6c);
-    colors[10] = rgb(0x1e, 0x2e, 0x3e);
-    colors[11] = rgb(0x2c, 0x40, 0x54);
+    colors[1] = rgb(0x1e, 0x4a, 0x36);
+    colors[2] = rgb(0x10, 0x44, 0x70);
+    colors[3] = rgb(0x28, 0x3c, 0x50);
+    colors[4] = rgb(0x5c, 0x6b, 0x7e);
+    colors[5] = rgb(0x94, 0xa4, 0xb6);
+    colors[6] = rgb(0xc8, 0xd4, 0xe2);
+    colors[7] = rgb(0xff, 0xc4, 0x66);
+    colors[8] = rgb(0x0a, 0x12, 0x1a);
+    colors[9] = rgb(0x4a, 0x62, 0x7a);
+    colors[10] = rgb(0x1a, 0x2a, 0x3a);
+    colors[11] = rgb(0x2a, 0x3e, 0x52);
     colors
 };
 
@@ -96,34 +96,12 @@ impl MapTexture {
             full.push(COLORS[usize::from(byte >> 4)]);
             full.push(COLORS[usize::from(byte & 15)]);
         }
-        let full = Self::soften(&full);
         let half = Self::halve(&full, SIZE);
         let quarter = Self::halve(&half, SIZE / 2);
         Some(Self {
             id,
             levels: [full, half, quarter],
         })
-    }
-
-    /// A 1-2-1 blur both ways: the phone sends hard-edged kinds, which would show as stairs.
-    fn soften(source: &[u16]) -> Vec<u16> {
-        let blur = |a: u16, b: u16, c: u16| pack((spread(a) + 2 * spread(b) + spread(c)) >> 2);
-        let mut across = source.to_vec();
-        for (row, out) in source.chunks_exact(SIZE).zip(across.chunks_exact_mut(SIZE)) {
-            for (near, out) in row.windows(3).zip(&mut out[1..]) {
-                *out = blur(near[0], near[1], near[2]);
-            }
-        }
-        let mut result = across.clone();
-        for (i, out) in result
-            .iter_mut()
-            .enumerate()
-            .take(SIZE * (SIZE - 1))
-            .skip(SIZE)
-        {
-            *out = blur(across[i - SIZE], across[i], across[i + SIZE]);
-        }
-        result
     }
 
     fn halve(source: &[u16], size: usize) -> Vec<u16> {
@@ -161,9 +139,9 @@ impl MapTexture {
         out: &mut [u16],
     ) {
         let footprint = (step * depth_step).sqrt() / METERS_PER_PIXEL;
-        let level = if footprint < 1.4 {
+        let level = if footprint < 2.2 {
             0
-        } else if footprint < 2.8 {
+        } else if footprint < 4.2 {
             1
         } else {
             2

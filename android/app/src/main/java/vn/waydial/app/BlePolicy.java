@@ -4,7 +4,7 @@ package vn.waydial.app;
 final class BlePolicy {
     static final long WRITE_TIMEOUT_MS = 10000, BUSY_BUDGET_MS = 12000;
     static final long BULK_GAP_MS = 10, STABLE_MS = 60000;
-    private static final long[] RECONNECT = {1000, 2000, 4000, 8000, 15000, 30000};
+    private static final long[] RECONNECT = {400, 1000, 2000, 4000, 8000, 30000};
     static final int MAX_RETRY_LEVEL = RECONNECT.length - 1;
     private BlePolicy() {}
 

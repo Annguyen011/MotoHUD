@@ -63,7 +63,7 @@ final class WayDialBle {
     private static final String SCREEN_ADDRESS = "screen_address";
     private static final String SCREEN_NAME = "screen_name";
     private static final String BASIC_MODE = "basic_ble_mode";
-    private static final long DIRECT_CONNECT_MS = 12000;
+    private static final long DIRECT_CONNECT_MS = 7000;
     private static final long AUTO_CONNECT_MS = 30000;
     private static final long DISCOVERY_MS = 6500;
     private static final long FRAME_MAX_AGE_MS = 1800;
@@ -476,6 +476,7 @@ final class WayDialBle {
         enqueue(packet);
     }
 
+    int mtu() { return negotiatedMtu; }
     boolean showsMap() { return isReady() && !basicMode() && !bulkSuspended && mapCharacteristic != null && negotiatedMtu >= 100; }
 
     boolean basicMode() { return preferences.getBoolean(BASIC_MODE, false); }
@@ -1069,7 +1070,7 @@ final class WayDialBle {
     }
 
     private void connectionFailed(String text, boolean retry) {
-        if (retry && (sending || busySince >= 0) && (sentKind == Kind.MAP || sentKind == Kind.PICTURE) && ++bulkFailures >= 2) {
+        if (retry && (sending || busySince >= 0) && (sentKind == Kind.MAP || sentKind == Kind.PICTURE) && ++bulkFailures >= 4) {
             bulkSuspended = true;
             Log.w(TAG, "Bulk transfer suspended after repeated transport failures; navigation remains enabled");
         }
@@ -1227,7 +1228,11 @@ final class WayDialBle {
                 main.removeCallbacks(writeTimeout);
                 sending = false;
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    if (SystemClock.elapsedRealtime() - readySince >= BlePolicy.STABLE_MS) retries = 0;
+                    if (SystemClock.elapsedRealtime() - readySince >= BlePolicy.STABLE_MS) {
+                        retries = 0;
+                        bulkFailures = 0;
+                        bulkSuspended = false;
+                    }
                     writeSucceeded();
                     boolean first = !navConfirmed;
                     navConfirmed = true;
