@@ -1,120 +1,485 @@
 package vn.waydial.app;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.URLEncoder;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Public demonstration endpoints. Only submit a query on explicit user action. */
+/**
+ * Public search (Photon, with Nominatim fallback on explicit submit) and
+ * routing (OSRM with automatic failover to routing.openstreetmap.de).
+ */
 final class DriveApi {
+    private static final String USER_AGENT = "MotoHUD/0.14 (github.com/Annguyen011/MotoHUD)";
+    private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_ROUTE_BYTES = 6 * 1024 * 1024;
+    private static final Object NOMINATIM_LOCK = new Object();
+    private static long lastNominatimMs;
+
+    static final class CancelledException extends InterruptedIOException {
+        CancelledException() { super("cancelled"); }
+    }
+
+    static final class CancelToken {
+        private boolean cancelled;
+        private HttpsURLConnection active;
+
+        synchronized boolean isCancelled() {
+            return cancelled || Thread.currentThread().isInterrupted();
+        }
+
+        synchronized void attach(HttpsURLConnection conn) throws CancelledException {
+            if (cancelled || Thread.currentThread().isInterrupted()) {
+                conn.disconnect();
+                throw new CancelledException();
+            }
+            active = conn;
+        }
+
+        synchronized void detach(HttpsURLConnection conn) {
+            if (active == conn) active = null;
+        }
+
+        void cancel() {
+            HttpsURLConnection toClose;
+            synchronized (this) {
+                cancelled = true;
+                toClose = active;
+                active = null;
+            }
+            if (toClose != null) {
+                try { toClose.disconnect(); } catch (RuntimeException ignored) {}
+            }
+        }
+    }
+
     static final class Destination extends NavEngine.Point {
         final String label;
-        Destination(double lat,double lon,String label){super(lat,lon);this.label=label;}
-        public String toString(){return label;}
-    }
+        final String subtitle;
 
-    private static JSONObject get(String url) throws Exception {
-        return new JSONObject(new String(MapSource.download(url),"UTF-8"));
-    }
-
-    static ArrayList<Destination> search(String input,String bias) throws Exception {
-        ArrayList<Destination> found=new ArrayList<>();
-        int campuses=Campus.match(input);
-        for(int i=0;i<2;i++)if((campuses & (1<<i))!=0)
-            found.add(new Destination(Campus.LAT[i],Campus.LON[i],Campus.LABEL[i]+", Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên"));
-        if(!found.isEmpty())return found;
-        String[] coords=input.trim().split("\\s*,\\s*");
-        if(coords.length==2) try {
-            found.add(new Destination(Double.parseDouble(coords[0]),Double.parseDouble(coords[1]),input));
-            return found;
-        } catch(IllegalArgumentException ignored) {}
-        JSONArray list=get("https://photon.komoot.io/api/?limit=18"+bias+"&q="+URLEncoder.encode(input,"UTF-8")).getJSONArray("features");
-        for(int i=0;i<list.length();i++) {
-            JSONObject item=list.getJSONObject(i), p=item.getJSONObject("properties");
-            JSONArray c=item.getJSONObject("geometry").getJSONArray("coordinates");
-            java.util.LinkedHashSet<String> parts=new java.util.LinkedHashSet<>();
-            for(String key:new String[]{"name","housenumber","street","district","city","state","country"}) {
-                String value=p.optString(key,"").trim();
-                if(!value.isEmpty()) parts.add(value);
-            }
-            if(parts.isEmpty())continue;
-            Destination candidate=new Destination(c.getDouble(1),c.getDouble(0),String.join(", ",parts));
-            boolean duplicate=false;
-            for(Destination prior:found){
-                if(prior.label.equalsIgnoreCase(candidate.label) && NavEngine.distance(prior,candidate)<10){
-                    duplicate=true;break;
-                }
-            }
-            if(!duplicate)found.add(candidate);
+        Destination(double lat, double lon, String label) {
+            this(lat, lon, label, "");
         }
-        return found;
+
+        Destination(double lat, double lon, String label, String subtitle) {
+            super(lat, lon);
+            this.label = label;
+            if (subtitle == null || subtitle.isEmpty()) {
+                int comma = label.indexOf(", ");
+                this.subtitle = comma < 0 ? "" : label.substring(comma + 2);
+            } else {
+                this.subtitle = subtitle;
+            }
+        }
+
+        String title() {
+            return PlaceSearch.splitTitle(label);
+        }
+
+        public String toString() { return label; }
     }
 
     static final class RouteError extends IOException {
-        RouteError(String reason){super(reason);}
+        final boolean noSegment;
+        final boolean retryAlternate;
+
+        RouteError(String reason) { this(reason, false, true); }
+
+        RouteError(String reason, boolean noSegment, boolean retryAlternate) {
+            super(reason);
+            this.noSegment = noSegment;
+            this.retryAlternate = retryAlternate;
+        }
     }
-    private static JSONObject request(String address) throws Exception {
-        java.net.URL url=new java.net.URL(address);
-        javax.net.ssl.HttpsURLConnection conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
+
+    static final class SearchError extends IOException {
+        SearchError(String reason) { super(reason); }
+    }
+
+    static final class SearchResult {
+        final ArrayList<Destination> items;
+        final String source;
+        final boolean instantExact;
+
+        SearchResult(ArrayList<Destination> items, String source, boolean instantExact) {
+            this.items = items;
+            this.source = source;
+            this.instantExact = instantExact;
+        }
+    }
+
+    private static String readBody(String address, int connectMs, int readMs, int maxBytes,
+                                   boolean allowBadRequest, CancelToken token) throws IOException {
+        if (token != null && token.isCancelled()) throw new CancelledException();
+        URL url = new URL(address);
+        if (!"https".equals(url.getProtocol())) throw new IOException("Endpoint is not HTTPS");
+        HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+        if (token != null) token.attach(conn);
         try {
-            conn.setConnectTimeout(5500);conn.setReadTimeout(9500);
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent","MotoHUD/0.13 (github.com/Annguyen011/MotoHUD)");
-            conn.setRequestProperty("Accept","application/json");
-            int status=conn.getResponseCode();
-            if(status==429)throw new RouteError("Máy chủ giới hạn lượt tìm · Chờ rồi thử lại (429)");
-            if(status!=200 && status!=400)throw new RouteError("Máy chủ tuyến trả HTTP "+status+" · Thử máy chủ khác");
-            try(java.io.InputStream in=status==400?conn.getErrorStream():conn.getInputStream();
-                java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
-                if(in==null)throw new RouteError("Máy chủ không trả dữ liệu · HTTP "+status);
-                byte[] buf=new byte[8192];
-                for(int n;(n=in.read(buf))!=-1;){
-                    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException();
-                    if(out.size()+n>5*1024*1024)throw new RouteError("Tuyến quá dài · Chia nhỏ hành trình");
-                    out.write(buf,0,n);
-                }
-                JSONObject json;
-                try{json=new JSONObject(out.toString("UTF-8"));}
-                catch(org.json.JSONException bad){throw new RouteError("Phản hồi không phải dữ liệu tuyến · HTTP "+status);}
-                String code=json.optString("code");
-                if("NoSegment".equals(code))throw new RouteError("Không khớp đường · Ghim lại ở lối vào");
-                if("NoRoute".equals(code))throw new RouteError("Không có tuyến ô tô nối hai điểm");
-                if(!"Ok".equals(code)||status!=200)throw new RouteError("Yêu cầu tuyến bị từ chối · HTTP "+status);
-                return json;
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Accept", "application/json");
+            int status = conn.getResponseCode();
+            if (status == 429) throw new RouteError("Máy chủ giới hạn lượt tìm · Chờ rồi thử lại (429)", false, true);
+            if (status != 200 && !(allowBadRequest && status == 400)) {
+                throw new RouteError("Máy chủ trả HTTP " + status, false, status >= 500 || status == 408 || status == 404);
             }
-        } finally {conn.disconnect();}
+            try (InputStream in = (status == 400 ? conn.getErrorStream() : conn.getInputStream());
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                if (in == null) throw new RouteError("Máy chủ không trả dữ liệu · HTTP " + status);
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (token != null && token.isCancelled()) throw new CancelledException();
+                    if (out.size() + n > maxBytes) throw new RouteError("Phản hồi quá lớn · Thu gọn truy vấn", false, false);
+                    out.write(buf, 0, n);
+                }
+                return out.toString("UTF-8");
+            }
+        } finally {
+            if (token != null) token.detach(conn);
+            conn.disconnect();
+        }
     }
-    static DriveRoute route(NavEngine.Point from,Destination to,boolean alternate) throws Exception {
-        JSONObject response=request(DriveRoute.address(from,to,alternate));
-        JSONArray steps=response.getJSONArray("routes").getJSONObject(0).getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
-        ArrayList<double[]> points=new ArrayList<>();
-        ArrayList<DriveRoute.Step> turns=new ArrayList<>();
-        for(int i=0;i<steps.length();i++) {
-            JSONObject s=steps.getJSONObject(i), m=s.getJSONObject("maneuver");
-            String type=m.getString("type");
-            JSONArray line=s.getJSONObject("geometry").getJSONArray("coordinates");
-            for(int j=0;j<line.length();j++) {
-                JSONArray p=line.getJSONArray(j);
-                double lat=p.getDouble(1),lon=p.getDouble(0);
-                double[] last=points.isEmpty()?null:points.get(points.size()-1);
-                if(last==null || last[0]!=lat || last[1]!=lon) points.add(new double[]{lat,lon});
-                if(points.size()>40000) throw new RouteError("Quá nhiều điểm · Chia nhỏ hành trình");
-                if(j==0 && !type.equals("depart") && !type.equals("arrive")) {
-                    String street=s.optString("name","");
-                    int exit=m.optInt("exit",0);
-                    int turn=DriveRoute.maneuver(type,m.optString("modifier",""));
-                    if(turn==3 && exit>0) street="Lối ra "+exit+" "+street;
-                    if(turn!=0 || type.equals("fork") || type.equals("merge"))
-                        turns.add(new DriveRoute.Step(points.size()-1,turn,street));
+
+    static String describeNetworkError(Throwable error) {
+        if (error instanceof SearchError || error instanceof RouteError) return error.getMessage();
+        if (error instanceof UnknownHostException) return "Không phân giải được tên máy chủ · DNS";
+        if (error instanceof SSLException) return "Lỗi chứng chỉ TLS · Kiểm tra ngày giờ điện thoại";
+        if (error instanceof SocketTimeoutException) return "Máy chủ phản hồi chậm · Quá thời gian";
+        if (error instanceof IOException) return "Lỗi mạng · Kiểm tra kết nối";
+        return "Không thể tải dữ liệu · Thử lại";
+    }
+
+    static SearchResult search(String input, NavEngine.Point userBias, boolean allowFallback,
+                               CancelToken token) throws IOException {
+        String trimmed = input == null ? "" : input.trim();
+        if (trimmed.isEmpty()) return new SearchResult(new ArrayList<>(), "", false);
+
+        // 1. Instant local coordinates / Google Maps URL parsing.
+        NavEngine.Point coords = PlaceSearch.parseCoords(trimmed);
+        if (coords != null) {
+            ArrayList<Destination> exact = new ArrayList<>(1);
+            String formatted = String.format(Locale.US, "%.5f, %.5f", coords.lat, coords.lon);
+            exact.add(new Destination(coords.lat, coords.lon, formatted, "Tọa độ trực tiếp"));
+            return new SearchResult(exact, "Tọa độ", true);
+        }
+
+        // 2. Campus quick aliases for exact campus lookups only; nearby queries like "Cà phê gần VKU" still search.
+        int campuses = Campus.match(trimmed);
+        if (campuses != 0 && Campus.isSpecificCampusQuery(trimmed)) {
+            ArrayList<Destination> campusList = new ArrayList<>(2);
+            for (int i = 0; i < 2; i++) {
+                if ((campuses & (1 << i)) != 0) {
+                    campusList.add(new Destination(
+                        Campus.LAT[i], Campus.LON[i],
+                        Campus.LABEL[i] + ", Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên",
+                        "Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên"));
+                }
+            }
+            return new SearchResult(campusList, "VKU", true);
+        }
+
+        NavEngine.Point campusBias = Campus.biasFor(trimmed);
+        NavEngine.Point bias = campusBias != null ? campusBias : userBias;
+        PlaceSearch.Category category = PlaceSearch.categoryFor(trimmed);
+        boolean tightBox = category != null && bias != null;
+
+        ArrayList<PlaceSearch.Candidate> collected = new ArrayList<>();
+        IOException photonError = null;
+        String source = "Photon";
+        try {
+            String url = PlaceSearch.photonUrl(category != null ? category.query : trimmed, bias, 22, tightBox);
+            parsePhoton(readBody(url, 4000, 5500, MAX_SEARCH_BYTES, false, token), collected);
+        } catch (CancelledException cancelled) {
+            throw cancelled;
+        } catch (IOException err) {
+            photonError = err;
+        } catch (JSONException bad) {
+            photonError = new SearchError("Dữ liệu tìm kiếm không hợp lệ");
+        }
+
+        // If a tight category bbox returned very few matches, broaden once to soft bias on Photon.
+        if (tightBox && collected.size() < 3 && (token == null || !token.isCancelled()) && photonError == null) {
+            try {
+                String broadUrl = PlaceSearch.photonUrl(category.query, bias, 18, false);
+                parsePhoton(readBody(broadUrl, 3500, 5000, MAX_SEARCH_BYTES, false, token), collected);
+            } catch (CancelledException cancelled) {
+                throw cancelled;
+            } catch (IOException | JSONException ignored) {}
+        }
+
+        // 3. Nominatim fallback only on explicit user submit (never live typing).
+        if (allowFallback && (token == null || !token.isCancelled())) {
+            boolean needCategoryFallback = category != null && bias != null && collected.size() < 3;
+            boolean needGeneralFallback = collected.isEmpty();
+            if (needCategoryFallback || needGeneralFallback) {
+                try {
+                    String nomQuery = needCategoryFallback ? category.nominatimTag : trimmed;
+                    boolean bounded = needCategoryFallback;
+                    String body = queryNominatim(PlaceSearch.nominatimUrl(nomQuery, bias, bounded), token);
+                    int before = collected.size();
+                    parseNominatim(body, collected);
+                    if (collected.size() > before) {
+                        source = before == 0 ? "Nominatim" : "Photon + Nominatim";
+                    }
+                    photonError = null;
+                } catch (CancelledException cancelled) {
+                    throw cancelled;
+                } catch (IOException | JSONException nomErr) {
+                    if (photonError == null && collected.isEmpty()) {
+                        photonError = nomErr instanceof IOException ? (IOException) nomErr
+                            : new SearchError("Dữ liệu tìm kiếm không hợp lệ");
+                    }
                 }
             }
         }
-        if(points.size()<2)throw new RouteError("Hai điểm trùng nhau trên đường · Chọn lại đích");
-        DriveRoute result=new DriveRoute(points.toArray(new double[0][]),turns);
-        if(NavEngine.distance(to,result.road.points[result.road.points.length-1])>100) throw new RouteError("Đích cách đường ô tô hơn 100 m · Ghim tại cổng hoặc đường vào");
-        if(NavEngine.distance(from,result.road.points[0])>Math.max(25,from instanceof NavEngine.Fix?((NavEngine.Fix)from).accuracy*1.6:25))
-            throw new RouteError("Điểm đầu ở xa đường ô tô · Di chuyển gần đường và thử lại");
-        return result;
+
+        if (collected.isEmpty() && photonError != null) {
+            throw new SearchError(describeNetworkError(photonError));
+        }
+
+        List<PlaceSearch.Candidate> ranked = PlaceSearch.rankAndDedupe(collected, trimmed, bias);
+        ArrayList<Destination> out = new ArrayList<>(ranked.size());
+        for (PlaceSearch.Candidate c : ranked) {
+            out.add(new Destination(c.lat, c.lon, c.label, c.subtitle));
+        }
+        return new SearchResult(out, source, false);
+    }
+
+    private static String queryNominatim(String url, CancelToken token) throws IOException {
+        synchronized (NOMINATIM_LOCK) {
+            long waitMs = lastNominatimMs + 1100L - System.currentTimeMillis();
+            if (waitMs > 0) {
+                try { Thread.sleep(waitMs); }
+                catch (InterruptedException interrupted) { throw new CancelledException(); }
+            }
+            if (token != null && token.isCancelled()) throw new CancelledException();
+            lastNominatimMs = System.currentTimeMillis();
+        }
+        return readBody(url, 4500, 6000, MAX_SEARCH_BYTES, false, token);
+    }
+
+    private static void parsePhoton(String body, List<PlaceSearch.Candidate> out) throws JSONException {
+        JSONArray features = new JSONObject(body).getJSONArray("features");
+        for (int i = 0; i < features.length(); i++) {
+            JSONObject item = features.getJSONObject(i);
+            JSONObject p = item.getJSONObject("properties");
+            JSONArray c = item.getJSONObject("geometry").getJSONArray("coordinates");
+            String[] addr = PlaceSearch.formatAddress(
+                p.optString("name", ""),
+                p.optString("housenumber", ""),
+                p.optString("street", ""),
+                p.optString("locality", ""),
+                p.optString("district", ""),
+                p.optString("city", ""),
+                p.optString("county", ""),
+                p.optString("state", ""),
+                p.optString("country", ""));
+            if (addr[2].isEmpty()) continue;
+            out.add(new PlaceSearch.Candidate(
+                c.getDouble(1), c.getDouble(0), addr[2], addr[1],
+                p.optString("osm_key", ""), p.optString("osm_value", "")));
+        }
+    }
+
+    private static void parseNominatim(String body, List<PlaceSearch.Candidate> out) throws JSONException {
+        JSONArray list = new JSONArray(body);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.getJSONObject(i);
+            double lat = item.getDouble("lat"), lon = item.getDouble("lon");
+            JSONObject a = item.optJSONObject("address");
+            String name = item.optString("name", "");
+            String[] addr;
+            if (a != null) {
+                addr = PlaceSearch.formatAddress(
+                    name,
+                    a.optString("house_number", ""),
+                    a.optString("road", ""),
+                    firstNonEmpty(a, "suburb", "quarter", "neighbourhood", "village"),
+                    firstNonEmpty(a, "city_district", "district", "town"),
+                    firstNonEmpty(a, "city", "municipality"),
+                    a.optString("county", ""),
+                    a.optString("state", ""),
+                    a.optString("country", ""));
+            } else {
+                String display = item.optString("display_name", "").trim();
+                int comma = display.indexOf(", ");
+                addr = new String[]{comma < 0 ? display : display.substring(0, comma),
+                    comma < 0 ? "" : display.substring(comma + 2), display};
+            }
+            if (addr[2].isEmpty()) continue;
+            out.add(new PlaceSearch.Candidate(
+                lat, lon, addr[2], addr[1],
+                item.optString("category", ""), item.optString("type", "")));
+        }
+    }
+
+    private static String firstNonEmpty(JSONObject obj, String... keys) {
+        for (String k : keys) {
+            String v = obj.optString(k, "").trim();
+            if (!v.isEmpty()) return v;
+        }
+        return "";
+    }
+
+    static DriveRoute route(NavEngine.Point from, Destination to, boolean alternate) throws Exception {
+        return routes(from, to, alternate, Double.NaN, null).get(0);
+    }
+
+    static ArrayList<DriveRoute> routes(NavEngine.Point from, Destination to, boolean preferAlternate,
+                                        double bearingDeg, CancelToken token) throws IOException {
+        boolean[] order = {preferAlternate, !preferAlternate};
+        IOException lastError = null;
+        for (boolean alt : order) {
+            if (token != null && token.isCancelled()) throw new CancelledException();
+            boolean useBearing = Double.isFinite(bearingDeg);
+            try {
+                return fetchRoutes(from, to, alt, useBearing ? bearingDeg : Double.NaN, token);
+            } catch (CancelledException cancelled) {
+                throw cancelled;
+            } catch (RouteError err) {
+                // If heading constraint prevented snapping, retry once without heading on the same server.
+                if (useBearing && err.noSegment) {
+                    try {
+                        return fetchRoutes(from, to, alt, Double.NaN, token);
+                    } catch (CancelledException cancelled) {
+                        throw cancelled;
+                    } catch (IOException retryErr) {
+                        lastError = retryErr;
+                        continue;
+                    }
+                }
+                lastError = err;
+                if (!err.retryAlternate) break;
+            } catch (IOException io) {
+                lastError = io;
+            }
+        }
+        if (lastError instanceof RouteError) throw lastError;
+        throw new RouteError(describeNetworkError(lastError));
+    }
+
+    private static ArrayList<DriveRoute> fetchRoutes(NavEngine.Point from, Destination to, boolean alternate,
+                                                     double bearingDeg, CancelToken token) throws IOException {
+        String label = alternate ? "OSM DE" : "OSRM";
+        String body = readBody(DriveRoute.address(from, to, alternate, bearingDeg, true),
+            4500, 6500, MAX_ROUTE_BYTES, true, token);
+        JSONObject json;
+        try {
+            json = new JSONObject(body);
+        } catch (JSONException bad) {
+            throw new RouteError("Phản hồi không phải dữ liệu tuyến", false, true);
+        }
+        String code = json.optString("code");
+        if ("NoSegment".equals(code)) {
+            throw new RouteError("Không khớp đường ô tô · Ghim lại gần đường", true, true);
+        }
+        if ("NoRoute".equals(code)) {
+            throw new RouteError("Không có tuyến ô tô nối hai điểm", false, true);
+        }
+        if (!"Ok".equals(code)) {
+            throw new RouteError("Yêu cầu tuyến bị từ chối (" + code + ")", false, true);
+        }
+
+        JSONArray list;
+        try {
+            list = json.getJSONArray("routes");
+        } catch (JSONException missing) {
+            throw new RouteError("Thiếu dữ liệu tuyến từ " + label, false, true);
+        }
+        ArrayList<DriveRoute> parsed = new ArrayList<>();
+        double startAcc = from instanceof NavEngine.Fix ? ((NavEngine.Fix) from).accuracy : 25;
+        double maxStartSnap = Math.max(250, startAcc * 3.0);
+
+        for (int r = 0; r < Math.min(3, list.length()); r++) {
+            try {
+                DriveRoute candidate = parseOneRoute(list.getJSONObject(r), from, to, label);
+                if (candidate.startSnapMeters > maxStartSnap) continue;
+                if (candidate.endSnapMeters > 1000) continue;
+                boolean duplicate = false;
+                for (DriveRoute prior : parsed) {
+                    if (Math.abs(prior.road.meters - candidate.road.meters) < 15
+                        && Math.abs(prior.durationSec - candidate.durationSec) < 5
+                        && prior.road.points.length == candidate.road.points.length) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) parsed.add(candidate);
+            } catch (JSONException | IllegalArgumentException skipped) {
+                if (parsed.isEmpty() && r == list.length() - 1) {
+                    throw new RouteError("Dữ liệu tuyến lỗi từ " + label, false, true);
+                }
+            }
+        }
+        if (parsed.isEmpty()) {
+            // Check exact reason on the first route for clearer feedback.
+            try {
+                DriveRoute first = parseOneRoute(list.getJSONObject(0), from, to, label);
+                if (first.endSnapMeters > 1000) {
+                    throw new RouteError("Đích cách đường ô tô hơn 1 km · Ghim tại đường vào", false, false);
+                }
+                if (first.startSnapMeters > maxStartSnap) {
+                    throw new RouteError("Điểm đầu cách đường ô tô quá xa · Di chuyển gần đường hơn", true, false);
+                }
+            } catch (JSONException | IllegalArgumentException ignored) {}
+            throw new RouteError("Không có tuyến khả dụng nối hai điểm", false, true);
+        }
+        return parsed;
+    }
+
+    private static DriveRoute parseOneRoute(JSONObject routeObj, NavEngine.Point from,
+                                            Destination to, String serverLabel) throws JSONException {
+        double totalDuration = routeObj.optDouble("duration", 0);
+        JSONArray steps = routeObj.getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
+        ArrayList<double[]> points = new ArrayList<>();
+        ArrayList<DriveRoute.Step> turns = new ArrayList<>();
+        for (int i = 0; i < steps.length(); i++) {
+            JSONObject s = steps.getJSONObject(i);
+            JSONObject m = s.getJSONObject("maneuver");
+            String type = m.getString("type");
+            String modifier = m.optString("modifier", "");
+            double stepDur = s.optDouble("duration", 0);
+            JSONArray line = s.getJSONObject("geometry").getJSONArray("coordinates");
+            for (int j = 0; j < line.length(); j++) {
+                JSONArray p = line.getJSONArray(j);
+                double lat = p.getDouble(1), lon = p.getDouble(0);
+                double[] last = points.isEmpty() ? null : points.get(points.size() - 1);
+                if (last == null || last[0] != lat || last[1] != lon) points.add(new double[]{lat, lon});
+                if (points.size() > 40000) throw new IllegalArgumentException("Route too long");
+                if (j == 0 && !type.equals("depart") && !type.equals("arrive")) {
+                    String street = s.optString("name", "").trim();
+                    if (street.isEmpty()) street = s.optString("ref", "").trim();
+                    int exit = m.optInt("exit", 0);
+                    int turn = DriveRoute.maneuver(type, modifier);
+                    String instr = DriveRoute.instruction(type, modifier, exit, street);
+                    String displayStreet = (turn == 3 && exit > 0)
+                        ? ("Lối ra " + exit + (street.isEmpty() ? "" : " " + street))
+                        : street;
+                    if (turn != 0 || "fork".equals(type) || "merge".equals(type)
+                        || "exit roundabout".equals(type) || "exit rotary".equals(type)) {
+                        turns.add(new DriveRoute.Step(points.size() - 1, turn, displayStreet, instr, stepDur));
+                    }
+                }
+            }
+        }
+        if (points.size() < 2) throw new IllegalArgumentException("Coincident endpoints");
+        double[][] raw = points.toArray(new double[0][]);
+        double startSnap = NavEngine.distance(from, new NavEngine.Point(raw[0][0], raw[0][1]));
+        double endSnap = NavEngine.distance(to, new NavEngine.Point(raw[raw.length - 1][0], raw[raw.length - 1][1]));
+        return new DriveRoute(raw, turns, totalDuration, startSnap, endSnap, serverLabel, to);
     }
 }

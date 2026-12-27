@@ -7,6 +7,44 @@ public final class DriveRouteTest {
         if(Campus.match("VKU")!=3 || Campus.match("ĐH Việt Hàn")!=3 ||
            Campus.match("470 Tran Dai Nghia")!=1 || Campus.match("vku khu V")!=2 ||
            Campus.match("Việt Nam")!=0) throw new AssertionError("VKU search");
+        check(Campus.isSpecificCampusQuery("VKU"));
+        check(Campus.isSpecificCampusQuery("VKU khu V"));
+        check(Campus.isSpecificCampusQuery("ĐH Việt Hàn"));
+        check(!Campus.isSpecificCampusQuery("Cà phê gần VKU"));
+        check(!Campus.isSpecificCampusQuery("KTX VKU"));
+        check(Campus.biasFor("Cà phê gần VKU")!=null);
+        check(Campus.biasFor("Cà phê gần VKU khu V").lat==Campus.LAT[1]);
+        check(Campus.biasFor("Việt Nam")==null);
+
+        // PlaceSearch coordinate & Maps URL parsing (synthetic coords only).
+        NavEngine.Point p1=PlaceSearch.parseCoords("10.12345, 102.54321");
+        check(p1!=null && Math.abs(p1.lat-10.12345)<1e-5 && Math.abs(p1.lon-102.54321)<1e-5);
+        NavEngine.Point p2=PlaceSearch.parseCoords("102.54321, 10.12345");
+        check(p2!=null && Math.abs(p2.lat-10.12345)<1e-5 && Math.abs(p2.lon-102.54321)<1e-5);
+        NavEngine.Point p3=PlaceSearch.parseCoords("https://maps.google.com/?q=11.20000,103.30000");
+        check(p3!=null && Math.abs(p3.lat-11.2)<1e-5 && Math.abs(p3.lon-103.3)<1e-5);
+        NavEngine.Point p4=PlaceSearch.parseCoords("https://www.google.com/maps/@12.50000,104.75000,17z");
+        check(p4!=null && Math.abs(p4.lat-12.5)<1e-5 && Math.abs(p4.lon-104.75)<1e-5);
+        check(PlaceSearch.parseCoords("10.123 102.543")!=null);
+        check(PlaceSearch.parseCoords("Cà phê đường số 5")==null);
+
+        // PlaceSearch normalization, URLs, formatting, ranking and deduplication.
+        check(PlaceSearch.normalize("ĐH Bách Khoa TP").equals("dai hoc bach khoa thanh pho"));
+        check(PlaceSearch.categoryFor("Trạm xăng")!=null && PlaceSearch.categoryFor("Trạm xăng").nominatimTag.equals("[amenity=fuel]"));
+        String pUrl=PlaceSearch.photonUrl("trạm xăng",new NavEngine.Point(10.1234,102.5678),15,true);
+        check(pUrl.contains("lat=10.12&lon=102.57") && pUrl.contains("location_bias_scale=") && pUrl.contains("bbox="));
+        String nUrl=PlaceSearch.nominatimUrl("[amenity=fuel]",new NavEngine.Point(10.1234,102.5678),true);
+        check(nUrl.startsWith("https://nominatim.openstreetmap.org/search?") && nUrl.contains("bounded=1") && nUrl.contains("accept-language=vi"));
+        String[] addr=PlaceSearch.formatAddress("Quán A","12","Lê Lợi","Phường X","Quận Y","Thành phố Huế","","Huế","Việt Nam");
+        check(addr[0].equals("Quán A") && addr[1].contains("Phường X") && addr[1].contains("Quận Y") && !addr[1].endsWith(", Huế, Việt Nam"));
+        java.util.List<PlaceSearch.Candidate> raw=Arrays.asList(
+            new PlaceSearch.Candidate(12.0,102.0,"Quán Cà Phê Test, Thành phố Xa","Thành phố Xa","amenity","cafe"),
+            new PlaceSearch.Candidate(10.002,102.002,"Quán Cà Phê Test, Quận Gần","Quận Gần","amenity","cafe"),
+            new PlaceSearch.Candidate(10.00205,102.00205,"Quán Cà Phê Test, Quận Gần","Quận Gần","amenity","cafe"));
+        java.util.List<PlaceSearch.Candidate> ranked=PlaceSearch.rankAndDedupe(raw,"ca phe test",new NavEngine.Point(10.0,102.0));
+        check(ranked.size()==2 && Math.abs(ranked.get(0).lat-10.002)<1e-4);
+        check(PlaceSearch.distanceLabel(85).equals("90 m") && PlaceSearch.distanceLabel(2340).equals("2.3 km"));
+        check(PlaceSearch.durationLabel(125).equals("2 phút") && PlaceSearch.durationLabel(4500).equals("1 g 15 ph"));
         NavEngine.Fix weak=new NavEngine.Fix(0,0,42,0,0,0,10);
         NavEngine.Fix good=new NavEngine.Fix(0,0,12,0,0,0,11);
         check(good.preferOver(weak,11) && !weak.guidance(11));
@@ -22,6 +60,13 @@ public final class DriveRouteTest {
         NavEngine.Point end=new NavEngine.Point(10,102);
         check(DriveRoute.address(start,end,false).startsWith("https://router.project-osrm.org/route/v1/driving/101.123457,11.123457;102.000000,10.000000?"));
         check(DriveRoute.address(start,end,true).startsWith("https://routing.openstreetmap.de/routed-car/route/v1/driving/"));
+        String bearingUrl=DriveRoute.address(start,end,false,90.4,true);
+        check(bearingUrl.contains("alternatives=true") && bearingUrl.contains("bearings=90,60;"));
+        check(DriveRoute.maneuver("continue","slight left")==0);
+        check(DriveRoute.maneuver("turn","slight left")==1);
+        check(DriveRoute.instruction("roundabout","right",2,"Nguyễn Trãi").contains("Lối ra 2"));
+        check(DriveRoute.instruction("fork","left",0,"Đường Nhánh").contains("nhánh trái"));
+        check(DriveRoute.instruction("turn","sharp right",0,"Đường B").contains("Rẽ gắt phải"));
         DriveRoute hold=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001}},trip.steps.subList(0,1));
         check(hold.match(hold.road.at(corner+2),5) && hold.turn==2 && hold.meters==0);
         check(hold.match(hold.road.at(corner+7),5) && hold.turn==0);
@@ -60,6 +105,25 @@ public final class DriveRouteTest {
         check(DriveRoute.maneuver("turn","sharp left")==1);
         check(DriveRoute.maneuver("turn","slight right")==2);
         check(DriveRoute.maneuver("turn","uturn")==5);
+
+        // Heading penalty keeps match locked to same-direction carriageway over opposite lane.
+        DriveRoute dual=new DriveRoute(
+            new double[][]{{0,0},{0.001,0},{0.001,0.0001},{0,0.0001}},
+            Arrays.asList(new DriveRoute.Step(1,2,"U"),new DriveRoute.Step(2,2,"Return")));
+        check(dual.match(new NavEngine.Point(0.0005,0.00005),10,8.0,180.0));
+        check(dual.along>dual.road.cumulative[2]);
+
+        // Secondary maneuver hint + remaining ETA + snap warning.
+        DriveRoute rich=new DriveRoute(
+            new double[][]{{0,0},{0.001,0},{0.001,0.0004},{0.002,0.0004}},
+            Arrays.asList(
+                new DriveRoute.Step(1,2,"Phố A","Rẽ phải vào Phố A",30),
+                new DriveRoute.Step(2,1,"Phố B","Rẽ trái vào Phố B",40)),
+            100,10,120,"OSRM",new NavEngine.Point(0.002,0.0015));
+        check(rich.match(new NavEngine.Point(0.0005,0),8,6.0,0.0));
+        check(rich.nextTurn==1 && rich.nextMeters>35 && rich.nextMeters<55 && rich.nextInstruction.contains("Phố B"));
+        check(rich.remainingSec>70 && rich.remainingSec<95);
+        check(rich.snapWarning().contains("120 m"));
         NavEngine.Fix f=new NavEngine.Fix(0,0,8,10,1,0,2000);
         check(f.kmh(3000)==36 && !f.usable(8000));
         System.out.println("Standalone route + BLE guidance tests passed");

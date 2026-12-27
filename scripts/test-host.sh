@@ -12,5 +12,5 @@ java -cp "$tmp" vn.waydial.app.NavPacketTest
 java -cp "$tmp" vn.waydial.app.BlePolicyTest
 java -cp "$tmp" vn.waydial.app.WazeHostsTest
 src=android/app/src/main/java/vn/waydial/app
-javac -source 8 -target 8 -cp "$tmp" -d "$tmp" "$src"/{NavEngine,DriveRoute,Campus}.java tests/DriveRouteTest.java
+javac -source 8 -target 8 -cp "$tmp" -d "$tmp" "$src"/{NavEngine,DriveRoute,Campus,PlaceSearch}.java tests/DriveRouteTest.java
 java -cp "$tmp" vn.waydial.app.DriveRouteTest

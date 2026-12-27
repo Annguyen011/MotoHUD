@@ -40,7 +40,7 @@ final class MapSource {
     private final Map<String, MapTile> tiles = new LinkedHashMap<String, MapTile>(8, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, MapTile> eldest) { return size() > TILES_IN_MEMORY; }
     };
-    private String address;
+    private volatile String address;
 
     private NavEngine.Point center;
     private boolean drawing;
@@ -89,8 +89,11 @@ final class MapSource {
 
     MapTile tile(int x, int y) throws IOException, JSONException {
         String name = x + "_" + y + ".pbf";
-        MapTile tile = tiles.get(name);
-        if (tile != null) return tile;
+        synchronized (tiles) {
+            MapTile cached = tiles.get(name);
+            if (cached != null) return cached;
+        }
+        MapTile tile = null;
         File file = new File(folder, name);
         if (file.isFile()) {
             try {
@@ -99,20 +102,26 @@ final class MapSource {
             } catch (IOException broken) { file.delete(); }
         }
         if (tile == null) {
-            if (address == null) address = new JSONObject(new String(download(TILE_INDEX), "UTF-8")).getJSONArray("tiles").getString(0);
-            byte[] data = download(address.replace("{z}", String.valueOf(MapPatch.ZOOM))
+            String base = address;
+            if (base == null) {
+                base = new JSONObject(new String(download(TILE_INDEX), "UTF-8")).getJSONArray("tiles").getString(0);
+                address = base;
+            }
+            byte[] data = download(base.replace("{z}", String.valueOf(MapPatch.ZOOM))
                 .replace("{x}", String.valueOf(x)).replace("{y}", String.valueOf(y)));
             tile = new MapTile(data,"phone14".equals(folder.getName()));
-            store(file, data);
+            store(file, data, x + "_" + y + ".part");
         }
-        tiles.put(name, tile);
+        synchronized (tiles) {
+            tiles.put(name, tile);
+        }
         return tile;
     }
 
-    private void store(File file, byte[] data) {
+    private synchronized void store(File file, byte[] data, String tempName) {
         try {
             Files.createDirectories(folder.toPath());
-            File part = new File(folder, "part");
+            File part = new File(folder, tempName);
             Files.write(part.toPath(), data);
             if (!part.renameTo(file)) part.delete();
             File[] files = folder.listFiles();

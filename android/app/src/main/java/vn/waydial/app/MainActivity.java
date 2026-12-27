@@ -47,18 +47,52 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private ScrollView settingsScroll;
     private Button mapTab, deviceTab, demoButton, connectionButton;
     private TextView locationTitle, speedTitle, navTitle, demoLabel;
-    private Button searchButton;
+    private Button searchButton, fitButton;
+    private android.widget.HorizontalScrollView routeChoicesScroll;
+    private LinearLayout routeChoices;
+    private String lastRouteChoicesKey = "";
     private volatile int searchId;
+    private DriveApi.CancelToken searchToken;
+    private final android.os.Handler searchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private java.util.concurrent.Future<?> pendingSearch;
     private final ArrayList<DriveApi.Destination> recent=new ArrayList<>();
-    private final android.util.LruCache<String,ArrayList<DriveApi.Destination>> hits=new android.util.LruCache<>(12);
+    private final android.util.LruCache<String,DriveApi.SearchResult> hits=new android.util.LruCache<>(20);
     private boolean stayAwake;
-    private static String normalized(String q){
-        return java.text.Normalizer.normalize(q.toLowerCase(java.util.Locale.ROOT),java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+","").replace('đ','d').trim();
+    private boolean recentLoaded;
+    private void loadRecent() {
+        if (recentLoaded) return;
+        recentLoaded = true;
+        recent.clear();
+        String raw = getSharedPreferences("search_history", MODE_PRIVATE).getString("items", "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < Math.min(12, arr.length()); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                recent.add(new DriveApi.Destination(
+                    o.getDouble("lat"), o.getDouble("lon"),
+                    o.getString("label"), o.optString("subtitle", "")));
+            }
+        } catch (Exception ignored) { recent.clear(); }
     }
-    private void placeRow(LinearLayout rows,AlertDialog dialog,DriveApi.Destination place,boolean history){
-        String[] parts=place.label.split(", ",2);
+    private void saveRecent() {
+        JSONArray arr = new JSONArray();
+        try {
+            for (int i = 0; i < Math.min(12, recent.size()); i++) {
+                DriveApi.Destination d = recent.get(i);
+                arr.put(new JSONObject()
+                    .put("lat", d.lat)
+                    .put("lon", d.lon)
+                    .put("label", d.label)
+                    .put("subtitle", d.subtitle));
+            }
+        } catch (Exception ignored) { return; }
+        getSharedPreferences("search_history", MODE_PRIVATE).edit().putString("items", arr.toString()).apply();
+    }
+    private static String normalized(String q){
+        return PlaceSearch.normalize(q);
+    }
+    private void placeRow(LinearLayout rows,AlertDialog dialog,DriveApi.Destination place,boolean history,NavEngine.Point origin){
         LinearLayout row=new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(10),dp(10),dp(10),dp(10));
@@ -66,17 +100,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
         android.widget.ImageView pin=new android.widget.ImageView(this);
         pin.setImageResource(history?android.R.drawable.ic_menu_recent_history:android.R.drawable.ic_menu_mylocation);
         pin.setColorFilter(ACCENT);
-        row.addView(pin,new LinearLayout.LayoutParams(dp(26),dp(26)));
+        row.addView(pin,new LinearLayout.LayoutParams(dp(24),dp(24)));
         LinearLayout lines=column();
         lines.setPadding(dp(12),0,dp(6),0);
-        TextView title=text(parts[0],16,INK,true);
+        TextView title=text(place.title(),16,INK,true);
         title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         lines.addView(title);
-        if(parts.length>1)lines.addView(text(parts[1],13,MUTED,false));
-        if(service!=null && service.hasFix() && service.previewFrame()!=null && !service.demoActive()){
-            double meters=NavEngine.distance(service.previewFrame().origin,place);
-            String length=meters<1000?Math.round(meters)+" m":String.format(java.util.Locale.US,"%.1f km",meters/1000);
-            lines.addView(text(length+" · đường thẳng",12,ACCENT,true));
+        if(!place.subtitle.isEmpty()){
+            TextView sub=text(place.subtitle,13,MUTED,false);
+            sub.setMaxLines(2);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            lines.addView(sub);
+        }
+        if(origin!=null){
+            double meters=NavEngine.distance(origin,place);
+            String length=PlaceSearch.distanceLabel(meters);
+            if(!length.isEmpty())lines.addView(text(length+" · đường thẳng",12,ACCENT,true));
         }
         row.addView(lines,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(text("›",24,ACCENT,true));
@@ -100,15 +138,25 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
     private void choosePin(DriveApi.Destination place) {
         if(service==null || service.demoActive() || service.navigating || (service.destination!=null && !service.inspecting))return;
+        loadRecent();
         if(expanded)wide(false);
-        recent.removeIf(old->NavEngine.distance(old,place)<2 && old.label.equals(place.label));
+        recent.removeIf(old->NavEngine.distance(old,place)<5 && old.label.equals(place.label));
         recent.add(0,place);
-        if(recent.size()>6)recent.remove(recent.size()-1);
+        if(recent.size()>12)recent.remove(recent.size()-1);
+        saveRecent();
         preview.recenter();
         service.selectPlace(place);
     }
 
+    private void cancelActiveSearch() {
+        searchId++;
+        if (searchToken != null) { searchToken.cancel(); searchToken = null; }
+        if (pendingSearch != null) { pendingSearch.cancel(true); pendingSearch = null; }
+    }
+
     private void searchDialog() {
+        loadRecent();
+        final NavEngine.Point searchOrigin = (service != null && !service.demoActive()) ? service.searchOrigin() : null;
         LinearLayout panel=column();
         panel.setPadding(dp(18),dp(20),dp(18),dp(12));
         panel.setBackground(shape(CARD,24));
@@ -123,7 +171,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         bar.setBackground(shape(PAGE,20));
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);
-        input.setHint(weatherSearch?"Tên thành phố hoặc tọa độ":"Địa chỉ, quán, tọa độ");
+        input.setHint(weatherSearch?"Tên thành phố hoặc tọa độ":"Địa chỉ, quán, link Maps, tọa độ");
         input.setHintTextColor(MUTED);
         input.setTextColor(INK);
         input.setTextSize(16);
@@ -140,29 +188,36 @@ public final class MainActivity extends Activity implements NavigationService.Li
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout chips=new LinearLayout(this);
         strip.addView(chips);
-        Button vku=button("VKU",true,v->{input.setText("VKU");go.performClick();});
-        chips.addView(vku,new LinearLayout.LayoutParams(dp(72),dp(48)));
-        for(String q:new String[]{"Trạm xăng","Cà phê","Sửa xe","Bãi đỗ xe","Nhà thuốc"}){
-            Button chip=button(q,false,v->{input.setText(q+" ");input.setSelection(input.length());input.requestFocus();});
+        final Runnable[] runSearchRef = new Runnable[2]; // [0] = live (Photon only), [1] = explicit (+ Nominatim fallback)
+        Button vku=button("VKU",true,v->{input.setText("VKU");input.setSelection(input.length());if(runSearchRef[1]!=null)runSearchRef[1].run();});
+        LinearLayout.LayoutParams vkuLp=new LinearLayout.LayoutParams(dp(72),dp(46));vkuLp.rightMargin=dp(6);
+        chips.addView(vku,vkuLp);
+        for(PlaceSearch.Category cat:PlaceSearch.CATEGORIES){
+            Button chip=button(cat.label,false,v->{
+                input.setText(cat.label);
+                input.setSelection(input.length());
+                if(runSearchRef[1]!=null)runSearchRef[1].run();
+            });
             chip.setTextSize(14);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(6);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(46));lp.rightMargin=dp(6);
             chips.addView(chip,lp);
         }
         add(panel,strip);show(strip,!weatherSearch);
         android.widget.CheckBox preferNearby=new android.widget.CheckBox(this);
-        preferNearby.setText("Ưu tiên gần tôi · Gửi vị trí gần đúng tới Photon");
+        preferNearby.setText("Ưu tiên gần tôi · Gửi vị trí làm tròn 0,01°");
         preferNearby.setTextColor(INK);
+        preferNearby.setChecked(!weatherSearch && searchOrigin != null);
         add(panel,preferNearby);
-        show(preferNearby,!weatherSearch && service!=null && service.hasFix() && !service.demoActive());
-        TextView status=add(panel,text("Thêm quận hoặc thành phố để tìm chính xác hơn.",14,MUTED,false));
+        show(preferNearby,!weatherSearch && searchOrigin != null);
+        TextView status=add(panel,text("Gõ để gợi ý tự động hoặc chạm danh mục phía trên.",13,MUTED,false));
         Button sort=button("Gần nhất trong kết quả",false,null);
         sort.setTextSize(14);add(panel,sort);show(sort,false);
         ScrollView scroll=new ScrollView(this);
         LinearLayout rows=column();
         scroll.addView(rows);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        TextView notice=text("Photon nhận từ khóa khi bấm Tìm. OSRM nhận GPS và điểm đến khi bắt đầu dẫn đường.",12,MUTED,false);
-        if(weatherSearch)notice.setText("Photon tìm địa điểm. Open-Meteo nhận tọa độ làm tròn đến 0,1 độ.");
+        TextView notice=text("Gợi ý tự động gửi từ khóa tới Photon. Khi bấm Tìm, Nominatim dự phòng nếu thiếu kết quả. Định tuyến dùng OSRM / OSM DE.",11,MUTED,false);
+        if(weatherSearch)notice.setText("Photon tìm địa điểm (Nominatim dự phòng khi bấm Tìm). Open-Meteo nhận tọa độ làm tròn 0,1°.");
         panel.addView(notice);
         AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
         Button back=button("‹",false,v->dialog.dismiss());
@@ -170,80 +225,158 @@ public final class MainActivity extends Activity implements NavigationService.Li
         back.setTextSize(25);back.setPadding(0,0,0,0);
         heading.addView(back,0,new LinearLayout.LayoutParams(dp(46),dp(46)));
         heading.getChildAt(1).setPadding(dp(10),0,0,0);
-        Runnable local=()->{
-            searchId++;
-            if(pendingSearch!=null)pendingSearch.cancel(true);
+
+        final boolean[] suppressWatch = {false};
+        final Runnable[] debounceRef = new Runnable[1];
+        Runnable showLocal = () -> {
             rows.removeAllViews();
-            show(sort,false);
-            show(erase,!recent.isEmpty() || hits.size()>0);
-            String key=normalized(input.getText().toString());
-            for(DriveApi.Destination place:recent)
-                if(normalized(place.label).contains(key))placeRow(rows,dialog,place,true);
-            status.setText(rows.getChildCount()>0?"Gần đây · Chạm để xem bản đồ":"Thêm quận hoặc thành phố rồi bấm Tìm");
+            show(sort, false);
+            show(erase, !recent.isEmpty() || hits.size() > 0);
+            String typed = input.getText().toString().trim();
+            NavEngine.Point origin = (service != null && !service.demoActive()) ? service.searchOrigin() : null;
+            NavEngine.Point coords = PlaceSearch.parseCoords(typed);
+            if (coords != null) {
+                String fmt = String.format(java.util.Locale.US, "%.5f, %.5f", coords.lat, coords.lon);
+                placeRow(rows, dialog, new DriveApi.Destination(coords.lat, coords.lon, fmt, "Tọa độ trực tiếp"), false, origin);
+            }
+            if (!weatherSearch && !typed.isEmpty() && Campus.isSpecificCampusQuery(typed)) {
+                int campuses = Campus.match(typed);
+                for (int i = 0; i < 2; i++) {
+                    if ((campuses & (1 << i)) != 0) {
+                        placeRow(rows, dialog, new DriveApi.Destination(
+                            Campus.LAT[i], Campus.LON[i],
+                            Campus.LABEL[i] + ", Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên",
+                            "Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên"), false, origin);
+                    }
+                }
+            }
+            String key = normalized(typed);
+            for (DriveApi.Destination place : recent) {
+                if (key.isEmpty() || normalized(place.label).contains(key)) {
+                    placeRow(rows, dialog, place, true, origin);
+                }
+            }
+            if (typed.isEmpty()) {
+                status.setText(rows.getChildCount() > 0 ? "Gần đây · Chạm để xem bản đồ" : "Gõ tên đường, địa điểm hoặc tọa độ");
+            } else if (rows.getChildCount() > 0) {
+                status.setText("Kết quả nhanh · Đang tìm thêm…");
+            } else {
+                status.setText("Gõ thêm để xem gợi ý hoặc bấm Tìm");
+            }
         };
-        input.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){}
-            public void afterTextChanged(android.text.Editable s){local.run();}
-        });
-        preferNearby.setOnCheckedChangeListener((button,checked)->local.run());
-        erase.setOnClickListener(v->{recent.clear();hits.evictAll();previousQuery="";input.setText("");local.run();});
-        local.run();
-        dialog.setOnDismissListener(d->{searchId++;if(pendingSearch!=null)pendingSearch.cancel(true);});
-        go.setOnClickListener(searchView->{
-            String query=input.getText().toString().trim();
-            if(query.isEmpty()){input.setError("Nhập điểm đến");return;}
-            if(pendingSearch!=null)pendingSearch.cancel(true);
-            previousQuery=query;
-            final int id=++searchId;
-            rows.removeAllViews();
-            show(sort,false);
-            status.setText("Đang tìm…");
-            android.view.inputmethod.InputMethodManager im=getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if(im!=null)im.hideSoftInputFromWindow(input.getWindowToken(),0);
-            NavEngine.Frame here=preferNearby.isChecked() && service!=null && service.hasFix() && !service.demoActive()?service.previewFrame():null;
-            if(preferNearby.isChecked() && here==null){status.setText("Chờ GPS hoặc bỏ chọn Gần tôi");return;}
-            final String bias=here==null?"":String.format(java.util.Locale.US,"&lat=%.2f&lon=%.2f",here.origin.lat,here.origin.lon);
-            String key=query.toLowerCase(java.util.Locale.ROOT)+"|"+bias;
-            pendingSearch=searches.submit(()->{
-                if(id!=searchId)return;
-                ArrayList<DriveApi.Destination> list=hits.get(key);
-                try { if(list==null)list=DriveApi.search(query,bias); } catch(Exception unavailable) { /* No private queries in logs. */ }
-                final ArrayList<DriveApi.Destination> results=list;
-                runOnUiThread(()->{
-                    if(id!=searchId || !dialog.isShowing() || isDestroyed() || isFinishing())return;
-                    if(!query.equals(input.getText().toString().trim())){status.setText("Nhấn Tìm để cập nhật");return;}
-                    if(results==null || results.isEmpty()){
-                        status.setText(results==null?"Kiểm tra mạng và thử lại":"Thử thêm tên quận hoặc thành phố");
+
+        final java.util.function.Consumer<Boolean> executeSearch = (Boolean explicit) -> {
+            if (debounceRef[0] != null) searchHandler.removeCallbacks(debounceRef[0]);
+            String query = input.getText().toString().trim();
+            if (query.isEmpty()) {
+                if (explicit) input.setError("Nhập điểm đến");
+                showLocal.run();
+                return;
+            }
+            cancelActiveSearch();
+            previousQuery = query;
+            final int id = ++searchId;
+            if (explicit) {
+                android.view.inputmethod.InputMethodManager im = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if (im != null) im.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            }
+            NavEngine.Point liveOrigin = (service != null && !service.demoActive()) ? service.searchOrigin() : null;
+            final NavEngine.Point bias = (preferNearby.isChecked() && liveOrigin != null) ? liveOrigin : null;
+            final String biasKey = bias == null ? "none" : String.format(java.util.Locale.US, "%.2f,%.2f", bias.lat, bias.lon);
+            final String cacheKey = normalized(query) + "|" + biasKey + "|" + (explicit ? "1" : "0");
+            final DriveApi.CancelToken token = new DriveApi.CancelToken();
+            searchToken = token;
+
+            DriveApi.SearchResult cached = hits.get(cacheKey);
+            if (cached == null && !explicit) {
+                cached = hits.get(normalized(query) + "|" + biasKey + "|1");
+            }
+            if (cached != null) {
+                renderSearchResults(cached, explicit, query, rows, scroll, sort, status, erase, dialog, liveOrigin);
+                return;
+            }
+            show(sort, false);
+            if (explicit) rows.removeAllViews();
+            status.setText(explicit ? "Đang tìm…" : "Đang gợi ý…");
+
+            pendingSearch = searches.submit(() -> {
+                if (id != searchId || token.isCancelled()) return;
+                DriveApi.SearchResult found = null;
+                String errMsg = null;
+                try {
+                    found = DriveApi.search(query, bias, explicit, token);
+                } catch (DriveApi.CancelledException cancelled) {
+                    return;
+                } catch (Exception unavailable) {
+                    errMsg = DriveApi.describeNetworkError(unavailable);
+                }
+                final DriveApi.SearchResult results = found;
+                final String failure = errMsg;
+                runOnUiThread(() -> {
+                    if (id != searchId || !dialog.isShowing() || isDestroyed() || isFinishing()) return;
+                    if (searchToken == token) searchToken = null;
+                    if (!query.equals(input.getText().toString().trim())) return;
+                    if (results == null) {
+                        status.setText(failure == null ? "Kiểm tra mạng và thử lại" : failure);
                         return;
                     }
-                    hits.put(key,results);show(erase,true);
-                    if(results.size()==1 && visible && service!=null){
-                        dialog.dismiss();picked(results.get(0));return;
-                    }
-                    status.setText(results.size()+(weatherSearch?" địa điểm · Chạm để xem dự báo":" địa điểm · Chạm để xem trên bản đồ"));
-                    if(service!=null && service.hasFix() && service.previewFrame()!=null && !service.demoActive()){
-                        final NavEngine.Point origin=service.previewFrame().origin;
-                        sort.setSelected(false);sort.setText("Gần nhất trong kết quả");
-                        show(sort,true);
-                        sort.setOnClickListener(sortView->{
-                            boolean near=!sort.isSelected();sort.setSelected(near);
-                            sort.setText(near?"Trở lại thứ tự ban đầu":"Gần nhất trong kết quả");
-                            ArrayList<DriveApi.Destination> ordered=new ArrayList<>(results);
-                            if(near)ordered.sort(java.util.Comparator.comparingDouble(d->NavEngine.distance(origin,d)));
-                            rows.removeAllViews();
-                            for(DriveApi.Destination d:ordered)placeRow(rows,dialog,d,false);
-                            scroll.scrollTo(0,0);
-                        });
-                    }
-                    for(DriveApi.Destination place:results)placeRow(rows,dialog,place,false);
-                    scroll.scrollTo(0,0);
+                    if (!results.items.isEmpty()) hits.put(cacheKey, results);
+                    renderSearchResults(results, explicit, query, rows, scroll, sort, status, erase, dialog, liveOrigin);
                 });
             });
+        };
+
+        runSearchRef[0] = () -> executeSearch.accept(false);
+        runSearchRef[1] = () -> executeSearch.accept(true);
+
+        debounceRef[0] = () -> {
+            if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
+            String q = input.getText().toString().trim();
+            if (q.length() >= 2 && PlaceSearch.parseCoords(q) == null && !Campus.isSpecificCampusQuery(q)) {
+                runSearchRef[0].run();
+            }
+        };
+
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable s) {
+                if (suppressWatch[0]) return;
+                if (debounceRef[0] != null) searchHandler.removeCallbacks(debounceRef[0]);
+                cancelActiveSearch();
+                showLocal.run();
+                String q = s.toString().trim();
+                if (q.length() >= 2 && PlaceSearch.parseCoords(q) == null && !Campus.isSpecificCampusQuery(q)) {
+                    searchHandler.postDelayed(debounceRef[0], 420);
+                }
+            }
         });
-        input.setOnEditorActionListener((v,action,e)->{
-            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;
-            go.performClick();return true;
+        preferNearby.setOnCheckedChangeListener((button, checked) -> {
+            String q = input.getText().toString().trim();
+            if (q.length() >= 2) executeSearch.accept(true);
+            else showLocal.run();
+        });
+        erase.setOnClickListener(v -> {
+            suppressWatch[0] = true;
+            recent.clear();
+            saveRecent();
+            hits.evictAll();
+            previousQuery = "";
+            input.setText("");
+            suppressWatch[0] = false;
+            cancelActiveSearch();
+            showLocal.run();
+        });
+        showLocal.run();
+        dialog.setOnDismissListener(d -> {
+            if (debounceRef[0] != null) searchHandler.removeCallbacks(debounceRef[0]);
+            cancelActiveSearch();
+        });
+        go.setOnClickListener(searchView -> runSearchRef[1].run());
+        input.setOnEditorActionListener((v, action, e) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            runSearchRef[1].run();
+            return true;
         });
         dialog.show();
         android.view.Window win=dialog.getWindow();
@@ -252,6 +385,46 @@ public final class MainActivity extends Activity implements NavigationService.Li
             (int)(getResources().getDisplayMetrics().heightPixels*.85f));
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         input.requestFocus();
+    }
+
+    private void renderSearchResults(DriveApi.SearchResult result, boolean explicit, String query,
+                                     LinearLayout rows, ScrollView scroll, Button sort,
+                                     TextView status, Button erase, AlertDialog dialog,
+                                     NavEngine.Point origin) {
+        if (result.items.isEmpty()) {
+            show(sort, false);
+            status.setText(explicit ? "Không tìm thấy · Thử thêm quận/thành phố" : "Chưa có gợi ý · Bấm Tìm để tìm sâu hơn");
+            return;
+        }
+        show(erase, true);
+        if (explicit && result.instantExact && result.items.size() == 1 && visible && service != null) {
+            dialog.dismiss();
+            picked(result.items.get(0));
+            return;
+        }
+        rows.removeAllViews();
+        String suffix = weatherSearch ? " · Chạm để xem dự báo" : " · Chạm để ghim & xem đường";
+        String via = result.source.isEmpty() ? "" : " (" + result.source + ")";
+        status.setText(result.items.size() + " kết quả" + via + suffix);
+        if (origin != null && result.items.size() > 1) {
+            sort.setSelected(false);
+            sort.setText("Sắp xếp gần nhất");
+            show(sort, true);
+            sort.setOnClickListener(sortView -> {
+                boolean near = !sort.isSelected();
+                sort.setSelected(near);
+                sort.setText(near ? "Theo độ phù hợp" : "Sắp xếp gần nhất");
+                ArrayList<DriveApi.Destination> ordered = new ArrayList<>(result.items);
+                if (near) ordered.sort(java.util.Comparator.comparingDouble(d -> NavEngine.distance(origin, d)));
+                rows.removeAllViews();
+                for (DriveApi.Destination d : ordered) placeRow(rows, dialog, d, false, origin);
+                scroll.scrollTo(0, 0);
+            });
+        } else {
+            show(sort, false);
+        }
+        for (DriveApi.Destination place : result.items) placeRow(rows, dialog, place, false, origin);
+        scroll.scrollTo(0, 0);
     }
 
     private MapPreview preview;
@@ -342,12 +515,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
         Button minus=button("−",false,v->preview.zoomBy(1/1.3f));
         Button gps=button("GPS",false,v->preview.recenter());
         gps.setTextSize(12);gps.setSingleLine();gps.setPadding(0,0,0,0);
+        fitButton=button("Tuyến",false,v->preview.fitRoute());
+        fitButton.setTextSize(11);fitButton.setSingleLine();fitButton.setPadding(0,0,0,0);
         expand=button("Rộng",false,v->wide(!expanded));
         expand.setTextSize(12);expand.setSingleLine();expand.setPadding(0,0,0,0);
-        for(Button action:new Button[]{expand,plus,minus,gps}) {
+        for(Button action:new Button[]{expand,fitButton,plus,minus,gps}) {
             LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(52),dp(48));
             item.bottomMargin=dp(7); tools.addView(action,item);
         }
+        show(fitButton,false);
         FrameLayout.LayoutParams toolPos=new FrameLayout.LayoutParams(dp(52),-2,Gravity.END|Gravity.CENTER_VERTICAL);
         toolPos.rightMargin=dp(10); mapFrame.addView(tools,toolPos);
         demoLabel=text("MÔ PHỎNG · Không phải GPS thật",14,Color.WHITE,true);
@@ -372,6 +548,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
         navigation.addView(glance);
         mapTitle=add(navigation,text("Sẵn sàng",15,INK,true));
         mapDetail=add(navigation,text("",13,MUTED,false));
+        routeChoicesScroll=new android.widget.HorizontalScrollView(this);
+        routeChoicesScroll.setHorizontalScrollBarEnabled(false);
+        routeChoices=new LinearLayout(this);
+        routeChoicesScroll.addView(routeChoices);
+        add(navigation,routeChoicesScroll);
+        show(routeChoicesScroll,false);
         mapAction=add(navigation,button("",false,v->{}));
         LinearLayout actions=add(navigation,new LinearLayout(this));
         driveButton=button("Đi đến đây",true,v->{
@@ -379,7 +561,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             final boolean next=!service.alternate;
             String host=next?"routing.openstreetmap.de":"router.project-osrm.org";
             new AlertDialog.Builder(this).setTitle("Tính lại đường đi")
-                .setMessage("Đổi máy chủ sẽ gửi vị trí và điểm đến tới "+host+" cho tuyến này. Cả hai dùng tuyến ô tô.")
+                .setMessage("Thử lại sẽ tự chuyển giữa OSRM và routing.openstreetmap.de nếu một máy chủ lỗi. Đổi ưu tiên sẽ gửi vị trí và điểm đến tới "+host+" trước.")
                 .setPositiveButton("Đổi máy chủ",(d,w)->{
                     if(service!=null && service.canRetry()){service.alternate=next;startSelected();}
                 }).setNeutralButton("Thử lại",(d,w)->startSelected()).setNegativeButton("Đóng",null).show();
@@ -396,7 +578,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         });
         demoButton.setPadding(dp(4),0,dp(4),0);
         actions.addView(demoButton,new LinearLayout.LayoutParams(0,dp(54),1));
-        mapTitle.setMaxLines(2); mapDetail.setMaxLines(2); locationTitle.setMaxLines(1);
+        mapTitle.setMaxLines(2); mapDetail.setMaxLines(4); locationTitle.setMaxLines(1);
         mapTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         navTitle.setTextSize(19); speedTitle.setTextSize(19);
         FrameLayout content=new FrameLayout(this);
@@ -658,6 +840,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         update.setBackground(face(false));
         for(View item:dials)item.setTag(null);
         for(Button item:vehicles)item.setTag(null);
+        lastRouteChoicesKey="";
         showPage(home.getVisibility()==View.VISIBLE);
         changed();
     }
@@ -773,7 +956,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử máy chủ khác":service.gpsExpired?"Thử lại":"Đi đến đây");
+        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử lại tuyến":service.gpsExpired?"Thử lại":"Đi đến đây");
         driveButton.setEnabled(!updating && !service.awaitingGps());
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
@@ -791,17 +974,56 @@ public final class MainActivity extends Activity implements NavigationService.Li
         locationTitle.setText(demo?"Tuyến mô phỏng":service.previewArea().isEmpty()?"Chờ vị trí":service.previewArea());
         int speed=service.previewSpeed();
         speedTitle.setText(speed<0?"-- km/h":Math.round(speed/10f)+" km/h");
-        String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay trái","Quay phải"};
+        String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay đầu","Quay phải"};
         int turn=Math.max(0,Math.min(6,service.previewTurn()));
-        navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+service.previewMeters()+" m"):
+        navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+PlaceSearch.distanceLabel(service.previewMeters())):
             service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
         preview.destination=service.destination;
         preview.upcoming=service.drive!=null && service.previewGuidance() && !service.drive.arrived
             && service.extras.unmeteredWifi()?service.drive.road.at(Math.min(service.drive.road.meters,service.drive.along+900)):null;
         preview.inspecting=service.showingPin();
+        DriveRoute shown=demo?null:service.shownRoute();
+        preview.activeRoute=shown;
+        preview.routeOptions=demo?null:service.routeOptions;
+        preview.selectedOption=service.selectedRouteIndex;
+        preview.routeDimmed=!demo && service.navigating && (service.drive==null || !service.previewGuidance());
         preview.show(service.displayMap(),service.showingPin()?null:service.previewFrame(),service.showingPin()?null:service.previewShape(),demo);
+        show(fitButton,!demo && service.inspecting && shown!=null);
+        String choicesKey="";
+        if(!demo && service.inspecting && service.routeOptions.size()>1){
+            StringBuilder kb=new StringBuilder().append(service.selectedRouteIndex);
+            for(DriveRoute opt:service.routeOptions)kb.append('|').append(Math.round(opt.road.meters)).append(':').append(Math.round(opt.durationSec));
+            choicesKey=kb.toString();
+        }
+        if(!choicesKey.equals(lastRouteChoicesKey)){
+            lastRouteChoicesKey=choicesKey;
+            routeChoices.removeAllViews();
+            if(!choicesKey.isEmpty()){
+                for(int i=0;i<service.routeOptions.size();i++){
+                    DriveRoute opt=service.routeOptions.get(i);
+                    boolean active=i==service.selectedRouteIndex;
+                    final int idx=i;
+                    String label=(i==0?"Nhanh nhất · ":"Tuyến "+(i+1)+" · ")
+                        +PlaceSearch.durationLabel(opt.durationSec)+" · "+PlaceSearch.distanceLabel(opt.road.meters);
+                    Button pill=button(label,active,v->{if(service!=null)service.selectRouteOption(idx);});
+                    pill.setTextSize(13);pill.setSingleLine();pill.setPadding(dp(12),0,dp(12),0);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));
+                    if(i>0)lp.leftMargin=dp(6);
+                    routeChoices.addView(pill,lp);
+                }
+                show(routeChoicesScroll,true);
+            } else show(routeChoicesScroll,false);
+        }
         if(service.showingPin()) {
-            navTitle.setText("Điểm đến"); speedTitle.setText(""); locationTitle.setText("Xem trước");
+            if(shown!=null && service.inspecting){
+                navTitle.setText(PlaceSearch.durationLabel(shown.durationSec)+" · "+PlaceSearch.distanceLabel(shown.road.meters));
+                speedTitle.setText(shown.serverLabel);
+                locationTitle.setText(service.previewEstimated()?"Ước lượng tuyến":"Xem trước tuyến");
+            } else {
+                navTitle.setText(service.previewLoading()?"Đang tìm tuyến…":"Điểm đến");
+                speedTitle.setText("");
+                locationTitle.setText("Xem trước");
+            }
         }
         if(settingsScroll.getVisibility()==View.VISIBLE){
             update.setAlpha(update.isEnabled() ? 1f : .45f);
@@ -869,12 +1091,18 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 "Chỉ xem trên điện thoại; kết nối HUD để kiểm thử BLE.", null, null);
         } else if (selectedPlace) {
             String note=service.routeStatus;
+            String snapWarn=service.routeWarning();
             if(service.inspecting && !service.awaitingGps() && !service.gpsExpired) {
-                note=ready?service.bluetooth.mapStatus():"Xem trước trên điện thoại · Chưa kết nối HUD";
+                if (!service.previewStatus.isEmpty()) note = service.previewStatus;
+                else note = ready?service.bluetooth.mapStatus():"Xem trước trên điện thoại · Chưa kết nối HUD";
+                if(!snapWarn.isEmpty()) note += "\n" + snapWarn;
                 if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth())note="Cần quyền vị trí và thiết bị ở gần";
             }
-            if(service.drive!=null && service.previewGuidance() && !service.drive.arrived)
-                note=String.format(java.util.Locale.US,"Còn %.1f km · %s",(service.drive.road.meters-service.drive.along)/1000, note);
+            if(service.drive!=null && service.previewGuidance() && !service.drive.arrived){
+                String eta=service.remainingSec>0?" · "+PlaceSearch.durationLabel(service.remainingSec):"";
+                note="Còn "+PlaceSearch.distanceLabel(service.drive.road.meters-service.drive.along)+eta+" · "+note;
+                if(!service.nextHint.isEmpty()) note += "\n" + service.nextHint;
+            }
             final DriveApi.Destination end=service.destination;
             boolean fallback=service.offerMaps();
             if(service.previewGuidance() && ready)note+="\n"+service.bluetooth.mapStatus();
@@ -1054,7 +1282,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     @Override protected void onDestroy() {
         if (service != null) service.detach(this);
-        searchId++; searches.shutdownNow();
+        searchHandler.removeCallbacksAndMessages(null);
+        cancelActiveSearch();
+        searches.shutdownNow();
         if(preview!=null)preview.release();
         if (bound) unbindService(link);
         super.onDestroy();

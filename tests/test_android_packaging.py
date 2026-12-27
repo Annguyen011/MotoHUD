@@ -39,12 +39,13 @@ class AndroidPackagingTests(unittest.TestCase):
                     self.assertEqual(after.get(ANDROID + "name"), expected)
                     self.assertEqual(after.get(ANDROID + "exported"), before.get(ANDROID + "exported"))
     def test_nested_search_click_parameters(self):
-        # Host tests don't compile the Android UI. Java forbids shadowing the
-        # enclosing search click parameter in its nested sort listener.
+        # Verify search and sort click listeners use distinct parameter names.
         import re
         source = (ROOT / "android/app/src/main/java/vn/waydial/app/MainActivity.java").read_text()
-        body = source.split("private void searchDialog()", 1)[1].split("input.setOnEditorActionListener", 1)[0]
+        body = source.split("private void searchDialog()", 1)[1].split("private MapPreview preview;", 1)[0]
         params = dict(re.findall(r"\b(go|sort)\.setOnClickListener\(\s*(\w+)\s*->", body))
+        self.assertIn("go", params)
+        self.assertIn("sort", params)
         self.assertNotEqual(params["go"], params["sort"])
 
     def test_reject_invalid_apk(self):

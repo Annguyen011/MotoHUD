@@ -84,22 +84,100 @@ public final class NavigationService extends Service implements LocationListener
     private boolean previewGuidance;
     private String previewArea = "";
     private final java.util.concurrent.ExecutorService router=java.util.concurrent.Executors.newSingleThreadExecutor();
-    private int generation, misses;
+    private final java.util.concurrent.ExecutorService previewRouter=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final class CachedRoute {
+        final long atMs;
+        final java.util.ArrayList<DriveRoute> options;
+        CachedRoute(long atMs, java.util.ArrayList<DriveRoute> options) { this.atMs = atMs; this.options = options; }
+    }
+    private final android.util.LruCache<String, CachedRoute> routeCache = new android.util.LruCache<>(6);
+    private int generation, previewGen, misses;
     private long retryAt, lastMiss=-1;
-    private boolean routing, waitingForFix;
+    private NavEngine.Point missAnchor;
+    private boolean routing, waitingForFix, previewLoading, previewEstimated;
     private long arrivedSince=-1;
     private long publishedFix=-1, publishedAt=-1;
     private int sentTurn=-1;
     boolean awaitingGps(){return waitingForFix;}
+    boolean previewLoading(){return previewLoading;}
+    boolean previewEstimated(){return previewEstimated;}
+    boolean isRouting(){return routing;}
     boolean gpsExpired,alternate;
     boolean offerMaps(){return waitingForFix || gpsExpired || canRetry() || (drive!=null && !previewGuidance);}
 
     DriveApi.Destination destination;
     DriveRoute drive;
+    private DriveRoute lastKnownRoute;
+    final java.util.ArrayList<DriveRoute> routeOptions = new java.util.ArrayList<>();
+    int selectedRouteIndex;
     String routeStatus="";
+    String previewStatus="";
+    String previewInstruction="";
+    String nextHint="";
+    double remainingSec;
     boolean navigating, inspecting;
     private MapSource destinationSource;
     private MapPatch destinationMap;
+    private DriveApi.CancelToken activeRouteToken, previewRouteToken;
+
+    private static String routeCacheKey(NavEngine.Point from, DriveApi.Destination to, double bearingDeg, boolean alt) {
+        int b = Double.isFinite(bearingDeg) ? (((int) Math.round(bearingDeg / 45.0)) % 8) : -1;
+        return String.format(java.util.Locale.US, "%.4f,%.4f>%.4f,%.4f|b%d|%d",
+            Math.rint(from.lat * 4000) / 4000, Math.rint(from.lon * 4000) / 4000,
+            Math.rint(to.lat * 10000) / 10000, Math.rint(to.lon * 10000) / 10000, b, alt ? 1 : 0);
+    }
+
+    NavEngine.Point searchOrigin() {
+        long now = SystemClock.elapsedRealtime();
+        if (fix != null && fix.fresh(now) && fix.accuracy <= 100) return fix;
+        Location last = lastPlace();
+        if (last == null) return null;
+        return new NavEngine.Point(last.getLatitude(), last.getLongitude());
+    }
+
+    private NavEngine.Point previewOrigin(boolean[] estimatedOut) {
+        long now = SystemClock.elapsedRealtime();
+        if (fix != null && fix.fresh(now) && fix.accuracy <= 45) {
+            estimatedOut[0] = fix.accuracy > 35;
+            return fix;
+        }
+        Location last = lastPlace();
+        if (last != null && SystemClock.elapsedRealtimeNanos() - last.getElapsedRealtimeNanos() < 600_000_000_000L) {
+            estimatedOut[0] = true;
+            return new NavEngine.Point(last.getLatitude(), last.getLongitude());
+        }
+        estimatedOut[0] = false;
+        return null;
+    }
+
+    DriveRoute shownRoute() {
+        if (drive != null) return drive;
+        if (navigating && lastKnownRoute != null) return lastKnownRoute;
+        if (inspecting && !routeOptions.isEmpty()) {
+            return routeOptions.get(Math.max(0, Math.min(routeOptions.size() - 1, selectedRouteIndex)));
+        }
+        return null;
+    }
+
+    void selectRouteOption(int index) {
+        if (index < 0 || index >= routeOptions.size() || index == selectedRouteIndex) return;
+        selectedRouteIndex = index;
+        if (navigating && drive != null) {
+            drive = routeOptions.get(index);
+            drive.along = 0;
+            drive.arrived = false;
+            lastKnownRoute = drive;
+            publishedFix = publishedAt = -1;
+            main.removeCallbacks(tick);
+            main.post(tick);
+        }
+        changed();
+    }
+
+    String routeWarning() {
+        DriveRoute r = shownRoute();
+        return r == null ? "" : r.snapWarning();
+    }
 
     void selectPlace(DriveApi.Destination target) {
         stopDemo();
@@ -114,11 +192,86 @@ public final class NavigationService extends Service implements LocationListener
         bluetooth.discardMap();
         bluetooth.destination(target.label,1,null);
         if(bluetooth.showsMap())destinationSource.centerOn(target);
+        prefetchPreview(target);
         changed();
+    }
+
+    private void cancelPreviewRequest() {
+        previewGen++;
+        if (previewRouteToken != null) {
+            previewRouteToken.cancel();
+            previewRouteToken = null;
+        }
+        previewLoading = false;
+    }
+
+    private void prefetchPreview(final DriveApi.Destination target) {
+        cancelPreviewRequest();
+        boolean[] est = new boolean[1];
+        final NavEngine.Point start = previewOrigin(est);
+        if (start == null) {
+            previewStatus = "Chờ vị trí để ước tính đường đi";
+            previewEstimated = false;
+            return;
+        }
+        final int token = ++previewGen;
+        final boolean backup = alternate;
+        final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
+        previewRouteToken = cancel;
+        previewLoading = true;
+        previewEstimated = est[0];
+        previewStatus = "Đang tìm đường nhanh nhất…";
+        routeOptions.clear();
+        selectedRouteIndex = 0;
+
+        final String cacheKey = routeCacheKey(start, target, Double.NaN, backup);
+        CachedRoute cached = routeCache.get(cacheKey);
+        if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 300_000L && !cached.options.isEmpty()) {
+            previewLoading = false;
+            previewRouteToken = null;
+            routeOptions.addAll(cached.options);
+            DriveRoute best = routeOptions.get(0);
+            previewStatus = (previewEstimated ? "Ước lượng · " : "") + PlaceSearch.durationLabel(best.durationSec)
+                + " · " + PlaceSearch.distanceLabel(best.road.meters) + " · " + best.serverLabel;
+            changed();
+            return;
+        }
+
+        previewRouter.submit(() -> {
+            java.util.ArrayList<DriveRoute> found = null;
+            String err = null;
+            try {
+                found = DriveApi.routes(start, target, backup, Double.NaN, cancel);
+            } catch (DriveApi.CancelledException ignored) {
+                return;
+            } catch (Exception e) {
+                err = DriveApi.describeNetworkError(e);
+            }
+            final java.util.ArrayList<DriveRoute> result = found;
+            final String message = err;
+            main.post(() -> {
+                if (token != previewGen || destination != target || !inspecting) return;
+                previewRouteToken = null;
+                previewLoading = false;
+                if (result == null || result.isEmpty()) {
+                    previewStatus = message == null ? "Không tìm thấy tuyến xem trước" : message;
+                } else {
+                    routeCache.put(cacheKey, new CachedRoute(SystemClock.elapsedRealtime(), result));
+                    routeOptions.clear();
+                    routeOptions.addAll(result);
+                    selectedRouteIndex = 0;
+                    DriveRoute best = result.get(0);
+                    previewStatus = (previewEstimated ? "Ước lượng · " : "") + PlaceSearch.durationLabel(best.durationSec)
+                        + " · " + PlaceSearch.distanceLabel(best.road.meters) + " · " + best.serverLabel;
+                }
+                changed();
+            });
+        });
     }
 
     void cancelDrive() {
         generation++;
+        cancelPreviewRequest();
         if(destinationSource!=null) {
             destinationSource.close();
             bluetooth.discardMap();
@@ -126,8 +279,11 @@ public final class NavigationService extends Service implements LocationListener
         }
         destinationSource=null; destinationMap=null;
         cancelRequest();gpsExpired=false;alternate=false;
-        arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
-        routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
+        arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false;
+        drive=null; lastKnownRoute=null; destination=null;
+        routeOptions.clear(); selectedRouteIndex=0;
+        routeStatus=""; previewStatus=""; previewInstruction=""; nextHint=""; remainingSec=0; previewEstimated=false;
+        misses=0; lastMiss=-1; missAnchor=null; retryAt=0;
         previewShape=null; previewGuidance=false;
         if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.clearScreen();}
         follow(); changed();
@@ -139,6 +295,7 @@ public final class NavigationService extends Service implements LocationListener
     private boolean recoverOnline;
     private void cancelRequest(){
         if(deadline!=null)main.removeCallbacks(deadline);
+        if(activeRouteToken!=null){activeRouteToken.cancel();activeRouteToken=null;}
         if(currentRoute!=null)currentRoute.cancel(true);
         currentRoute=null;deadline=null;recoverOnline=false;
     }
@@ -163,6 +320,31 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null;
+        // Adopt the already-fetched preview route immediately if it matches the current accurate fix.
+        if (!routeOptions.isEmpty()) {
+            DriveRoute chosen = routeOptions.get(Math.max(0, Math.min(routeOptions.size() - 1, selectedRouteIndex)));
+            if (NavEngine.distance(chosen.goal, destination) <= 10.0
+                && NavEngine.distance(fix, chosen.road.points[0]) <= Math.max(30, fix.accuracy * 1.8)) {
+                chosen.along = 0;
+                chosen.arrived = false;
+                if (chosen.match(fix, fix.accuracy, fix.speed, fix.bearing)) {
+                    cancelPreviewRequest();
+                    drive = chosen;
+                    lastKnownRoute = chosen;
+                    misses = 0; missAnchor = null;
+                    publishedFix = publishedAt = -1; sentTurn = -1;
+                    routeStatus = chosen.instruction;
+                    previewInstruction = chosen.instruction;
+                    remainingSec = chosen.remainingSec;
+                    follow();
+                    main.removeCallbacks(tick);
+                    main.post(tick);
+                    changed();
+                    return;
+                }
+            }
+        }
+        cancelPreviewRequest();
         requestRoute();
         follow();
     }
@@ -170,62 +352,123 @@ public final class NavigationService extends Service implements LocationListener
     private void requestRoute() {
         cancelRequest();
         final int token=++generation;
-        final NavEngine.Point start=fix;
+        final NavEngine.Fix startFix=fix;
         final DriveApi.Destination goal=destination;
+        final double bearing = (startFix != null && startFix.speed >= 2.5 && Double.isFinite(startFix.bearing))
+            ? startFix.bearing : Double.NaN;
         publishedFix=publishedAt=-1; sentTurn=-1;
-        routing=true; drive=null; previewShape=null; previewGuidance=false;
+        routing=true;
+        // Keep lastKnownRoute faintly visible while recalculating so the phone map never blanks out.
+        if (drive != null) lastKnownRoute = drive;
+        drive=null; previewShape=null; previewGuidance=false;
         final boolean backup=alternate;
-        routeStatus=backup?"Đang tính tuyến · OSM DE":"Đang tính tuyến · OSRM";
+        final String cacheKey = routeCacheKey(startFix, goal, bearing, backup);
+        CachedRoute cached = routeCache.get(cacheKey);
+        if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 120_000L && !cached.options.isEmpty()) {
+            routing = false;
+            routeOptions.clear();
+            routeOptions.addAll(cached.options);
+            selectedRouteIndex = 0;
+            drive = routeOptions.get(0);
+            drive.along = 0;
+            drive.arrived = false;
+            lastKnownRoute = drive;
+            misses = 0; missAnchor = null;
+            retryAt = SystemClock.elapsedRealtime() + 8000;
+            routeStatus = "Đang xác định vị trí";
+            main.removeCallbacks(tick);
+            main.post(tick);
+            changed();
+            return;
+        }
+        final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
+        activeRouteToken = cancel;
+        routeStatus=backup?"Đang tính tuyến · OSM DE (tự chuyển OSRM nếu lỗi)":"Đang tính tuyến nhanh · OSRM / OSM DE";
         changed();
         deadline=()->{
             if(token!=generation || !routing)return;
             generation++;cancelRequest();routing=false;
-            routeStatus="Máy chủ tính tuyến quá 20 giây · Thử lại hoặc mở Maps";
+            routeStatus="Máy chủ tính tuyến quá 16 giây · Thử lại hoặc mở Maps";
             changed();
         };
-        main.postDelayed(deadline,20000);
+        main.postDelayed(deadline,16000);
         currentRoute=router.submit(()->{
-            DriveRoute result=null;
+            java.util.ArrayList<DriveRoute> results=null;
             String reason="Không đọc được tuyến · Chọn điểm trên đường";
             boolean network=false;
-            try { result=DriveApi.route(start,goal,backup); }
-            catch(DriveApi.RouteError e){reason=e.getMessage();}
+            try { results=DriveApi.routes(startFix,goal,backup,bearing,cancel); }
+            catch(DriveApi.CancelledException cancelled){return;}
+            catch(DriveApi.RouteError e){reason=e.getMessage();network=e.retryAlternate;}
             catch(java.net.UnknownHostException dns){reason="Không phân giải được tên máy chủ · DNS";network=true;}
             catch(javax.net.ssl.SSLException tls){reason="Lỗi chứng chỉ TLS · Kiểm tra ngày giờ điện thoại";}
-            catch(java.net.SocketTimeoutException slow){reason="Máy chủ phản hồi chậm · Thử máy chủ khác";network=true;}
-            catch(java.io.IOException e){reason="Lỗi kết nối · "+e.getClass().getSimpleName();network=true;}
+            catch(java.net.SocketTimeoutException slow){reason="Máy chủ phản hồi chậm · Thử lại";network=true;}
+            catch(java.io.IOException e){reason="Lỗi kết nối · Thử lại";network=true;}
             catch(Exception invalid){/* Never log coordinates. */}
-            final DriveRoute route=result;
+            final java.util.ArrayList<DriveRoute> found=results;
             final String message=reason;
             final boolean retryNetwork=network;
             main.post(()->{
                 if(token!=generation)return;
-                main.removeCallbacks(deadline);deadline=null;currentRoute=null;
-                routing=false;drive=route;misses=0;
+                if(deadline!=null)main.removeCallbacks(deadline);
+                deadline=null;currentRoute=null;activeRouteToken=null;
+                routing=false;
+                routeOptions.clear();
+                if(found!=null && !found.isEmpty()){
+                    routeCache.put(cacheKey, new CachedRoute(SystemClock.elapsedRealtime(), found));
+                    routeOptions.addAll(found);
+                    selectedRouteIndex=0;
+                    drive=found.get(0);
+                    lastKnownRoute=drive;
+                    previewStatus=PlaceSearch.durationLabel(drive.durationSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters)+" · "+drive.serverLabel;
+                } else {
+                    drive=null;
+                }
+                misses=0;missAnchor=null;
                 recoverOnline=retryNetwork && extras.network()==1;
-                retryAt=SystemClock.elapsedRealtime()+10000;
-                routeStatus=route==null?(backup?"OSM DE · ":"OSRM · ")+message:"Đang xác định vị trí";
+                retryAt=SystemClock.elapsedRealtime()+8000;
+                routeStatus=drive==null?message:"Đang xác định vị trí";
                 main.removeCallbacks(tick);main.post(tick);changed();
             });
         });
     }
 
     private void driveTick(long now,NavEngine.Frame place,int speed) {
-        previewGuidance=false; previewShape=null; previewSpeed=speed;
+        previewGuidance=false; previewShape=null; previewSpeed=speed; nextHint="";
         if(drive!=null) {
             if(!hasFix() || fix.accuracy>35) {
-                routeStatus="Chờ GPS chính xác ≤ 35 m"; misses=0;
-            } else if(!drive.match(fix,fix.accuracy)) {
+                routeStatus="Chờ GPS chính xác ≤ 35 m"; misses=0; missAnchor=null;
+            } else if(!drive.match(fix,fix.accuracy,fix.speed,fix.bearing)) {
                 routeStatus="Lệch tuyến · Chờ xác nhận GPS";
-                if(lastMiss!=fix.time) {lastMiss=fix.time; misses++;}
-                if(misses>=3 && now>=retryAt) requestRoute();
+                if(lastMiss!=fix.time) {
+                    lastMiss=fix.time;
+                    if (missAnchor == null) {
+                        missAnchor = fix;
+                        misses = 1;
+                    } else {
+                        boolean moving = fix.speed >= 1.2 || NavEngine.distance(missAnchor, fix) >= 8.0;
+                        if (moving) misses++;
+                        else if (fix.accuracy <= 15) {
+                            // High-accuracy stationary off-route fix (e.g. pulled into a side street): count slowly.
+                            misses++;
+                        }
+                    }
+                }
+                int needed = (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
+                if(misses>=needed && now>=retryAt) requestRoute();
             } else {
-                misses=0;
+                misses=0; missAnchor=null;
                 place=drive.road.frame(drive.along);
                 previewShape=drive.arrived?null:drive.road.shape(drive.along,place);
                 previewGuidance=true; previewTurn=drive.turn; previewMeters=drive.meters;
-                routeStatus=drive.street;
+                remainingSec=drive.remainingSec;
+                previewInstruction=drive.instruction;
+                routeStatus=drive.instruction.isEmpty()?drive.street:drive.instruction;
+                if(!drive.arrived && drive.nextTurn>=0 && drive.meters<=300 && !drive.nextInstruction.isEmpty()){
+                    nextHint="Sau đó: "+drive.nextInstruction+" · "+drive.nextMeters+" m";
+                }
             }
+        } else if (routing) {
+            routeStatus="Đang tính lại tuyến…";
         }
         // Only finish after a sustained, accurate arrival at a standstill.
         if(drive!=null && drive.arrived && previewGuidance && speed>=0 && speed<40) {
@@ -233,7 +476,8 @@ public final class NavigationService extends Service implements LocationListener
             if(now-arrivedSince>=8000){cancelDrive();return;}
         } else arrivedSince=-1;
         previewFrame=place;
-        previewArea=alternate?"Ô tô · OSM DE":"Ô tô · OSRM";
+        DriveRoute labelRoute = shownRoute();
+        previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(alternate?"OSM DE":"OSRM"));
         if(!hasFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place);
         if(previewGuidance)bluetooth.destination(null,0,null);
@@ -585,7 +829,7 @@ public final class NavigationService extends Service implements LocationListener
         listener = null;
         follow();
         main.removeCallbacksAndMessages(null);
-        generation++;cancelRequest(); router.shutdownNow();
+        generation++;cancelPreviewRequest();cancelRequest(); router.shutdownNow(); previewRouter.shutdownNow();
         if(destinationSource!=null) destinationSource.close();
         extras.destroy();
         map.close();
