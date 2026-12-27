@@ -22,6 +22,7 @@ final class HudPreviewCard extends View {
     private final Path clipPath = new Path();
     private final Path routePath = new Path();
     private final Path arrowPath = new Path();
+    private LinearGradient bgShader;
 
     int turn = 2; // 0=straight, 1=left, 2=right, 3=roundabout, 4=arrived
     String distanceText = "300m";
@@ -57,6 +58,15 @@ final class HudPreviewCard extends View {
 
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (h > 0) {
+            float inset = dp(7);
+            bgShader = new LinearGradient(0, inset, 0, h - inset,
+                0xff0c141d, 0xff111c27, Shader.TileMode.CLAMP);
+        }
+    }
+
     @Override protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
@@ -86,10 +96,10 @@ final class HudPreviewCard extends View {
         clipPath.addRoundRect(screenRect, screenRadius, screenRadius, Path.Direction.CW);
         c.clipPath(clipPath);
 
-        // Deep obsidian map background
+        // Deep obsidian map background (cached shader — zero allocations per draw)
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(0, screenRect.top, 0, screenRect.bottom,
-            0xff0c141d, 0xff111c27, Shader.TileMode.CLAMP));
+        paint.setShader(bgShader);
+        if (bgShader == null) paint.setColor(0xff0e1822);
         c.drawRect(screenRect, paint);
         paint.setShader(null);
 

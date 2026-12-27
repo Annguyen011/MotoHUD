@@ -6,25 +6,45 @@ import android.util.LruCache;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** North-up phone viewport with bounded parallel tile loading. */
+/** North-up phone viewport with bounded parallel tile loading and zero-GC per-frame drawing. */
 final class PhoneMap {
-    private static final int SIDE = 896, N = 1 << MapPatch.ZOOM, MAX_FETCH_TILES = 12;
+    private static final int SIDE = 896, N = 1 << MapPatch.ZOOM, MAX_FETCH_TILES = 12, MAX_HITS = 36;
     private static final class Tile {
         final Bitmap image;
         final List<MapTile.Label> labels;
         Tile(Bitmap b, List<MapTile.Label> l) { image = b; labels = l; }
     }
-    private final LruCache<Integer, Tile> cache = new LruCache<>(14);
+    private static final DriveApi.Destination[] CAMPUSES = new DriveApi.Destination[Campus.LAT.length];
+    static {
+        for (int i = 0; i < Campus.LAT.length; i++) {
+            CAMPUSES[i] = new DriveApi.Destination(Campus.LAT[i], Campus.LON[i], Campus.LABEL[i] + " · Tâm khuôn viên");
+        }
+    }
+
+    private final LruCache<Integer, Tile> cache = new LruCache<>(24);
     private final LruCache<Integer, Long> retry = new LruCache<>(48);
     private final Set<Integer> inFlight = new HashSet<>();
-    private final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private final ExecutorService worker = Executors.newFixedThreadPool(3);
     private final MapSource source;
     private final MapPreview view;
     private final float dp;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final android.text.TextPaint textPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final Map<RectF, DriveApi.Destination> hits = new LinkedHashMap<>();
-    private final Set<String> names = new HashSet<>();
+    private final RectF tileDst = new RectF();
+    private final float[] projBuf = new float[2];
+
+    // Zero-allocation label collision & tap hit table rebuilt each draw without creating objects.
+    private final float[] hitL = new float[MAX_HITS];
+    private final float[] hitT = new float[MAX_HITS];
+    private final float[] hitR = new float[MAX_HITS];
+    private final float[] hitB = new float[MAX_HITS];
+    private final float[] hitX = new float[MAX_HITS];
+    private final float[] hitY = new float[MAX_HITS];
+    private final String[] hitTitle = new String[MAX_HITS];
+    private final boolean[] hitTappable = new boolean[MAX_HITS];
+    private final DriveApi.Destination[] hitPreset = new DriveApi.Destination[MAX_HITS];
+    private int hitCount;
+    private final Set<String> names = new HashSet<>(48);
     private double left, top, span;
 
     PhoneMap(MapPreview v) {
@@ -34,12 +54,12 @@ final class PhoneMap {
     }
 
     void close() { worker.shutdownNow(); source.close(); cache.evictAll(); inFlight.clear(); }
-    void clear() { hits.clear(); span = 0; }
+    void clear() { hitCount = 0; span = 0; }
 
     private void load(int x, int y, double unit) {
         int key = y * N + x;
         Long wait = retry.get(key);
-        if (inFlight.size() >= 2 || inFlight.contains(key) || worker.isShutdown()
+        if (inFlight.size() >= 4 || inFlight.contains(key) || worker.isShutdown()
             || (wait != null && wait > SystemClock.elapsedRealtime())) return;
         inFlight.add(key);
         worker.execute(() -> {
@@ -61,13 +81,13 @@ final class PhoneMap {
                 view.post(() -> {
                     inFlight.remove(key);
                     if (!worker.isShutdown()) cache.put(key, tile);
-                    view.invalidate();
+                    view.postInvalidateOnAnimation();
                 });
             } catch (Exception error) {
                 view.post(() -> {
                     inFlight.remove(key);
                     retry.put(key, SystemClock.elapsedRealtime() + 20000);
-                    view.invalidate();
+                    view.postInvalidateOnAnimation();
                     view.postInvalidateDelayed(20100);
                 });
             }
@@ -82,7 +102,9 @@ final class PhoneMap {
     }
 
     float[] project(NavEngine.Point p) {
-        return new float[]{(float) ((MapPatch.tileX(p.lon) - left) * span), (float) ((MapPatch.tileY(p.lat) - top) * span)};
+        projBuf[0] = (float) ((MapPatch.tileX(p.lon) - left) * span);
+        projBuf[1] = (float) ((MapPatch.tileY(p.lat) - top) * span);
+        return projBuf;
     }
 
     double leftTile() { return left; }
@@ -90,8 +112,13 @@ final class PhoneMap {
     double tileSpan() { return span; }
 
     DriveApi.Destination hit(float x, float y) {
-        for (Map.Entry<RectF, DriveApi.Destination> entry : hits.entrySet()) {
-            if (entry.getKey().contains(x, y)) return entry.getValue();
+        for (int i = 0; i < hitCount; i++) {
+            if (x >= hitL[i] && x <= hitR[i] && y >= hitT[i] && y <= hitB[i]) {
+                if (!hitTappable[i]) return null;
+                if (hitPreset[i] != null) return hitPreset[i];
+                NavEngine.Point p = point(hitX[i], hitY[i]);
+                return p == null ? null : new DriveApi.Destination(p.lat, p.lon, hitTitle[i]);
+            }
         }
         return null;
     }
@@ -102,7 +129,7 @@ final class PhoneMap {
         span = unit * scale;
         left = MapPatch.tileX(center.lon) - ax / span;
         top = MapPatch.tileY(center.lat) - ay / span;
-        hits.clear();
+        hitCount = 0;
         names.clear();
         int x0 = Math.max(0, (int) Math.floor(left)), x1 = Math.min(N - 1, (int) (left + w / span));
         int y0 = Math.max(0, (int) Math.floor(top)), y1 = Math.min(N - 1, (int) (top + h / span));
@@ -113,19 +140,21 @@ final class PhoneMap {
         boolean visible = false;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.WHITE);
+        float spanF = (float) span + 0.5f;
         for (int x = x0; x <= x1; x++) {
+            float l = (float) ((x - left) * span);
             for (int y = y0; y <= y1; y++) {
                 Tile t = cache.get(y * N + x);
                 if (t == null) {
                     if (allowFetch) load(x, y, unit);
                     continue;
                 }
-                float l = (float) ((x - left) * span), u = (float) ((y - top) * span);
-                c.drawBitmap(t.image, null, new RectF(l, u, l + (float) span + .5f, u + (float) span + .5f), paint);
+                float u = (float) ((y - top) * span);
+                tileDst.set(l, u, l + spanF, u + spanF);
+                c.drawBitmap(t.image, null, tileDst, paint);
                 visible = true;
             }
         }
-        // Subtle grid when zoomed far out beyond tile fetch cap so long routes stay readable.
         if (!allowFetch && !visible) {
             paint.setColor(0xffd9e5df);
             paint.setStrokeWidth(dp);
@@ -133,7 +162,6 @@ final class PhoneMap {
             for (float gx = 0; gx < w; gx += step) c.drawLine(gx, 0, gx, h, paint);
             for (float gy = 0; gy < h; gy += step) c.drawLine(0, gy, w, gy, paint);
         }
-        // One optional tile ahead on the actual route (unmetered Wi-Fi only).
         NavEngine.Point ahead = view.upcoming;
         if (visible && inFlight.isEmpty() && ahead != null && tileCount < 10) {
             int x = (int) MapPatch.tileX(ahead.lon), y = (int) MapPatch.tileY(ahead.lat);
@@ -152,20 +180,20 @@ final class PhoneMap {
             c.drawText("Đang xem toàn tuyến · Phóng to để tải chi tiết nền", 12 * dp, 20 * dp, paint);
             return;
         }
-        for (int i = 0; i < Campus.LAT.length; i++) {
-            DriveApi.Destination campus = new DriveApi.Destination(Campus.LAT[i], Campus.LON[i], Campus.LABEL[i] + " · Tâm khuôn viên");
-            float[] pos = project(campus);
-            label(c, pos[0], pos[1], Campus.LABEL[i], 0, campus);
+        for (int i = 0; i < CAMPUSES.length; i++) {
+            float[] pos = project(CAMPUSES[i]);
+            label(c, w, h, pos[0], pos[1], Campus.LABEL[i], 0, CAMPUSES[i]);
         }
         for (int rank = 1; rank <= 3; rank++) {
             for (int x = x0; x <= x1; x++) {
                 for (int y = y0; y <= y1; y++) {
                     Tile t = cache.get(y * N + x);
                     if (t == null) continue;
-                    for (MapTile.Label l : t.labels) {
-                        if (hits.size() >= 36) return;
+                    for (int li = 0, n = t.labels.size(); li < n; li++) {
+                        if (hitCount >= MAX_HITS) return;
+                        MapTile.Label l = t.labels.get(li);
                         if (l.rank == rank) {
-                            label(c, (float) ((x + (double) l.x - left) * span),
+                            label(c, w, h, (float) ((x + (double) l.x - left) * span),
                                 (float) ((y + (double) l.y - top) * span), l.title, rank, null);
                         }
                     }
@@ -174,25 +202,33 @@ final class PhoneMap {
         }
     }
 
-    private void label(Canvas c, float x, float y, String name, int rank, DriveApi.Destination target) {
-        int w = view.getWidth(), h = view.getHeight();
-        if (x < 0 || x > w || y < 0 || y > h - 18 * dp || names.contains(name)) return;
+    private void label(Canvas c, int w, int h, float x, float y, String name, int rank, DriveApi.Destination preset) {
+        if (hitCount >= MAX_HITS || x < 0 || x > w || y < 0 || y > h - 18 * dp || !names.add(name)) return;
         paint.setTextSize(dp * (rank == 0 ? 13 : rank == 2 ? 10 : 11));
         paint.setFakeBoldText(rank <= 1);
-        textPaint.set(paint);
-        String title = android.text.TextUtils.ellipsize(name, textPaint,
-            Math.min(w - 16 * dp, 170 * dp), android.text.TextUtils.TruncateAt.END).toString();
-        float tw = paint.measureText(title), tx = Math.max(6 * dp, Math.min(w - tw - 6 * dp, x - tw / 2)), ty = y + 16 * dp;
-        if (ty > h - 20 * dp) ty = y - 8 * dp;
-        RectF bounds = new RectF(tx - 5 * dp, Math.min(y - 6 * dp, ty - 14 * dp), tx + tw + 5 * dp, Math.max(ty + 6 * dp, y + 6 * dp));
-        for (RectF r : hits.keySet()) if (RectF.intersects(r, bounds)) return;
-        if (rank != 2 && target == null) {
-            NavEngine.Point p = point(x, y);
-            if (p == null) return;
-            target = new DriveApi.Destination(p.lat, p.lon, name);
+        float maxW = Math.min(w - 16 * dp, 170 * dp);
+        String title = name;
+        float tw = paint.measureText(title);
+        if (tw > maxW) {
+            textPaint.set(paint);
+            title = android.text.TextUtils.ellipsize(name, textPaint, maxW, android.text.TextUtils.TruncateAt.END).toString();
+            tw = paint.measureText(title);
         }
-        hits.put(bounds, target);
-        names.add(name);
+        float tx = Math.max(6 * dp, Math.min(w - tw - 6 * dp, x - tw * 0.5f));
+        float ty = y + 16 * dp;
+        if (ty > h - 20 * dp) ty = y - 8 * dp;
+        float bL = tx - 5 * dp, bT = Math.min(y - 6 * dp, ty - 14 * dp);
+        float bR = tx + tw + 5 * dp, bB = Math.max(ty + 6 * dp, y + 6 * dp);
+        for (int i = 0; i < hitCount; i++) {
+            if (bL < hitR[i] && bR > hitL[i] && bT < hitB[i] && bB > hitT[i]) return;
+        }
+        int idx = hitCount++;
+        hitL[idx] = bL; hitT[idx] = bT; hitR[idx] = bR; hitB[idx] = bB;
+        hitX[idx] = x; hitY[idx] = y;
+        hitTitle[idx] = name;
+        hitTappable[idx] = rank != 2;
+        hitPreset[idx] = preset;
+
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(Color.WHITE);

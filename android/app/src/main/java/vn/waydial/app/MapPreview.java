@@ -1,14 +1,17 @@
 package vn.waydial.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.OverScroller;
 import java.io.IOException;
 import java.util.List;
 
-/** Independent phone map with full-precision route preview, alternate routes and shared HUD patch. */
+/** Independent phone map with 60/120fps inertial fling, focal pinch zoom, and zero-GC rendering. */
 final class MapPreview extends View {
     static final int[] PALETTE = {
         0xffedf2ef,0xffcce7d5,0xffaddbe4,0xffd8ddd8,0xfffcfcfa,0xffffffff,
@@ -16,8 +19,13 @@ final class MapPreview extends View {
         0xffedf2ef,0xffedf2ef,0xffedf2ef,0xffedf2ef
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Path reusedPath = new Path();
+    private final Path arrowPath = new Path();
+    private final Path pinPath = new Path();
     private final DashPathEffect dashEffect;
     private final ScaleGestureDetector scaleDetector;
+    private final OverScroller scroller;
+    private ValueAnimator cameraAnim;
     private final PhoneMap phone;
     private MapPatch patch, requested;
     private Bitmap bitmap;
@@ -27,6 +35,7 @@ final class MapPreview extends View {
 
     void release() {
         generation++;
+        cancelCameraAnim();
         phone.close();
         decoder.shutdownNow();
         bitmap = null;
@@ -45,7 +54,7 @@ final class MapPreview extends View {
         return (1 - t) * (1 - t) * (1 + 2 * t);
     }
 
-    int routeColor = 0xff2169ea;
+    int routeColor = 0xff0f766e;
     DriveApi.Destination destination;
     NavEngine.Point upcoming;
     boolean inspecting;
@@ -65,11 +74,17 @@ final class MapPreview extends View {
     MapPreview(Context c) {
         super(c);
         phone = new PhoneMap(this);
+        scroller = new OverScroller(c);
+        scroller.setFriction(0.012f);
         dashEffect = new DashPathEffect(new float[]{dp(6), dp(5)}, 0);
         setContentDescription("Bản đồ MotoHUD, chụm hai ngón để thu phóng");
         gestures = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onSingleTapUp(MotionEvent e) {
+            @Override public boolean onDown(MotionEvent e) {
+                cancelCameraAnim();
+                if (!scroller.isFinished()) scroller.abortAnimation();
+                return true;
+            }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (!following && onPin != null) {
                     DriveApi.Destination target = phone.hit(e.getX(), e.getY());
                     if (target != null) {
@@ -83,6 +98,18 @@ final class MapPreview extends View {
                 }
                 return false;
             }
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                if (following) return false;
+                animateZoomAround(1.75f, e.getX(), e.getY());
+                return true;
+            }
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (following || scaleDetector.isInProgress()) return false;
+                int cap = Math.round(panCap());
+                scroller.fling(Math.round(shiftX), Math.round(shiftY), Math.round(vx), Math.round(vy), -cap, cap, -cap, cap);
+                postInvalidateOnAnimation();
+                return true;
+            }
             @Override public void onLongPress(MotionEvent e) {
                 if (following || onPin == null || scaleDetector.isInProgress()) return;
                 NavEngine.Point p = phone.point(e.getX(), e.getY());
@@ -93,10 +120,71 @@ final class MapPreview extends View {
         });
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector d) {
-                zoomBy(d.getScaleFactor());
+                cancelCameraAnim();
+                if (!scroller.isFinished()) scroller.abortAnimation();
+                zoomAround(d.getScaleFactor(), d.getFocusX(), d.getFocusY());
                 return true;
             }
         });
+    }
+
+    private float panCap() {
+        return demo ? Math.max(getWidth(), getHeight()) : Math.max(2000f, 20000f * drawScale);
+    }
+
+    private void cancelCameraAnim() {
+        if (cameraAnim != null) {
+            cameraAnim.cancel();
+            cameraAnim = null;
+        }
+    }
+
+    private void zoomAround(float f, float fx, float fy) {
+        float old = zoom;
+        float minZoom = demo ? 0.8f : inspecting ? 0.04f : 0.25f;
+        zoom = Math.max(minZoom, Math.min(demo ? 3.5f : 6f, zoom * f));
+        float ratio = zoom / old;
+        float w = getWidth(), h = getHeight();
+        float anchorX = w * 0.5f;
+        float anchorY = inspecting ? h * 0.5f : h * 0.62f;
+        shiftX = (shiftX + anchorX - fx) * ratio - (anchorX - fx);
+        shiftY = (shiftY + anchorY - fy) * ratio - (anchorY - fy);
+        float cap = panCap();
+        shiftX = Math.max(-cap, Math.min(cap, shiftX));
+        shiftY = Math.max(-cap, Math.min(cap, shiftY));
+        postInvalidateOnAnimation();
+    }
+
+    private void animateZoomAround(float factor, float fx, float fy) {
+        cancelCameraAnim();
+        float startZoom = zoom, startX = shiftX, startY = shiftY;
+        float minZoom = demo ? 0.8f : inspecting ? 0.04f : 0.25f;
+        float targetZoom = Math.max(minZoom, Math.min(demo ? 3.5f : 6f, startZoom * factor));
+        float ratio = targetZoom / startZoom;
+        float w = getWidth(), h = getHeight();
+        float anchorX = w * 0.5f, anchorY = inspecting ? h * 0.5f : h * 0.62f;
+        float cap = panCap();
+        float targetX = Math.max(-cap, Math.min(cap, (startX + anchorX - fx) * ratio - (anchorX - fx)));
+        float targetY = Math.max(-cap, Math.min(cap, (startY + anchorY - fy) * ratio - (anchorY - fy)));
+        cameraAnim = ValueAnimator.ofFloat(0f, 1f);
+        cameraAnim.setDuration(220);
+        cameraAnim.setInterpolator(new DecelerateInterpolator(2f));
+        cameraAnim.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            zoom = startZoom + (targetZoom - startZoom) * t;
+            shiftX = startX + (targetX - startX) * t;
+            shiftY = startY + (targetY - startY) * t;
+            postInvalidateOnAnimation();
+        });
+        cameraAnim.start();
+    }
+
+    @Override public void computeScroll() {
+        if (!following && scroller.computeScrollOffset()) {
+            shiftX = scroller.getCurrX();
+            shiftY = scroller.getCurrY();
+            postInvalidateOnAnimation();
+        }
     }
 
     void show(MapPatch input, NavEngine.Frame place, short[] path, boolean demo) {
@@ -133,7 +221,7 @@ final class MapPreview extends View {
             boolean continuous = next != null && patch != null && bitmap != null && !demo && !inspecting
                 && frame != null && NavEngine.distance(next.center, patch.center) < MapPatch.SIZE / 2;
             if (!continuous) { bitmap = null; patch = null; drawScale = 0; recenter(); }
-            if (following) shiftX = shiftY = 0;
+            if (following) { cancelCameraAnim(); scroller.abortAnimation(); shiftX = shiftY = 0; }
             if (next != null && !decoder.isShutdown()) decoder.execute(() -> {
                 if (request != generation) return;
                 try {
@@ -147,18 +235,20 @@ final class MapPreview extends View {
                     });
                 } catch (IOException ignored) {
                     ui.post(() -> {
-                        if (request == generation) { bitmap = null; patch = null; drawScale = 0; invalidate(); }
+                        if (request == generation) { bitmap = null; patch = null; drawScale = 0; postInvalidateOnAnimation(); }
                     });
                 }
             });
         }
-        invalidate();
+        postInvalidateOnAnimation();
     }
 
     void fitRoute() {
         if (activeRoute == null) { recenter(); return; }
+        cancelCameraAnim();
+        scroller.abortAnimation();
         pendingFit = true;
-        invalidate();
+        postInvalidateOnAnimation();
     }
 
     private void applyFit(float w, float h) {
@@ -202,19 +292,30 @@ final class MapPreview extends View {
     }
 
     void recenter() {
-        zoom = 1;
-        shiftX = shiftY = 0;
+        cancelCameraAnim();
+        scroller.abortAnimation();
         pendingFit = false;
-        invalidate();
+        if (Math.abs(zoom - 1f) < 0.01f && Math.abs(shiftX) < 1f && Math.abs(shiftY) < 1f) {
+            zoom = 1; shiftX = shiftY = 0;
+            postInvalidateOnAnimation();
+            return;
+        }
+        float startZoom = zoom, startX = shiftX, startY = shiftY;
+        cameraAnim = ValueAnimator.ofFloat(0f, 1f);
+        cameraAnim.setDuration(240);
+        cameraAnim.setInterpolator(new DecelerateInterpolator(2f));
+        cameraAnim.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            zoom = startZoom + (1f - startZoom) * t;
+            shiftX = startX * (1f - t);
+            shiftY = startY * (1f - t);
+            postInvalidateOnAnimation();
+        });
+        cameraAnim.start();
     }
 
     void zoomBy(float f) {
-        float old = zoom;
-        float minZoom = demo ? 0.8f : inspecting ? 0.04f : 0.25f;
-        zoom = Math.max(minZoom, Math.min(demo ? 3.5f : 6f, zoom * f));
-        shiftX *= zoom / old;
-        shiftY *= zoom / old;
-        invalidate();
+        animateZoomAround(f, getWidth() * 0.5f, inspecting ? getHeight() * 0.5f : getHeight() * 0.62f);
     }
 
     private float dp(float n) { return n * getResources().getDisplayMetrics().density; }
@@ -234,8 +335,9 @@ final class MapPreview extends View {
         if (!ground) {
             paint.setColor(0xffd9e5df);
             paint.setStrokeWidth(dp(1));
-            for (float i = 0; i < w; i += dp(28)) canvas.drawLine(i, 0, i, h, paint);
-            for (float i = 0; i < h; i += dp(28)) canvas.drawLine(0, i, w, i, paint);
+            float step = dp(28);
+            for (float i = 0; i < w; i += step) canvas.drawLine(i, 0, i, h, paint);
+            for (float i = 0; i < h; i += step) canvas.drawLine(0, i, w, i, paint);
             paint.setColor(0xff48615a);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(dp(14));
@@ -282,10 +384,8 @@ final class MapPreview extends View {
         }
         if ((demo || (!shared && activeRoute == null) || (shared && activeRoute == null))
             && frame != null && route != null && route.length >= 4) {
-            Path aheadLine = new Path();
+            reusedPath.reset();
             double cs = Math.cos(frame.heading), sn = Math.sin(frame.heading);
-            // Project the smoothly-interpolated rider onto the route's forward axis so
-            // the bright blue line starts cleanly at the arrow with no trailing tail behind it.
             double dxRider = riderX - p[0], dyRider = riderY - p[1];
             double riderForward = dxRider * sn - dyRider * cs;
             boolean started = false;
@@ -299,14 +399,14 @@ final class MapPreview extends View {
                     if (!started) {
                         if (i > 0 && prevF < riderForward && forward > prevF) {
                             float t = (float) ((riderForward - prevF) / (forward - prevF));
-                            aheadLine.moveTo(prevX + (x - prevX) * t, prevY + (y - prevY) * t);
-                            aheadLine.lineTo(x, y);
+                            reusedPath.moveTo(prevX + (x - prevX) * t, prevY + (y - prevY) * t);
+                            reusedPath.lineTo(x, y);
                         } else {
-                            aheadLine.moveTo(x, y);
+                            reusedPath.moveTo(x, y);
                         }
                         started = true;
                     } else {
-                        aheadLine.lineTo(x, y);
+                        reusedPath.lineTo(x, y);
                     }
                 }
                 prevX = x;
@@ -319,10 +419,10 @@ final class MapPreview extends View {
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 paint.setColor(0xfff8fffc);
                 paint.setStrokeWidth(dp(10) / scale);
-                canvas.drawPath(aheadLine, paint);
+                canvas.drawPath(reusedPath, paint);
                 paint.setColor(routeColor);
                 paint.setStrokeWidth(dp(6) / scale);
-                canvas.drawPath(aheadLine, paint);
+                canvas.drawPath(reusedPath, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
         }
@@ -338,13 +438,13 @@ final class MapPreview extends View {
             paint.setColor(Color.WHITE);
             canvas.drawCircle(0, 0, r, paint);
             paint.setColor(0xff006e78);
-            Path arrow = new Path();
-            arrow.moveTo(0, -r * .82f);
-            arrow.lineTo(r * .62f, r * .64f);
-            arrow.lineTo(0, r * .32f);
-            arrow.lineTo(-r * .62f, r * .64f);
-            arrow.close();
-            canvas.drawPath(arrow, paint);
+            arrowPath.reset();
+            arrowPath.moveTo(0, -r * .82f);
+            arrowPath.lineTo(r * .62f, r * .64f);
+            arrowPath.lineTo(0, r * .32f);
+            arrowPath.lineTo(-r * .62f, r * .64f);
+            arrowPath.close();
+            canvas.drawPath(arrowPath, paint);
             canvas.restore();
         }
         canvas.restore();
@@ -361,15 +461,15 @@ final class MapPreview extends View {
         int casing = routeDimmed ? 0x99f8fffc : 0xfff8fffc;
         drawProjectedRoute(canvas, activeRoute.road, mainColor, 6.2f, casing, 9.8f);
 
-        // Dashed connector when destination pin sits off the routed road.
         if (destination != null && activeRoute.endSnapMeters > 15) {
             float[] a = phone.project(activeRoute.road.points[activeRoute.road.points.length - 1]);
+            float ax = a[0], ay = a[1];
             float[] b = phone.project(destination);
             paint.setStyle(Paint.Style.STROKE);
             paint.setPathEffect(dashEffect);
             paint.setStrokeWidth(dp(2.5f));
             paint.setColor(0xffd6333e);
-            canvas.drawLine(a[0], a[1], b[0], b[1], paint);
+            canvas.drawLine(ax, ay, b[0], b[1], paint);
             paint.setPathEffect(null);
             paint.setStyle(Paint.Style.FILL);
         }
@@ -385,23 +485,24 @@ final class MapPreview extends View {
 
     private void drawProjectedRoute(Canvas canvas, NavEngine.Route r, int color, float widthDp,
                                     int casingColor, float casingDp) {
-        Path path = new Path();
+        reusedPath.reset();
         double leftT = phone.leftTile(), topT = phone.topTile(), span = phone.tileSpan();
         float lastX = Float.NaN, lastY = Float.NaN;
         boolean started = false;
         NavEngine.Point[] pts = r.points;
-        for (int i = 0; i < pts.length; i++) {
+        int last = pts.length - 1;
+        for (int i = 0; i <= last; i++) {
             float x = (float) ((MapPatch.tileX(pts[i].lon) - leftT) * span);
             float y = (float) ((MapPatch.tileY(pts[i].lat) - topT) * span);
             if (!started) {
-                path.moveTo(x, y);
-                lastX = x;
-                lastY = y;
-                started = true;
-            } else if (i == pts.length - 1 || Math.hypot(x - lastX, y - lastY) >= 1.5f) {
-                path.lineTo(x, y);
-                lastX = x;
-                lastY = y;
+                reusedPath.moveTo(x, y);
+                lastX = x; lastY = y; started = true;
+            } else {
+                float dx = x - lastX, dy = y - lastY;
+                if (i == last || dx * dx + dy * dy >= 2.25f) {
+                    reusedPath.lineTo(x, y);
+                    lastX = x; lastY = y;
+                }
             }
         }
         if (!started) return;
@@ -410,32 +511,33 @@ final class MapPreview extends View {
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setColor(casingColor);
         paint.setStrokeWidth(dp(casingDp));
-        canvas.drawPath(path, paint);
+        canvas.drawPath(reusedPath, paint);
         paint.setColor(color);
         paint.setStrokeWidth(dp(widthDp));
-        canvas.drawPath(path, paint);
+        canvas.drawPath(reusedPath, paint);
         paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawRouteOnPatch(Canvas canvas, DriveRoute r, float scale) {
         NavEngine.Point[] pts = r.road.points;
         int startIdx = Math.max(0, r.road.lowerBound(r.along - 30) - 1);
-        Path line = new Path();
+        reusedPath.reset();
         boolean started = false;
         float lastX = 0, lastY = 0;
-        for (int i = startIdx; i < pts.length; i++) {
+        int last = pts.length - 1;
+        for (int i = startIdx; i <= last; i++) {
             double dist = r.road.cumulative[i] - r.along;
             if (dist > 1500 && i > startIdx + 1) break;
             float[] xy = patch.pixel(pts[i]);
             if (!started) {
-                line.moveTo(xy[0], xy[1]);
-                lastX = xy[0];
-                lastY = xy[1];
-                started = true;
-            } else if (i == pts.length - 1 || Math.hypot(xy[0] - lastX, xy[1] - lastY) >= 0.4f) {
-                line.lineTo(xy[0], xy[1]);
-                lastX = xy[0];
-                lastY = xy[1];
+                reusedPath.moveTo(xy[0], xy[1]);
+                lastX = xy[0]; lastY = xy[1]; started = true;
+            } else {
+                float dx = xy[0] - lastX, dy = xy[1] - lastY;
+                if (i == last || dx * dx + dy * dy >= 0.16f) {
+                    reusedPath.lineTo(xy[0], xy[1]);
+                    lastX = xy[0]; lastY = xy[1];
+                }
             }
         }
         if (!started) return;
@@ -444,10 +546,10 @@ final class MapPreview extends View {
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setColor(0xfff8fffc);
         paint.setStrokeWidth(dp(10) / scale);
-        canvas.drawPath(line, paint);
+        canvas.drawPath(reusedPath, paint);
         paint.setColor(routeColor);
         paint.setStrokeWidth(dp(6) / scale);
-        canvas.drawPath(line, paint);
+        canvas.drawPath(reusedPath, paint);
         paint.setStyle(Paint.Style.FILL);
     }
 
@@ -459,12 +561,12 @@ final class MapPreview extends View {
         float r = dp(12) / scale;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xffd6333e);
-        Path tip = new Path();
-        tip.moveTo(x, y);
-        tip.lineTo(x - r * .85f, y - r * 1.25f);
-        tip.lineTo(x + r * .85f, y - r * 1.25f);
-        tip.close();
-        canvas.drawPath(tip, paint);
+        pinPath.reset();
+        pinPath.moveTo(x, y);
+        pinPath.lineTo(x - r * .85f, y - r * 1.25f);
+        pinPath.lineTo(x + r * .85f, y - r * 1.25f);
+        pinPath.close();
+        canvas.drawPath(pinPath, paint);
         canvas.drawCircle(x, y - r * 1.7f, r, paint);
         paint.setColor(Color.WHITE);
         canvas.drawCircle(x, y - r * 1.7f, r * .38f, paint);
@@ -474,19 +576,23 @@ final class MapPreview extends View {
     @Override public boolean onTouchEvent(MotionEvent e) {
         scaleDetector.onTouchEvent(e);
         gestures.onTouchEvent(e);
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); return true; }
-        if (e.getActionMasked() == MotionEvent.ACTION_POINTER_UP) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = e.getX(); downY = e.getY();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
             int i = e.getActionIndex() == 0 ? 1 : 0;
             downX = e.getX(i);
             downY = e.getY(i);
         }
-        if (!following && e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !scaleDetector.isInProgress()) {
-            float cap = demo ? Math.max(getWidth(), getHeight()) : 20000 * drawScale;
+        if (!following && action == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1 && !scaleDetector.isInProgress()) {
+            float cap = panCap();
             shiftX = Math.max(-cap, Math.min(cap, shiftX + e.getX() - downX));
             shiftY = Math.max(-cap, Math.min(cap, shiftY + e.getY() - downY));
             downX = e.getX();
             downY = e.getY();
-            invalidate();
+            postInvalidateOnAnimation();
         }
         return true;
     }
