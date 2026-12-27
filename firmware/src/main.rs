@@ -10,7 +10,7 @@ mod device {
     use esp_idf_svc::{
         hal::{
             delay::{Delay, FreeRtos, TickType},
-            gpio::{AnyIOPin, PinDriver},
+            gpio::{AnyIOPin, PinDriver, Pull},
             i2c::{I2cConfig, I2cDriver},
             ledc::{config::TimerConfig, LedcDriver, LedcTimerDriver},
             peripherals::Peripherals,
@@ -100,12 +100,15 @@ mod device {
         touch_reset.set_high()?;
         FreeRtos::delay_ms(300);
         // Same idle level on TP_INT as the original LCD147 board port.
-        let _touch_int=PinDriver::input(pins.gpio48).map(|mut input| {
-            if let Err(err)=input.set_pull(esp_idf_svc::hal::gpio::Pull::Up) {
+        // esp-idf-hal 0.48 configures the pull in input(). Keep the driver
+        // alive for the entire display loop, even though touch is polled.
+        let _touch_int = match PinDriver::input(pins.gpio48, Pull::Up) {
+            Ok(pin) => Some(pin),
+            Err(err) => {
                 log::warn!("AXS5106L INT pull-up unavailable: {err}");
+                None
             }
-            input
-        });
+        };
         log::info!("LCD147 v{} touch SDA42 SCL41 INT48 RST47",env!("CARGO_PKG_VERSION"));
         match I2cDriver::new(
             peripherals.i2c0,

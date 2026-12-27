@@ -302,3 +302,9 @@ to repeated START after consecutive errors. TOUCH I2C means failed bus
 transactions. TOUCH XY means the controller reported an invalid contact
 or multiple fingers. Inspect AXS5106L lines with the no-reset monitor.
 Panel orientation and bus behavior still require physical verification.
+
+### LCD147 0.5.1 target build correction
+
+Commit d298271 passed host library tests but failed the ESP32 build with E0061
+and E0624. esp-idf-hal 0.48 requires Pull::Up in PinDriver::input for GPIO48.
+Rebuild before upload. The earlier 0.5.0 ELF can still exist after a failed build.

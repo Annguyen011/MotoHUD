@@ -5,6 +5,12 @@ from font_asset import generate, FACES
 from prepare_local import git_hash
 
 class PortTests(unittest.TestCase):
+    def test_touch_input_hal_048(self):
+        # Host cargo tests skip the ESP-IDF device module.
+        main=(ROOT/"firmware/src/main.rs").read_text()
+        self.assertRegex(main, r"PinDriver::input\(\s*pins\.gpio48\s*,\s*Pull::Up\s*\)")
+        self.assertNotIn(".set_pull(", main)
+
     def test_partition_layout(self):
         raw=(ROOT/"firmware/partitions.csv").read_text().splitlines()
         parts={}
