@@ -92,8 +92,13 @@ final class NavEngine {
 
         Frame frame(double along) {
             Point origin = at(along);
-            Point ahead = at(along + 15), behind = at(along - 15);
-            Point a = distance(origin, ahead) > 1 ? origin : behind, b = distance(origin, ahead) > 1 ? ahead : origin;
+            // A centred tangent eases into and out of a corner. Keep the actual
+            // rider on the polyline, including on a tight hairpin.
+            Point a=at(along-12), b=at(along+12);
+            if(distance(a,b)<2) {
+                a=origin; b=at(along+3);
+                if(distance(a,b)<1){a=at(along-3); b=origin;}
+            }
             return new Frame(origin, Math.atan2((b.lon - a.lon) * Math.cos(Math.toRadians(origin.lat)), b.lat - a.lat));
         }
 

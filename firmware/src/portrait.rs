@@ -301,7 +301,7 @@ impl Portrait {
         let matching=map.filter(|map| nav.pose.is_some_and(|pose| pose.id==map.id()));
         let w=WIDTH as usize;
         let bike=scene.is_some();
-        let start=19;
+        let start=if !bike && nav.has(GUIDANCE) { 62 } else { 19 };
         let end=if bike {SCENE_TOP+SCENE_FADE}else{MAP_END};
         draw_portrait_map(&mut self.pixels[start*w..end*w],w,nav,f32::from(state.travelled_dm)/10.0,matching);
         if let Some(scene)=scene {
@@ -350,14 +350,24 @@ impl Portrait {
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
             if nav.has(GUIDANCE) {
-                self.plate(100,222,171,262,10,DIAL);
-                self.arrow(state,nav,113.0,242.0,10.0);
-                let hint=if nav.maneuver==Maneuver::Arrived {"Đến".to_string()} else {views::metres(nav.meters)};
-                self.centered(Face::Small,&hint,147,242,46,WHITE);
-            }
-            if nav.has(GUIDANCE) && !nav.has(DEMO) {
-                self.band(0,19,BLACK);
-                self.centered(Face::Small,self.street(state,nav),86,9,164,CYAN);
+                let urgent=nav.meters<=45 && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
+                self.band(19,62,if urgent {color(0x036e)} else {color(0x0925)});
+                self.arrow(state,nav,22.0,40.0,18.0);
+                let name=match nav.maneuver {
+                    Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
+                    Maneuver::Roundabout=>"Vòng xuyến", Maneuver::UTurnLeft|Maneuver::UTurnRight=>"Quay đầu",
+                    Maneuver::Arrived=>"Đã đến nơi",
+                };
+                if nav.maneuver==Maneuver::Arrived {
+                    self.centered(Face::Medium,name,104,40,125,WHITE);
+                } else {
+                    self.centered(Face::Small,name,71,40,60,WHITE);
+                    self.number(&views::metres(nav.meters),136,40,66,if urgent {AMBER}else{WHITE});
+                }
+                if !nav.has(DEMO) {
+                    self.band(0,19,BLACK);
+                    self.centered(Face::Small,self.street(state,nav),86,9,164,CYAN);
+                }
             }
             // Leave the upper part of the route clear for distant bends.
             self.limit(nav,36,131,31.0);

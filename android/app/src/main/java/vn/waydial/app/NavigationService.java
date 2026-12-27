@@ -84,7 +84,9 @@ public final class NavigationService extends Service implements LocationListener
     private final java.util.concurrent.ExecutorService router=java.util.concurrent.Executors.newSingleThreadExecutor();
     private int generation, misses;
     private long retryAt, lastMiss=-1;
-    private boolean routing;
+    private boolean routing, waitingForFix;
+    private long arrivedSince=-1;
+    boolean awaitingGps(){return waitingForFix;}
     DriveApi.Destination destination;
     DriveRoute drive;
     String routeStatus="";
@@ -110,7 +112,7 @@ public final class NavigationService extends Service implements LocationListener
         generation++;
         if(destinationSource!=null) destinationSource.close();
         destinationSource=null; destinationMap=null;
-        inspecting=false; navigating=false; routing=false; drive=null; destination=null;
+        arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
         routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
         previewShape=null; previewGuidance=false; line=null;
         if(bluetooth!=null) bluetooth.clearScreen();
@@ -119,7 +121,12 @@ public final class NavigationService extends Service implements LocationListener
 
     void startDrive() {
         if(destination==null || routing) return;
-        if(!hasFix() || fix.accuracy>35) {routeStatus="Chờ GPS chính xác ≤ 35 m";changed();return;}
+        if(!hasFix() || fix.accuracy>35) {
+            waitingForFix=true;
+            routeStatus="Đang chờ GPS ≤ 35 m · Sẽ tự bắt đầu";
+            changed();return;
+        }
+        waitingForFix=false;
         navigating=true; inspecting=false; waze.sync(false);
         if(destinationSource!=null) destinationSource.close();
         destinationSource=null; destinationMap=null;
@@ -165,6 +172,11 @@ public final class NavigationService extends Service implements LocationListener
                 routeStatus=drive.street;
             }
         }
+        // Only finish after a sustained, accurate arrival at a standstill.
+        if(drive!=null && drive.arrived && previewGuidance && speed>=0 && speed<40) {
+            if(arrivedSince<0)arrivedSince=now;
+            if(now-arrivedSince>=8000){cancelDrive();return;}
+        } else arrivedSince=-1;
         previewFrame=place;
         previewArea="Ô tô · OSRM";
         if(!hasFix()){previewFrame=null;place=null;}
@@ -409,10 +421,14 @@ public final class NavigationService extends Service implements LocationListener
                 sample.cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0,
                 sample.shape, sample.place, sample.cameraMeters > 0 ? 6 : 0, sample.cameraMeters);
             changed();
-            main.postDelayed(tick, TICK_MS);
+            main.postDelayed(tick, 350);
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();
+        if(waitingForFix && destination!=null && !routing && hasFix() && fix.accuracy<=35) {
+            startDrive();
+            return;
+        }
         if (running && !navigating && Build.VERSION.SDK_INT>=29 && (bluetooth.isReady() || previewActive)) waze.sync(true);
         if (bluetooth.isReady()) extras.tick(lastPlace());
         double speed = fix == null ? Double.NaN : fix.kmh(now);

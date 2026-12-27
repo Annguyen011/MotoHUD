@@ -279,6 +279,9 @@ impl Navigation {
 #[derive(Default)]
 pub struct Receiver {
     latest: Option<(Navigation, u64)>,
+    // Signed shortest arc in 1/65536 turns, from target back to displayed bearing.
+    yaw_offset: i32,
+    ease_ms: u64,
 }
 
 impl Receiver {
@@ -291,8 +294,51 @@ impl Receiver {
                 return false;
             }
         }
+        let mut offset=0;
+        if let Some((old,at))=self.latest {
+            if old.session==packet.session && old.has(DEMO)==packet.has(DEMO)
+                && old.has(GUIDANCE) && packet.has(GUIDANCE)
+                && now.saturating_sub(at)<EXPIRY_MS {
+                if let (Some(from),Some(to))=(old.pose,packet.pose) {
+                    let shown=from.heading.wrapping_add(self.remaining_yaw(now.saturating_sub(at)) as u16);
+                    offset=shown.wrapping_sub(to.heading) as i16 as i32;
+                }
+            }
+        }
+        self.yaw_offset=offset;
+        self.ease_ms=(180+offset.unsigned_abs() as u64*480/16384).min(720);
         self.latest = Some((packet, now));
         true
+    }
+
+    fn remaining_yaw(&self, age:u64) -> i32 {
+        if self.yaw_offset==0 || age>=self.ease_ms { return 0; }
+        let t=age as f32/self.ease_ms as f32;
+        (self.yaw_offset as f32 * (1.0-t*t*(3.0-2.0*t))).round() as i32
+    }
+
+    /// Render-only pose. Keep the raw packet for sequencing, expiry and alerts.
+    pub fn displayed(&self, now:u64) -> Option<Navigation> {
+        let mut nav=self.fresh(now)?;
+        let (_,at)=self.latest?;
+        let yaw=self.remaining_yaw(now.saturating_sub(at));
+        if yaw==0 {return Some(nav);}
+        if let Some(mut pose)=nav.pose {
+            let (sin,cos)=(yaw as f32*std::f32::consts::TAU/65536.0).sin_cos();
+            let d=self.travelled_dm(now) as f32/10.0;
+            // Rotate the route and ground around the same moving rider.
+            let (s0,c0)=pose.heading().sin_cos();
+            pose.heading=pose.heading.wrapping_add(yaw as u16);
+            let (s1,c1)=pose.heading().sin_cos();
+            let (x,y)=pose.position();
+            nav.pose=Some(MapPose::new(pose.id,(x+d*(s0-s1),y+d*(c1-c0)),pose.heading()));
+            let count=nav.route.len as usize;
+            for pair in &mut nav.route.points[..count] {
+                let (x,y)=(pair.0 as f32,pair.1 as f32-2.0*d);
+                *pair=((x*cos-y*sin).round() as i16,(x*sin+y*cos+2.0*d).round() as i16);
+            }
+        }
+        Some(nav)
     }
 
     pub fn session(&self) -> Option<u32> {
@@ -321,6 +367,26 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_uses_short_arc_and_never_blends_sessions() {
+        let mut rx=Receiver::default();
+        let packet=|seq,deg:f32| Navigation{flags:GUIDANCE,session:1,sequence:seq,
+            pose:Some(MapPose::new(2,(120.0,120.0),deg.to_radians())),
+            route:RouteShape::from_meters(&[(0.0,0.0),(0.0,100.0)]),..Default::default()};
+        assert!(rx.accept(packet(1,350.0),0));
+        assert!(rx.accept(packet(2,10.0),850));
+        let start=rx.displayed(850).unwrap();
+        assert!((start.pose.unwrap().heading().to_degrees()-350.0).abs()<0.1);
+        assert!(start.route.points().nth(1).unwrap().0>33.0);
+        let mid=rx.displayed(990).unwrap().pose.unwrap().heading().to_degrees();
+        assert!(mid<3.0 || mid>357.0);
+        assert_eq!(rx.displayed(1600),Some(packet(2,10.0)));
+        let new=Navigation{session:2,..packet(1,180.0)};
+        assert!(rx.accept(new,1601));
+        assert_eq!(rx.displayed(1601),Some(new));
+        assert!(rx.displayed(1601+EXPIRY_MS).is_none());
+    }
 
     #[test]
     fn accepts_phone_guidance_frame_and_checks_expiry() {

@@ -35,8 +35,12 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity implements NavigationService.Listener {
     private static final int PERMISSIONS = 100, FIRMWARE = 103, PICTURE = 104;
     private static final int PAGE = 0xfff4f7f5, CARD = 0xffffffff, INK = 0xff152f2d, MUTED = 0xff647a75,
-        ACCENT = 0xff007d80, GOOD = 0xff168455, WAIT = 0xffa65b18;
+        GOOD = 0xff168455, WAIT = 0xffa65b18;
     private static final int SOFT = 0xffe5efeb;
+    private static final int[] COLORS={0xff007578,0xff1954be,0xff7041a4,0xffa23d25};
+    private int ACCENT=COLORS[0];
+    private Button driveButton;
+    private final Button[] colors=new Button[4];
 
     private boolean visible, maintenanceOpen;
     private LinearLayout home;
@@ -174,6 +178,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         asked = saved != null;
+        ACCENT=getSharedPreferences("appearance",MODE_PRIVATE).getInt("accent",COLORS[0]);
         LinearLayout root = column();
         root.setBackgroundColor(PAGE);
         root.setFitsSystemWindows(true);
@@ -208,6 +213,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         mapFrame.setClipToOutline(true);
         preview=new MapPreview(this);
         preview.onPin=this::choosePin;
+        preview.routeColor=ACCENT;
         mapFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tools=column();
         Button plus=button("+",false,v->preview.zoomBy(1.3f));
@@ -243,12 +249,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
         mapTitle=add(navigation,text("Sẵn sàng",15,INK,true));
         mapDetail=add(navigation,text("",13,MUTED,false));
         mapAction=add(navigation,button("",false,v->{}));
-        demoButton=add(navigation,button("▶  Chạy demo",true,v->{
+        LinearLayout actions=add(navigation,new LinearLayout(this));
+        driveButton=button("Đi đến đây",true,v->startSelected());
+        driveButton.setSingleLine(); driveButton.setPadding(dp(4),0,dp(4),0);
+        driveButton.setTypeface(Typeface.DEFAULT_BOLD);
+        actions.addView(driveButton,new LinearLayout.LayoutParams(0,dp(54),1));
+        show(driveButton,false);
+        demoButton=button("▶  Chạy demo",true,v->{
             if(service==null)return;
             if(service.destination!=null)service.cancelDrive();
             else if(service.demoActive())service.stopDemo();
             else service.startDemo();
-        }));
+        });
+        demoButton.setPadding(dp(4),0,dp(4),0);
+        actions.addView(demoButton,new LinearLayout.LayoutParams(0,dp(54),1));
         mapTitle.setMaxLines(2); mapDetail.setMaxLines(2); locationTitle.setMaxLines(1);
         mapTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         navTitle.setTextSize(19); speedTitle.setTextSize(19);
@@ -258,6 +272,36 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
         LinearLayout page = column();
         page.setPadding(dp(16), dp(2), dp(16), dp(20));
+
+        LinearLayout style=card(page);
+        add(style,text("Cá nhân hóa",21,INK,true));
+        add(style,text("Màu nút và tuyến đường trên điện thoại",14,MUTED,false));
+        LinearLayout palette=add(style,new LinearLayout(this));
+        String[] colorNames={"Ngọc","Lam","Tím","Gạch"};
+        for(int i=0;i<COLORS.length;i++){
+            int index=i;
+            Button swatch=colors[i]=button(colorNames[i],true,v->{
+                ACCENT=COLORS[index];
+                getSharedPreferences("appearance",MODE_PRIVATE).edit().putInt("accent",ACCENT).apply();
+                applyPalette();
+            });
+            swatch.setTextSize(13);swatch.setPadding(0,0,0,0);
+            swatch.setContentDescription("Màu "+colorNames[i]);
+            LinearLayout.LayoutParams sw=new LinearLayout.LayoutParams(0,dp(48),1);
+            if(i>0)sw.leftMargin=dp(6);
+            palette.addView(swatch,sw);
+        }
+        LinearLayout faces = card(page);
+        add(faces, text("Mặt đồng hồ khi chờ", 18, INK, true));
+        dialDetail = add(faces, text("", 15, MUTED, false));
+        String[] styles = {"Số lớn", "Kim cổ điển", "Vòng màu", "Ảnh của tôi"};
+        LinearLayout row = null;
+        for (int i = 0; i < styles.length; i++) {
+            if (i % 2 == 0) row = add(faces, new LinearLayout(this));
+            row.addView(dials[i] = dial(styles[i], i), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            ((LinearLayout.LayoutParams) dials[i].getLayoutParams()).leftMargin = i % 2 == 0 ? 0 : dp(10);
+        }
+        add(faces, button("Chọn ảnh làm mặt đồng hồ", true, v -> choosePicture()));
 
         LinearLayout watch = card(page);
         watchTitle = add(watch, text("Đồng hồ", 18, INK, true));
@@ -326,18 +370,6 @@ public final class MainActivity extends Activity implements NavigationService.Li
             choices.addView(vehicles[i], place);
         }
 
-        LinearLayout faces = card(page);
-        add(faces, text("Mặt đồng hồ", 18, INK, true));
-        dialDetail = add(faces, text("", 15, MUTED, false));
-        String[] styles = {"Số lớn", "Kim cổ điển", "Vòng màu", "Ảnh của tôi"};
-        LinearLayout row = null;
-        for (int i = 0; i < styles.length; i++) {
-            if (i % 2 == 0) row = add(faces, new LinearLayout(this));
-            row.addView(dials[i] = dial(styles[i], i), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            ((LinearLayout.LayoutParams) dials[i].getLayoutParams()).leftMargin = i % 2 == 0 ? 0 : dp(10);
-        }
-        add(faces, button("Chọn ảnh làm mặt đồng hồ", true, v -> choosePicture()));
-
         musicCard = card(page);
         add(musicCard, text("Màn nhạc chưa bật", 18, WAIT, true));
         add(musicCard, text("Android chỉ cho MotoHUD biết bài đang phát khi có quyền truy cập thông báo. MotoHUD chỉ sử dụng metadata của bài đang phát.", 15, MUTED, false));
@@ -359,7 +391,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout tabs=new LinearLayout(this);
         tabs.setPadding(dp(12),dp(4),dp(12),dp(8));
         mapTab=button("Bản đồ",true,v->showPage(true));
-        deviceTab=button("Thiết bị",false,v->showPage(false));
+        deviceTab=button("Cài đặt",false,v->showPage(false));
         for(Button tab:new Button[]{mapTab,deviceTab}){
             LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(0,dp(48),1);
             item.leftMargin=dp(4);item.rightMargin=dp(4);
@@ -368,7 +400,47 @@ public final class MainActivity extends Activity implements NavigationService.Li
         root.addView(tabs);
         setContentView(root);
         showPage(true);
+        applyPalette();
         bound = bindService(new Intent(this, NavigationService.class), link, Context.BIND_AUTO_CREATE);
+    }
+
+    private void applyPalette() {
+        for(int i=0;i<colors.length;i++){
+            boolean active=COLORS[i]==ACCENT;
+            GradientDrawable chip=shape(COLORS[i],16);
+            if(active) chip.setStroke(dp(3),INK);
+            colors[i].setSelected(active);
+            colors[i].setBackground(chip);
+        }
+        speedTitle.setTextColor(ACCENT);
+        progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        searchButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
+        preview.routeColor=ACCENT; preview.invalidate();
+        demoButton.setTag(null);
+        demoButton.setBackground(face(true));
+        driveButton.setBackground(face(true));
+        connect.setBackground(face(true));
+        update.setBackground(face(false));
+        for(View item:dials)item.setTag(null);
+        for(Button item:vehicles)item.setTag(null);
+        showPage(home.getVisibility()==View.VISIBLE);
+        changed();
+    }
+
+    private void startSelected(){
+        if(service==null || service.destination==null)return;
+        if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()){
+            android.widget.Toast.makeText(this,"Cấp vị trí chính xác và quyền Thiết bị ở gần, sau đó bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
+            return;
+        }
+        android.location.LocationManager gps=getSystemService(android.location.LocationManager.class);
+        if(gps!=null && !gps.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)){
+            android.widget.Toast.makeText(this,"Bật GPS rồi bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
+        }
+        if(!service.running())begin();
+        service.startDrive();
     }
 
     private void showPage(boolean maps) {
@@ -461,7 +533,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setEnabled(!updating && !demo && (!selectedPlace || service.inspecting));
         show(searchButton,!demo && (!selectedPlace || service.inspecting));
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
-        demoButton.setText(selectedPlace?(service.navigating?"Dừng dẫn đường":"Hủy điểm đến"):demo?"■  Dừng demo":"▶  Chạy demo");
+        boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
+        show(driveButton,canStart);
+        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử lại":"Đi đến đây");
+        driveButton.setEnabled(!updating && !service.awaitingGps());
+        LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
+        if(cancel.width!=(canStart?dp(78):0)){
+            cancel.width=canStart?dp(78):0;cancel.weight=canStart?0:1;cancel.leftMargin=canStart?dp(8):0;
+            demoButton.setLayoutParams(cancel);
+        }
+        demoButton.setText(canStart?"Hủy":selectedPlace?"Dừng dẫn đường":demo?"■  Dừng demo":"▶  Chạy demo");
+        if(!Boolean.valueOf(selectedPlace).equals(demoButton.getTag())) {
+            demoButton.setTag(selectedPlace);
+            demoButton.setBackground(face(!selectedPlace));
+        }
+        demoButton.setTextColor(selectedPlace?INK:Color.WHITE);
         demoButton.setEnabled(!updating);
         show(demoLabel,demo);
         locationTitle.setText(demo?"Tuyến mô phỏng":service.previewArea().isEmpty()?"Chờ vị trí":service.previewArea());
@@ -508,7 +594,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             dials[i].setBackground(frame);
         }
         dialDetail.setText(ready && !service.bluetooth.hasFaces() ? "HUD chưa hỗ trợ đổi mặt; tính năng này là tùy chọn."
-            : sent < 0 ? "Chạm một mặt để đổi trên đồng hồ."
+            : sent < 0 ? "Chọn mặt hiển thị khi dừng xe. Khi có tuyến, HUD tự chuyển sang dẫn đường."
             : ready ? "Đang nạp ảnh vào đồng hồ: " + sent + "%" : "Ảnh sẽ được nạp khi đồng hồ kết nối.");
         show(musicCard, !Music.allowed(this));
         devices.removeAllViews();
@@ -525,6 +611,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
         if (demo) {
             map("Mô phỏng", WAIT, ready ? service.bluetooth.mapStatus() :
                 "Chỉ xem trên điện thoại; kết nối HUD để kiểm thử BLE.", null, null);
+        } else if (selectedPlace) {
+            String note=service.routeStatus;
+            if(service.inspecting && !service.awaitingGps()) {
+                note="Tuyến ô tô · Bấm Đi đến đây để bắt đầu";
+                if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth())note="Cần quyền vị trí và thiết bị ở gần";
+            }
+            if(service.drive!=null && service.previewGuidance() && !service.drive.arrived)
+                note=String.format(java.util.Locale.US,"Còn %.1f km · %s",(service.drive.road.meters-service.drive.along)/1000, note);
+            map(service.destination.label,INK,note,null,null);
         } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()) {
             map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác và Thiết bị ở gần để vẽ bản đồ quanh xe.",
                 "Mở cài đặt quyền", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -532,14 +627,6 @@ public final class MainActivity extends Activity implements NavigationService.Li
         } else if (!service.running()) {
             map("Bản đồ đang tắt", WAIT, "Đồng hồ vẫn nhận chỉ đường từ Waze Mod, chỉ thiếu bản đồ.",
                 "Bật lại", v -> begin());
-        } else if (selectedPlace) {
-            String note=service.routeStatus;
-            if(service.inspecting && !service.routeStatus.startsWith("Chờ GPS")) note=(service.displayMap()==null?"Chưa có nền bản đồ · ":"")+"Giữ để đổi ghim · Tuyến ô tô OSRM";
-            if(service.drive!=null && service.previewGuidance() && !service.drive.arrived)
-                note=String.format(java.util.Locale.US,"Còn %.1f km · %s",(service.drive.road.meters-service.drive.along)/1000, note);
-            map(service.destination.label,INK,note,service.inspecting?"Bắt đầu · Ô tô":service.canRetry()?"Tính lại":null,
-                v->{if(service!=null)service.startDrive();});
-            if(service.routeStatus.startsWith("Chờ GPS"))mapDetail.setText(service.hasFix() && service.previewFrame()!=null?"GPS đã cập nhật · Nhấn để thử lại":service.routeStatus);
         } else if (!service.waze.enabled() || Build.VERSION.SDK_INT<29) {
             map("Dẫn đường độc lập", INK,"Tìm địa chỉ hoặc nhấn giữ trên bản đồ để ghim",null,null);
         } else if (!getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {

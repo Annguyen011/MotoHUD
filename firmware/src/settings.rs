@@ -39,10 +39,12 @@ impl View {
 
     // Use the selected dial while idle without changing the stored driving view.
     pub fn for_display(self, nav: Option<crate::navigation::Navigation>) -> Self {
-        use crate::navigation::{GUIDANCE, DEMO, HAZARD, CAMERA, SPEED};
+        use crate::navigation::{GUIDANCE, DEMO, SPEED};
         if nav.is_some_and(|n| n.has(DEMO)) { return self.during_demo(); }
-        let active = nav.is_some_and(|n| n.has(GUIDANCE | HAZARD | CAMERA)
-            || !n.route.is_empty() || (n.has(SPEED) && n.speed_tenths > 5));
+        let guiding = nav.is_some_and(|n| n.has(GUIDANCE) || !n.route.is_empty());
+        if guiding && self==Self::Clock { return Self::Map; }
+        // A parked GPS fix can fluctuate by a few km/h. Do not wake the driving UI.
+        let active = guiding || nav.is_some_and(|n| n.has(SPEED) && n.speed_tenths >= 40);
         if !active && matches!(self, Self::Map | Self::Bike | Self::Turn) {
             Self::Clock
         } else { self }
@@ -189,6 +191,9 @@ mod tests {
             assert_eq!(v.for_display(Some(empty)),View::Clock);
             assert_eq!(v.for_display(Some(guidance)),v);
         }
+        assert_eq!(View::Clock.for_display(Some(guidance)),View::Map);
+        let jitter=Navigation{flags:crate::navigation::SPEED,speed_tenths:18,..empty};
+        assert_eq!(View::Map.for_display(Some(jitter)),View::Clock);
         assert_eq!(View::Weather.for_display(None),View::Weather);
     }
 

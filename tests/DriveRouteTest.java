@@ -6,6 +6,15 @@ public final class DriveRouteTest {
     public static void main(String[] args) {
         DriveRoute trip=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001},{.002,.001}},
             Arrays.asList(new DriveRoute.Step(1,2,"A"),new DriveRoute.Step(2,1,"B")));
+        double corner=trip.road.cumulative[1];
+        double previous=0;
+        for(int i=-12;i<=12;i++){
+            NavEngine.Frame frame=trip.road.frame(corner+i);
+            check(frame.heading>=previous-1e-5 && frame.heading-previous<.10);
+            if(i==0)check(Math.abs(frame.heading-Math.PI/4)<.01);
+            previous=frame.heading;
+        }
+        check(Math.abs(previous-Math.PI/2)<.01);
         check(trip.match(new NavEngine.Point(.0005,0),8));
         check(trip.turn==2 && trip.meters==56 && trip.street.equals("A"));
         short[] shape=trip.road.shape(trip.along,trip.road.frame(trip.along));

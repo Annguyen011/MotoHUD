@@ -21,6 +21,7 @@ final class MapPreview extends View {
     private NavEngine.Frame frame;
     private short[] route;
     private boolean demo;
+    int routeColor=0xff2169ea;
     DriveApi.Destination destination;
     boolean inspecting;
     java.util.function.Consumer<DriveApi.Destination> onPin;
@@ -95,7 +96,7 @@ final class MapPreview extends View {
             }
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setColor(0xfff8fffc);paint.setStrokeWidth(dp(10)/scale);canvas.drawPath(line,paint);
-            paint.setColor(0xff2169ea);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
+            paint.setColor(routeColor);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
             paint.setStyle(Paint.Style.FILL);
         }
         if(ground && destination!=null && !demo) {

@@ -176,7 +176,7 @@ fn start_unpacking(link: Arc<Mutex<Link>>) -> anyhow::Result<Sender<Packed>> {
 
 impl Link {
     pub fn snapshot(&mut self, now: u64) -> (DisplayState, bool, Option<Arc<MapTexture>>) {
-        let waydial = self.navigation.fresh(now);
+        let waydial = self.navigation.displayed(now);
         // A clearly marked, explicit simulation is isolated from real Waze data.
         let demo = waydial.is_some_and(|nav| nav.has(DEMO));
         let hud = self.hud.as_ref().filter(|(_, _, t)| !demo && now.saturating_sub(*t) < hlp::TTL);
