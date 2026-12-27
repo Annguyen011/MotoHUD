@@ -99,8 +99,8 @@ enum HudInput {
     BestDrag(u16),
     /// Chunked MicroSD gallery reply (0x60 = JSON list, 0x61 = zlib RGB565 shot) over TAPS.
     SdReply { kind: u8, payload: Vec<u8> },
-    /// Short MicroSD status notice (0x62, code) over TAPS.
-    SdNotice(u8),
+    /// Short MicroSD status notice (0x62, code, errno) over TAPS.
+    SdNotice(u8, u8),
     /// A tap for WayDial to act on.
     Button(u8),
     MapReady(u32,u8,bool),
@@ -584,8 +584,8 @@ impl Swiper {
         let _ = self.queue.send(HudInput::SdReply { kind, payload });
     }
 
-    pub fn send_sd_notice(&self, code: u8) {
-        let _ = self.queue.try_send(HudInput::SdNotice(code));
+    pub fn send_sd_notice_err(&self, code: u8, errno: u8) {
+        let _ = self.queue.try_send(HudInput::SdNotice(code, errno));
     }
 
     pub fn swipe(&self, swipe: Swipe) {
@@ -837,7 +837,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     }
     // Keep parsing, allocation, flash writes and longer replies off the NimBLE host stack. Detect a
     // dropped chunk even if the bounded queue was full when it arrived.
-    let (queue, inputs) = std::sync::mpsc::sync_channel::<HudInput>(12);
+    let (queue, inputs) = std::sync::mpsc::sync_channel::<HudInput>(24);
     let device = BLEDevice::take();
     let _ = device.set_power(PowerType::Default, PowerLevel::P9);
     let _ = device.set_power(PowerType::Advertising, PowerLevel::P9);
@@ -1263,10 +1263,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                     log::info!("New real 0-60 km/h record saved: {}.{}s", best_ds / 10, best_ds % 10);
                     continue;
                 }
-                HudInput::SdNotice(code) => {
+                HudInput::SdNotice(code, errno) => {
                     let peer = link.lock().unwrap().peer;
                     if let Some(conn) = peer {
-                        let _ = taps.lock().notify_with(&[0x62, code], conn);
+                        let _ = taps.lock().notify_with(&[0x62, code, errno], conn);
                     }
                     continue;
                 }

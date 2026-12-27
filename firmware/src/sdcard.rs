@@ -18,8 +18,8 @@ use esp_idf_svc::{
     io::vfs::MountedFatfs,
 };
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         mpsc::{self, Receiver, SyncSender},
@@ -114,8 +114,97 @@ pub fn start(pins: SdPins, ble: Swiper) -> anyhow::Result<SdHandle> {
     Ok(SdHandle { tx, shared })
 }
 
+const PROBE_PATH: &str = "/sdcard/motohud/.probe";
+const DMA_CHUNK: usize = 4096;
+
+/// 4 KB buffer guaranteed to reside in ESP32-S3 internal DMA-capable SRAM.
+/// Prevents passing external Octal PSRAM pointers (> 4 KB) directly to SDMMC DMA.
+struct DmaBuf {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl DmaBuf {
+    fn new(len: usize) -> Self {
+        let ptr = unsafe {
+            esp_idf_svc::sys::heap_caps_malloc(
+                len,
+                (esp_idf_svc::sys::MALLOC_CAP_DMA | esp_idf_svc::sys::MALLOC_CAP_INTERNAL) as u32,
+            ) as *mut u8
+        };
+        assert!(!ptr.is_null(), "SD internal DMA buffer allocation failed");
+        Self { ptr, len }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+impl Drop for DmaBuf {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { esp_idf_svc::sys::heap_caps_free(self.ptr.cast()) };
+        }
+    }
+}
+
+fn dma_write_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = Path::new(path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut file = File::create(path)?;
+    let buf = dma.as_mut_slice();
+    for chunk in data.chunks(buf.len()) {
+        buf[..chunk.len()].copy_from_slice(chunk);
+        file.write_all(&buf[..chunk.len()])?;
+    }
+    file.flush()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn dma_read_file(dma: &mut DmaBuf, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let meta_len = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    if meta_len > max_bytes {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"));
+    }
+    let mut out = Vec::with_capacity(meta_len.min(max_bytes));
+    let buf = dma.as_mut_slice();
+    loop {
+        let n = file.read(buf)?;
+        if n == 0 {
+            break;
+        }
+        if out.len().saturating_add(n) > max_bytes {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds limit"));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    Ok(out)
+}
+
+fn probe_write(dma: &mut DmaBuf) -> std::io::Result<()> {
+    fs::create_dir_all(SHOTS_DIR)?;
+    let sample = [0x5Au8; 512];
+    dma_write_file(dma, PROBE_PATH, &sample)?;
+    let back = dma_read_file(dma, PROBE_PATH, 1024)?;
+    let _ = fs::remove_file(PROBE_PATH);
+    if back.len() == sample.len() && back[0] == 0x5A && back[511] == 0x5A {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(std::io::ErrorKind::Other, "probe mismatch"))
+    }
+}
+
+fn errno_byte(err: &std::io::Error) -> u8 {
+    err.raw_os_error().unwrap_or(0).clamp(0, 255) as u8
+}
+
 fn mount_card(
     pins: SdPins,
+    dma: &mut DmaBuf,
 ) -> Option<(
     MountedFatfs<Fatfs<SdCardDriver<SdMmcHostDriver<'static>>>>,
     u32,
@@ -125,14 +214,20 @@ fn mount_card(
     for attempt in 0..4u8 {
         let host_cfg = SdMmcHostConfiguration::new(); // internal pull-ups enabled
         let mut card_cfg = SdCardConfiguration::new();
-        card_cfg.speed_khz = if attempt == 0 { 20_000 } else { 15_000 };
+        // Conservative clocks ensure rock-solid multi-block writes across all SD cards.
+        card_cfg.speed_khz = match attempt {
+            0 => 10_000,
+            1 => 5_000,
+            2 => 10_000,
+            _ => 5_000,
+        };
 
         // On first 2 attempts try 4-bit SDMMC; on attempts 2-3 fall back to 1-bit SDMMC.
         let host_res = if attempt < 2 {
             let p = unsafe {
                 // Re-acquire pins only after previous failed driver was dropped.
                 if let Some(owned) = pins_opt.take() {
-                    let h = SdMmcHostDriver::new_4bits(
+                    SdMmcHostDriver::new_4bits(
                         owned.slot,
                         owned.cmd,
                         owned.clk,
@@ -143,8 +238,7 @@ fn mount_card(
                         None::<AnyIOPin<'static>>,
                         None::<AnyIOPin<'static>>,
                         &host_cfg,
-                    );
-                    h
+                    )
                 } else {
                     SdMmcHostDriver::new_4bits(
                         SDMMC1::steal(),
@@ -210,12 +304,33 @@ fn mount_card(
 
         match MountedFatfs::mount(fatfs, "/sdcard", 6) {
             Ok(mounted) => {
-                log::info!(
-                    "SD card mounted at /sdcard ({} MB, {}-bit)",
-                    capacity_mb,
-                    if attempt < 2 { 4 } else { 1 }
-                );
-                return Some((mounted, capacity_mb));
+                let width = if attempt < 2 { 4 } else { 1 };
+                match probe_write(dma) {
+                    Ok(()) => {
+                        log::info!(
+                            "SD card mounted & write-verified at /sdcard ({} MB, {}-bit, {} kHz)",
+                            capacity_mb,
+                            width,
+                            card_cfg.speed_khz
+                        );
+                        return Some((mounted, capacity_mb));
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "SD write probe failed on {}-bit {} kHz: {e} (os_err={:?})",
+                            width,
+                            card_cfg.speed_khz,
+                            e.raw_os_error()
+                        );
+                        if attempt < 3 {
+                            drop(mounted);
+                            FreeRtos::delay_ms(200);
+                            continue;
+                        }
+                        log::warn!("Keeping SD mounted read-only after final probe failure");
+                        return Some((mounted, capacity_mb));
+                    }
+                }
             }
             Err(e) => {
                 log::warn!("VFS FAT mount attempt {} failed: {e:?}", attempt + 1);
@@ -227,14 +342,17 @@ fn mount_card(
     None
 }
 
-fn ensure_dirs() {
+fn ensure_dirs(dma: &mut DmaBuf) {
     for dir in [ROOT, TRIPS_DIR, SHOTS_DIR, FACES_DIR] {
-        let _ = fs::create_dir_all(dir);
+        if let Err(e) = fs::create_dir_all(dir) {
+            log::warn!("SD create_dir_all({dir}) failed: {e}");
+        }
     }
     if !Path::new(README_PATH).exists() {
-        let _ = fs::write(
+        let _ = dma_write_file(
+            dma,
             README_PATH,
-            "MotoHUD ESP32-S3 SD Card Storage\r\n\
+            b"MotoHUD ESP32-S3 SD Card Storage\r\n\
              ================================\r\n\
              - stats.json : ODO tong, ky bao duong nhot, toc do max.\r\n\
              - trips/     : Hop den hanh trinh tu dong ghi file CSV moi chuyen di.\r\n\
@@ -273,16 +391,17 @@ fn scan_faces() -> Vec<PathBuf> {
     files
 }
 
-fn load_stats() -> TripStats {
-    fs::read_to_string(STATS_PATH)
+fn load_stats(dma: &mut DmaBuf) -> TripStats {
+    dma_read_file(dma, STATS_PATH, 16 * 1024)
         .ok()
+        .and_then(|b| String::from_utf8(b).ok())
         .and_then(|s| TripStats::from_json(&s))
         .unwrap_or_default()
 }
 
-fn save_stats(stats: &TripStats) {
+fn save_stats(dma: &mut DmaBuf, stats: &TripStats) {
     let payload = stats.to_json();
-    if fs::write(STATS_TMP, payload.as_bytes()).is_ok() {
+    if dma_write_file(dma, STATS_TMP, payload.as_bytes()).is_ok() {
         let _ = fs::rename(STATS_TMP, STATS_PATH);
     }
 }
@@ -339,13 +458,14 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
     // Give display & BLE 350 ms head-start on power rails before probing SDMMC.
     FreeRtos::delay_ms(350);
 
-    let mounted = mount_card(pins);
+    let mut dma = DmaBuf::new(DMA_CHUNK);
+    let mounted = mount_card(pins, &mut dma);
     let sd_ready = mounted.is_some();
     let sd_total_mb = mounted.as_ref().map_or(0, |(_, mb)| *mb);
 
     let mut tracker = if sd_ready {
-        ensure_dirs();
-        let stats = load_stats();
+        ensure_dirs(&mut dma);
+        let stats = load_stats(&mut dma);
         append_boot_log(sd_total_mb, stats.trips_count, stats.odometer_m);
         TripTracker::new(stats)
     } else {
@@ -359,6 +479,7 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
     let mut current_csv: Option<PathBuf> = None;
     let mut csv_buf = String::with_capacity(512);
     let mut csv_lines = 0usize;
+    let mut last_shot_cache: Option<(String, Vec<u8>)> = None;
 
     let publish = |tracker: &TripTracker, active_face: u16, flash_until: u64| {
         shared.lock().unwrap().info =
@@ -432,34 +553,58 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                             csv_buf.clear();
                             csv_lines = 0;
                         }
-                        save_stats(&tracker.stats);
+                        save_stats(&mut dma, &tracker.stats);
                     }
                 }
                 publish(&tracker, active_face, shot_flash_until);
             }
             SdCmd::SaveScreenshot { now_ms, pixels, notify_ble } => {
                 let mut saved = false;
+                let mut last_err_no = 0u8;
                 if sd_ready && pixels.len() >= PORTRAIT_PIXELS {
                     if let Some(bmp) = encode_bmp_172x320(&pixels) {
-                        tracker.stats.shots_count = tracker.stats.shots_count.saturating_add(1);
-                        let path = format!("{SHOTS_DIR}/shot_{:04}.bmp", tracker.stats.shots_count);
-                        if fs::write(&path, &bmp).is_ok() {
-                            log::info!("Saved HUD screenshot: {path} ({} bytes)", bmp.len());
-                            save_stats(&tracker.stats);
-                            shot_flash_until = now_ms + 2400;
-                            saved = true;
+                        // Pick next unused 8.3-compatible filename (shot0001.bmp) so reboots never collide.
+                        let mut num = tracker.stats.shots_count.saturating_add(1);
+                        let mut name = format!("shot{num:04}.bmp");
+                        let mut path = format!("{SHOTS_DIR}/{name}");
+                        for _ in 0..1000 {
+                            if !Path::new(&path).exists() {
+                                break;
+                            }
+                            num = num.saturating_add(1);
+                            name = format!("shot{num:04}.bmp");
+                            path = format!("{SHOTS_DIR}/{name}");
+                        }
+                        match dma_write_file(&mut dma, &path, &bmp) {
+                            Ok(()) => {
+                                tracker.stats.shots_count = num;
+                                log::info!("Saved HUD screenshot via DMA: {path} ({} bytes)", bmp.len());
+                                save_stats(&mut dma, &tracker.stats);
+                                shot_flash_until = now_ms + 2400;
+                                saved = true;
+                                if let Some(z) = compress_shot_bmp_to_zlib_rgb565(&bmp) {
+                                    last_shot_cache = Some((name, z));
+                                }
+                            }
+                            Err(e) => {
+                                last_err_no = errno_byte(&e);
+                                log::warn!(
+                                    "SaveScreenshot DMA write failed path={path}: {e} (os_err={:?})",
+                                    e.raw_os_error()
+                                );
+                            }
                         }
                     }
                 }
                 publish(&tracker, active_face, shot_flash_until);
                 if notify_ble {
                     if !sd_ready {
-                        ble.send_sd_notice(1);
+                        ble.send_sd_notice_err(1, 0);
                     } else if saved {
-                        ble.send_sd_notice(4);
+                        ble.send_sd_notice_err(4, 0);
                         ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
                     } else {
-                        ble.send_sd_notice(3);
+                        ble.send_sd_notice_err(3, last_err_no);
                     }
                 }
             }
@@ -468,33 +613,51 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
             }
             SdCmd::DownloadShot(name) => {
                 if !sd_ready {
-                    ble.send_sd_notice(1);
+                    ble.send_sd_notice_err(1, 0);
                     continue;
                 }
                 if !is_safe_shot_name(&name) {
-                    ble.send_sd_notice(2);
+                    ble.send_sd_notice_err(2, 0);
                     continue;
                 }
-                let path = format!("{SHOTS_DIR}/{name}");
-                match fs::read(&path).ok().and_then(|bmp| compress_shot_bmp_to_zlib_rgb565(&bmp)) {
-                    Some(zlib_rgb565) => {
-                        log::info!("Sending SD shot {name} compressed={} bytes", zlib_rgb565.len());
-                        ble.send_sd_reply(0x61, zlib_rgb565);
+                if let Some((cached_name, cached_zlib)) = &last_shot_cache {
+                    if cached_name == &name {
+                        log::info!("Sending cached SD shot {name} compressed={} bytes", cached_zlib.len());
+                        ble.send_sd_reply(0x61, cached_zlib.clone());
+                        continue;
                     }
-                    None => {
-                        log::warn!("SD shot unreadable: {path}");
-                        ble.send_sd_notice(2);
+                }
+                let path = format!("{SHOTS_DIR}/{name}");
+                match dma_read_file(&mut dma, &path, 512 * 1024) {
+                    Ok(bmp) => match compress_shot_bmp_to_zlib_rgb565(&bmp) {
+                        Some(zlib_rgb565) => {
+                            log::info!("Sending SD shot {name} compressed={} bytes", zlib_rgb565.len());
+                            last_shot_cache = Some((name, zlib_rgb565.clone()));
+                            ble.send_sd_reply(0x61, zlib_rgb565);
+                        }
+                        None => {
+                            log::warn!("SD shot invalid BMP: {path} ({} bytes)", bmp.len());
+                            ble.send_sd_notice_err(2, 22);
+                        }
+                    },
+                    Err(e) => {
+                        let code = errno_byte(&e);
+                        log::warn!("SD shot DMA read failed {path}: {e} (os_err={:?})", e.raw_os_error());
+                        ble.send_sd_notice_err(2, code);
                     }
                 }
             }
             SdCmd::DeleteShot(name) => {
                 if !sd_ready {
-                    ble.send_sd_notice(1);
+                    ble.send_sd_notice_err(1, 0);
                     continue;
                 }
                 if is_safe_shot_name(&name) {
                     let path = format!("{SHOTS_DIR}/{name}");
                     let _ = fs::remove_file(&path);
+                    if last_shot_cache.as_ref().is_some_and(|(n, _)| n == &name) {
+                        last_shot_cache = None;
+                    }
                     log::info!("Deleted SD shot: {path}");
                 }
                 ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
@@ -502,7 +665,7 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
             SdCmd::ResetOil => {
                 tracker.reset_oil();
                 if sd_ready {
-                    save_stats(&tracker.stats);
+                    save_stats(&mut dma, &tracker.stats);
                 }
                 publish(&tracker, active_face, shot_flash_until);
             }
@@ -536,9 +699,8 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                         .and_then(|s| s.to_str())
                         .unwrap_or("SD")
                         .to_string();
-                    let loaded = fs::read(path)
+                    let loaded = dma_read_file(&mut dma, &path.to_string_lossy(), 4 * 1024 * 1024)
                         .ok()
-                        .filter(|b| b.len() <= 4 * 1024 * 1024)
                         .and_then(|b| decode_wallpaper(&b))
                         .map(Arc::new);
                     let mut g = shared.lock().unwrap();

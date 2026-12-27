@@ -208,6 +208,31 @@ final class WayDialBle {
     private String sdStatus = "";
     private final NavPacket.BleChunkAssembler sdListAsm = new NavPacket.BleChunkAssembler();
     private final NavPacket.BleChunkAssembler sdShotAsm = new NavPacket.BleChunkAssembler();
+    private final Runnable sdTimeoutTask = () -> {
+        if (sdDownloadPct < 0) return;
+        String failed = sdDownloadingName;
+        sdDownloadPct = -1;
+        sdDownloadingName = "";
+        sdShotAsm.reset();
+        sdStatus = "Quá thời gian tải " + failed + " · Chạm để thử lại";
+        if (sdListener != null) {
+            sdListener.onSdMessage(sdStatus);
+            sdListener.onSdUpdate();
+        }
+    };
+
+    private static String describeSdErrno(int errno) {
+        switch (errno) {
+            case 2: return "Không tìm thấy thư mục/file (ENOENT)";
+            case 5: return "Lỗi giao tiếp thẻ SD (EIO)";
+            case 12: return "Thiếu bộ nhớ đệm (ENOMEM)";
+            case 13: return "Không có quyền ghi (EACCES)";
+            case 22: return "Tên file/tham số không hợp lệ (EINVAL)";
+            case 28: return "Thẻ nhớ SD đã đầy (ENOSPC)";
+            case 30: return "Thẻ SD đang chỉ đọc (EROFS)";
+            default: return errno > 0 ? ("Mã lỗi SD #" + errno) : "";
+        }
+    }
 
     void setSdListener(SdListener listener) { sdListener = listener; }
     JSONObject sdListing() { return sdListing; }
@@ -234,11 +259,13 @@ final class WayDialBle {
 
     boolean downloadSdShot(String name) {
         if (!canChooseView() || !NavPacket.isSafeShotName(name)) return false;
+        main.removeCallbacks(sdTimeoutTask);
         sdShotAsm.reset();
         sdDownloadingName = name;
         sdDownloadPct = 0;
         sdStatus = "Đang tải " + name + " qua BLE…";
         sendExtra(NavPacket.sdRequest(3, name));
+        main.postDelayed(sdTimeoutTask, 10000);
         if (sdListener != null) sdListener.onSdUpdate();
         return true;
     }
@@ -1435,10 +1462,12 @@ final class WayDialBle {
                 return;
             }
             int lead = value.length > 0 ? (value[0] & 255) : -1;
-            if (value.length == 2 && lead == 0x62) {
+            if (value.length >= 2 && value.length <= 3 && lead == 0x62) {
                 final int code = value[1] & 255;
+                final int errno = value.length == 3 ? (value[2] & 255) : 0;
                 main.post(() -> {
                     if (client != gatt || !isReady()) return;
+                    main.removeCallbacks(sdTimeoutTask);
                     if (code == 4) {
                         sdStatus = "✓ Đã chụp màn hình ESP32 vào thẻ SD";
                         if (sdListener != null) {
@@ -1448,9 +1477,10 @@ final class WayDialBle {
                     } else {
                         sdDownloadPct = -1;
                         sdDownloadingName = "";
+                        String detail = describeSdErrno(errno);
                         String msg = code == 1 ? "ESP32 chưa gắn thẻ nhớ SD FAT32"
-                            : code == 2 ? "Không tìm thấy hoặc không đọc được file ảnh trên SD"
-                            : "Truyền dữ liệu thẻ SD thất bại · Thử lại";
+                            : code == 2 ? ("Không đọc được ảnh trên SD" + (detail.isEmpty() ? "" : " · " + detail))
+                            : ("Ghi/truyền thẻ SD thất bại" + (detail.isEmpty() ? " · Thử lại" : " · " + detail));
                         sdStatus = msg;
                         if (sdListener != null) {
                             sdListener.onSdMessage(msg);
@@ -1485,6 +1515,7 @@ final class WayDialBle {
                 final int pct = sdShotAsm.percent();
                 main.post(() -> {
                     if (client != gatt || !isReady()) return;
+                    main.removeCallbacks(sdTimeoutTask);
                     if (done != null) {
                         String finishedName = sdDownloadingName;
                         sdDownloadPct = -1;
@@ -1497,6 +1528,7 @@ final class WayDialBle {
                     } else {
                         sdDownloadPct = pct;
                         sdStatus = "Đang tải " + sdDownloadingName + " · " + pct + "%";
+                        main.postDelayed(sdTimeoutTask, 10000);
                         if (sdListener != null) sdListener.onSdUpdate();
                     }
                 });
