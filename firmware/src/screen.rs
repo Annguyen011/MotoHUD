@@ -181,6 +181,8 @@ pub struct DisplayState {
     /// Metres ridden since the last packet at its speed, in decimetres, so the map scrolls
     /// smoothly between packets instead of jumping about once a second.
     pub travelled_dm: u16,
+    /// Built-in 3D raycaster mini-game when opened from the smartwatch menu.
+    pub doom: Option<crate::doom::Snapshot>,
 }
 
 pub fn scene_index(state: Navigation, now: u64) -> usize {

@@ -225,8 +225,9 @@ mod device {
             let spent = bluetooth::millis().saturating_sub(now);
             // A moving map already produces distinct frames. Keep idle polling
             // light and always yield after slow SPI transfers.
-            let busy=last_state.as_ref().is_some_and(|s| matches!(s.view,View::Map|View::Bike)
-                && !s.lighting && s.destination.is_none() && s.navigation.is_some());
+            let busy=last_state.as_ref().is_some_and(|s| s.doom.is_some()
+                || (matches!(s.view,View::Map|View::Bike)
+                    && !s.lighting && s.destination.is_none() && s.navigation.is_some()));
             let budget=if busy {16u64}else{25u64};
             FreeRtos::delay_ms(budget.saturating_sub(spent).max(1) as u32);
         }

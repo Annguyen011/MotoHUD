@@ -78,19 +78,29 @@ impl Portrait {
         self.scrolling=false;
         if state.destination.is_none() { self.pin_label.clear(); }
         if !state.navigation.is_some_and(|n| n.has(GUIDANCE)) { self.street_label.clear(); }
+        if let Some(game) = state.doom.as_ref().filter(|_| state.passkey.is_none() && state.update == Update::Idle && !state.lighting) {
+            crate::doom::render(&mut self.pixels, WIDTH as usize, HEIGHT as usize, game);
+            return;
+        }
         if let Some(selected)=state.faces.launcher {
             self.pixels.fill(BG);
-            self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
-            self.centered(Face::Small,"Chạm để chọn",86,55,164,MUTED);
-            for i in 0..6usize {
-                let x=3+86*(i%2);
-                let y=77+57*(i/2);
-                let on=i==selected as usize;
-                self.plate(x,y,x+80,y+51,9,if on{GREEN}else{DIAL});
-                self.centered(Face::Small,["01","02","03","04","05","06"][i],x as i32+40,y as i32+14,76,ACTIVE);
-                self.centered(Face::Small,["Bản đồ","Chỉ đường","Xe 3D","Đồng hồ","Thời tiết","Nhạc"][i],x as i32+40,y as i32+34,78,WHITE);
+            let t = crate::faces::Time::new(state.faces.now);
+            let head = if t.known { format!("{:02}:{:02} · Menu", t.hour, t.minute) } else { "Smart Menu".into() };
+            self.centered(Face::Medium, &head, 86, 22, 164, WHITE);
+            self.centered(Face::Small, "Chạm ứng dụng để mở", 86, 46, 164, MUTED);
+            let labels = ["Bản đồ", "Chỉ đường", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc", "DOOM 3D", "Độ sáng"];
+            let codes = ["01", "02", "03", "04", "05", "06", "07", "08"];
+            for i in 0..8usize {
+                let x = 4 + 84 * (i % 2);
+                let y = 68 + 46 * (i / 2);
+                let on = i < 6 && i == selected as usize;
+                let fill = if on { GREEN } else if i == 6 { color(0x8842) } else if i == 7 { color(0x7282) } else { DIAL };
+                let accent = if i == 6 { AMBER } else if i == 7 { CYAN } else { ACTIVE };
+                self.plate(x, y, x + 80, y + 41, 9, fill);
+                self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 12, 74, accent);
+                self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 28, 76, WHITE);
             }
-            self.centered(Face::Small,"Vuốt để đóng",86,282,160,CYAN);
+            self.centered(Face::Small, "Vuốt để đóng", 86, 292, 160, CYAN);
             return;
         }
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
