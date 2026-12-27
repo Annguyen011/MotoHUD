@@ -79,8 +79,8 @@ mod device {
         let mut canvas = Framebuffer::default();
         let mut portrait = Portrait::default();
         let initial = Default::default();
-        screen::paint(&mut canvas, initial, false, None);
-        portrait.compose(&canvas, &Default::default(), None, false);
+        screen::paint(&mut canvas, initial, false, None, 0);
+        portrait.compose(&canvas, &Default::default(), None, false, 0);
         display
             .set_pixels(0, 0, WIDTH - 1, HEIGHT - 1, portrait.pixels.iter().copied())
             .map_err(|err| anyhow!("LCD147 first frame: {err:?}"))?;
@@ -140,6 +140,7 @@ mod device {
         let mut last_feedback=0;
         let mut last_frame = None;
         let mut last_map_id = None;
+        let mut last_scroll_paint = 0;
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
@@ -179,8 +180,18 @@ mod device {
             let feedback=if state.passkey.is_some() || state.update!=Update::Idle {0}
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
-            if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback!=last_feedback {
+            // Long street/alert labels slide, so repaint on the scroll step while stopped or crawling,
+            // where the map is static and dirty-row diffing sends only the text rows. When moving
+            // faster the existing frame/GPS repaints already refresh the view (without re-sending
+            // the whole map every 20 ms, which would flood the LCD SPI).
+            let guiding = state.navigation.filter(|nav| nav.has(GUIDANCE));
+            let scrolling = matches!(state.view, View::Map | View::Bike | View::Turn)
+                && state.update == Update::Idle && state.passkey.is_none() && !state.lighting
+                && guiding.is_some_and(|nav| nav.speed_tenths < 300);
+            let scroll_due = scrolling && now.saturating_sub(last_scroll_paint) >= 20;
+            if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
+                last_scroll_paint=now;
                 let native = matches!(state.view, View::Map | View::Bike | View::Turn)
                     && state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
                 let scene = native && frame.is_some_and(|index| {
@@ -191,9 +202,9 @@ mod device {
                 });
                 if !scene { cached_scene = None; }
                 if !native {
-                    screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
+                    screen::paint(&mut canvas, state.clone(), scene, map.as_deref(), now);
                 }
-                portrait.compose(&canvas, &state, map.as_deref(), scene);
+                portrait.compose(&canvas, &state, map.as_deref(), scene, now);
                 portrait.touch_feedback(feedback);
                 let can_cache = native && state.view != View::Bike;
                 let dirty = if can_cache {

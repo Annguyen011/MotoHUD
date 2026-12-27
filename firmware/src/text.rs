@@ -116,9 +116,28 @@ pub fn centered(c: &mut Framebuffer, face: Face, text: &str, x: i32, y: i32, col
     draw(c, face, text, x - width(face, text) / 2, y, color);
 }
 
+/// Draws `text` sliding left inside `[left, right]` when it is wider than the window, so a
+/// long name can be read entirely instead of being cut with `…`. Short text stays centered.
+/// The scroll advances with `now_ms`: it slides, holds at the end, then restarts.
+pub fn draw_scrolled(c: &mut Framebuffer, face: Face, text: &str, left: i32, right: i32, y: i32, now_ms: u64, color: Rgb565) {
+    let tw = width(face, text);
+    let room = right - left;
+    if tw <= room {
+        draw(c, face, text, left + (room - tw) / 2, y, color);
+        return;
+    }
+    let span = tw - room;
+    // Hold ~2.4 s at the end (120 frames at 50 fps) before looping back to the start.
+    let cycle = span + 120;
+    let phase = ((now_ms / 20) as i32) % cycle;
+    let x = if phase < span { left - phase } else { left - span };
+    draw(c, face, text, x, y, color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::prelude::RgbColor;
 
     #[test]
     fn has_every_letter_and_shortens_long_names() {
@@ -133,5 +152,39 @@ mod tests {
         assert_eq!(fit(Face::Small, name, 400), name);
         let short = fit(Face::Small, name, 100);
         assert!(short.ends_with('…') && width(Face::Small, &short) <= 100 && short.len() > 10);
+    }
+
+    #[test]
+    fn scrolls_a_long_name_inside_its_window() {
+        let long = "Đại lộ Võ Nguyên Giáp kéo dài";
+        let tw = width(Face::Small, long);
+        let (left, right) = (40, 200);
+        let room = right - left;
+        assert!(tw > room, "the name must be wider than the window to scroll");
+        // The framebuffer is pre-filled with its background, so any pixel that differs is ink.
+        let bg = Framebuffer::default().pixels[0];
+        let ink = |c: &Framebuffer, x0: i32, x1: i32| {
+            (x0..x1).any(|x| (95..110).any(|y| c.pixels[(y as usize) * 240 + (x as usize)] != bg))
+        };
+        let rendered = |ms: u64| {
+            let mut canvas = Framebuffer::default();
+            draw_scrolled(&mut canvas, Face::Small, long, left, right, 100, ms, Rgb565::WHITE);
+            canvas
+        };
+        // At the start the text begins at the window's left edge.
+        let start = rendered(0);
+        assert!(ink(&start, left, left + 20), "text should begin at the left edge at t=0");
+        // Once scrolled to the end (the hold phase), the text reaches the right edge.
+        let span = tw - room;
+        let end = rendered((span as u64) * 20);
+        assert!(ink(&end, right - 20, right), "the end of the name should be visible at the right edge when held");
+        // Different times must differ, i.e. it is actually scrolling.
+        assert_ne!(start.pixels, rendered(span as u64 * 10).pixels);
+        // Short text is centered, not scrolled.
+        let mut canvas = Framebuffer::default();
+        draw_scrolled(&mut canvas, Face::Small, "Đường", left, right, 100, 0, Rgb565::WHITE);
+        let tws = width(Face::Small, "Đường");
+        let cx = left + (room - tws) / 2 + tws / 2;
+        assert!(ink(&canvas, cx - 6, cx + 6), "short text should be centered");
     }
 }

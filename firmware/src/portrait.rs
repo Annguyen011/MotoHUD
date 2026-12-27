@@ -49,9 +49,9 @@ pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Opt
     Some((first as u16, last as u16))
 }
 
-pub struct Portrait { pub pixels: Vec<Rgb565> }
+pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64 }
 impl Default for Portrait {
-    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)] } }
+    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0 } }
 }
 impl OriginDimensions for Portrait {
     fn size(&self) -> Size { Size::new(WIDTH.into(),HEIGHT.into()) }
@@ -73,7 +73,8 @@ impl Portrait {
         let style=TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Middle).build();
         let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
     }
-    pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
+    pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool, now: u64){
+        self.now = now;
         if let Some(selected)=state.faces.launcher {
             self.pixels.fill(BG);
             self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
@@ -169,7 +170,7 @@ impl Portrait {
         if !nav.has(GUIDANCE) && state.view==View::Weather {
             self.centered(Face::Medium,"Thời tiết",86,22,164,ACTIVE);
             if let Some(w)=&state.faces.weather {
-                self.centered(Face::Small,&w.place,86,50,164,WHITE);
+                self.centered_scrolled(Face::Small,&w.place,86,50,164,WHITE);
                 self.centered(Face::Medium,&format!("Mưa {}%",w.rain),86,269,164,CYAN);
             }else{
                 self.centered(Face::Small,"GPS hoặc chọn nơi",86,270,164,AMBER);
@@ -179,8 +180,8 @@ impl Portrait {
         }
         if !nav.has(GUIDANCE) && state.view==View::Music {
             if let Some(song)=&state.faces.song {
-                self.centered(Face::Medium,&song.title,86,23,164,WHITE);
-                self.centered(Face::Small,&song.artist,86,51,164,ACTIVE);
+                self.centered_scrolled(Face::Medium,&song.title,86,23,164,WHITE);
+                self.centered_scrolled(Face::Small,&song.artist,86,51,164,ACTIVE);
                 let t=state.faces.position;
                 let status=if song.playing {"Đang phát"}else{"Tạm dừng"};
                 self.centered(Face::Small,&format!("{status} · {}:{:02}",t/60,t%60),86,270,164,WHITE);
@@ -220,6 +221,22 @@ impl Portrait {
         let value=text::fit(face,value,room);
         let left=x-text::width(face,&value)/2;
         text::draw_into(&mut self.pixels, WIDTH as usize,face,&value,left,y,ink);
+    }
+
+    /// Like `centered`, but a value wider than `room` slides left instead of being cut with
+    /// `…`, so a long street or alert name can be read entirely. Advances with `self.now`.
+    fn centered_scrolled(&mut self, face: Face, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        let tw = text::width(face, value);
+        if tw <= room {
+            self.centered(face, value, x, y, room, ink);
+            return;
+        }
+        let left = x - room / 2;
+        let span = tw - room;
+        let cycle = span + 120;
+        let phase = ((self.now / 20) as i32) % cycle;
+        let px = if phase < span { left - phase } else { left - span };
+        text::draw_into(&mut self.pixels, WIDTH as usize, face, value, px, y, ink);
     }
 
     fn number(&mut self, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
@@ -280,7 +297,7 @@ impl Portrait {
                     self.number(&views::metres(nav.meters),106,37,116,WHITE);
                 }
             }
-            self.centered(Face::Small,self.street(state,nav),86,62,164,CYAN);
+            self.centered_scrolled(Face::Small,self.street(state,nav),86,62,164,CYAN);
         } else {
             self.centered(Face::Medium,if nav.has(SPEED) {"Đang di chuyển"}else{"Chờ GPS"},86,39,164,WHITE);
         }
@@ -314,7 +331,7 @@ impl Portrait {
         if let Some(distance)=alert.distance() {
             self.number(&distance,x,y,room,WHITE);
         } else {
-            self.centered(Face::Small,&alert.label,x,y,room,AMBER);
+            self.centered_scrolled(Face::Small,&alert.label,x,y,room,AMBER);
         }
     }
 
@@ -324,7 +341,7 @@ impl Portrait {
         let distance=alert.distance().unwrap_or_default();
         let room=121-text::width(Face::Small,&distance)-5;
         let name=text::fit(Face::Small,&alert.label,room.max(10));
-        self.centered(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
+        self.centered_scrolled(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
     }
 
     pub fn touch_feedback(&mut self,status:u32) {
@@ -398,7 +415,7 @@ impl Portrait {
             self.alert_icon(a,129,130,37.0);
             self.alert_distance(a,129,194,81);
             if a.distance().is_some() {
-                self.centered(Face::Small,&a.label,129,225,81,AMBER);
+                self.centered_scrolled(Face::Small,&a.label,129,225,81,AMBER);
             }
         } else if limit {
             self.limit(nav,86,130,45.0);
@@ -452,7 +469,7 @@ impl Portrait {
                 self.alert_icon(a,37,151,32.0);
                 self.plate(3,188,71,231,9,DIAL);
                 self.alert_distance(a,37,200,64);
-                if a.distance().is_some(){self.centered(Face::Small,&a.label,37,221,64,AMBER);}
+                if a.distance().is_some(){self.centered_scrolled(Face::Small,&a.label,37,221,64,AMBER);}
             }
             if nav.has(GUIDANCE) {
                 self.plate(103,43,169,128,9,GREEN);
@@ -463,7 +480,7 @@ impl Portrait {
                     self.number(&views::metres(nav.meters),136,101,60,WHITE);
                 }
                 self.plate(5,20,167,36,7,DIAL);
-                self.centered(Face::Small,self.street(state,nav),86,28,154,CYAN);
+                self.centered_scrolled(Face::Small,self.street(state,nav),86,28,154,CYAN);
             }
             self.plate(103,213,169,273,9,if nav.has(WARNING){RED}else{GREEN});
             self.speed_value(nav,136,235,260,62,WHITE);
@@ -486,7 +503,7 @@ impl Portrait {
                 }
                 if !nav.has(DEMO) {
                     self.band(0,19,BLACK);
-                    self.centered(Face::Small,self.street(state,nav),86,9,164,CYAN);
+                    self.centered_scrolled(Face::Small,self.street(state,nav),86,9,164,CYAN);
                 }
             }
             // Leave the upper part of the route clear for distant bends.
@@ -528,7 +545,7 @@ mod tests {
     #[test] fn square_fits_exactly_and_preserves_edges(){
         let mut src=Framebuffer::default();
         src.pixels.fill(Rgb565::RED); src.pixels[usize::from(SIZE).pow(2)-1]=Rgb565::BLUE;
-        let mut out=Portrait::default();out.compose(&src,&DisplayState{view:View::Clock,..Default::default()},None,false);
+        let mut out=Portrait::default();out.compose(&src,&DisplayState{view:View::Clock,..Default::default()},None,false,0);
         assert_eq!(out.pixels.len(),172*320);
         assert_eq!(out.pixels[74*172],Rgb565::RED);
         assert_eq!(out.pixels[(74+171)*172+171],Rgb565::BLUE);
@@ -600,7 +617,7 @@ mod tests {
         let mut src=Framebuffer::default();
         src.pixels.fill(Rgb565::RED);
         let mut out=Portrait::default();
-        out.compose(&src,&state,Some(&map),false);
+        out.compose(&src,&state,Some(&map),false,0);
         assert_eq!(out.pixels.len(),172*320);
         // Real native map does not copy the sentinel square framebuffer.
         assert_ne!(out.pixels[MAP_TOP*172+86],Rgb565::RED);
@@ -609,12 +626,12 @@ mod tests {
         preview(&out,"lcd147-map");
         state.view=View::Bike;
         assert!(crate::scene::Frames::default().paint(state.vehicle,3,&mut src));
-        out.compose(&src,&state,Some(&map),true);
+        out.compose(&src,&state,Some(&map),true,0);
         // The last scene scan line is copied without stretching either axis.
         assert_eq!(out.pixels[(MAP_END-1)*172],src.pixels[239*240]);
         preview(&out,"lcd147-bike");
         state.view=View::Turn;
-        out.compose(&src,&state,Some(&map),false);
+        out.compose(&src,&state,Some(&map),false,0);
         assert!(out.pixels[93*172..168*172].contains(&Rgb565::RED));
         assert_eq!(out.pixels[280*172],BLACK);
         preview(&out,"lcd147-turn");
@@ -637,10 +654,10 @@ mod tests {
         nav.pose=Some(crate::navigation::MapPose::new(9,(224.0,260.0),0.0));
         state.navigation=Some(nav);
         let mut out=Portrait::default();
-        out.compose(&Framebuffer::default(),&state,Some(&map),false);
+        out.compose(&Framebuffer::default(),&state,Some(&map),false,0);
         assert!(!out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x229f)));
         let mismatched=out.pixels.clone();
-        out.compose(&Framebuffer::default(),&state,None,false);
+        out.compose(&Framebuffer::default(),&state,None,false,0);
         assert_eq!(out.pixels,mismatched);
         preview(&out,"lcd147-no-map");
     }
@@ -650,10 +667,42 @@ mod tests {
         state.navigation=None;
         state.destination=Some(std::sync::Arc::new((1,Some(map.id()),"Hà Nội".into())));
         let mut out=Portrait::default();
-        out.compose(&Framebuffer::default(),&state,Some(&map),false);
+        out.compose(&Framebuffer::default(),&state,Some(&map),false,0);
         assert_eq!(out.pixels[140*172+86],WHITE);
         assert_eq!(out.pixels[66*172],color(map.preview_pixel(26,12)));
         preview(&out,"lcd147-pin");
+    }
+
+    #[test]
+    fn long_street_scrolls_but_short_stays_put() {
+        let rendered = |street: &str, now: u64| {
+            let nav = Navigation {
+                flags: GUIDANCE | SPEED,
+                maneuver: Maneuver::Straight,
+                meters: 500,
+                speed_tenths: 470,
+                speed_limit: 50,
+                route: crate::navigation::RouteShape::from_meters(&[(0.0, -25.0), (0.0, 130.0)]),
+                ..Default::default()
+            };
+            let state = DisplayState {
+                connected: true,
+                waydial: true,
+                navigation: Some(nav),
+                waze: Some(std::sync::Arc::new(crate::hlp::Waze {
+                    next_street: street.into(),
+                    ..Default::default()
+                })),
+                view: View::Map,
+                ..Default::default()
+            };
+            let mut out = Portrait::default();
+            out.compose(&Framebuffer::default(), &state, None, false, now);
+            out.pixels
+        };
+        let long = "Đại lộ Võ Nguyên Giáp kéo dài";
+        assert_ne!(rendered(long, 0), rendered(long, 1000), "a long street name should slide over time");
+        assert_eq!(rendered("Đường", 0), rendered("Đường", 1000), "a short street name stays put");
     }
 
     #[test] fn raw_touch_bounds_and_orientation(){

@@ -21,9 +21,9 @@ const ROUTE: Rgb565 = color(0x3e1f);
 const MIDDLE: i32 = 120;
 
 /// The map with speed and alerts, or the turn display while there is no map to show.
-pub fn paint_map(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, map: Option<&MapTexture>) {
+pub fn paint_map(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, map: Option<&MapTexture>, now: u64) {
     let Some(map) = map.filter(|map| nav.pose.is_some_and(|pose| pose.id == map.id())) else {
-        paint_turn(c, state, nav);
+        paint_turn(c, state, nav, now);
         if !state.waydial && Signs::of(state, nav).small.is_none() {
             paint_no_map(c, 221);
         }
@@ -45,7 +45,7 @@ pub fn paint_map(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, map
             card(c, (156, 121), (226, if named { 157 } else { 143 }), PANEL);
             text::centered(c, Face::Medium, &distance, 191, 132, WHITE);
             if named {
-                text::centered(c, Face::Small, &text::fit(Face::Small, &small.label, 72), 191, 148, AMBER);
+                text::draw_scrolled(c, Face::Small, &small.label, 191 - 36, 191 + 36, 148, now, AMBER);
             }
         }
         _ => {}
@@ -62,7 +62,7 @@ pub fn paint_map(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, map
         }
         if named {
             let y = if distance.is_some() { 163 } else { 145 };
-            text::centered(c, Face::Small, &text::fit(Face::Small, &ahead.label, 80), 184, y, AMBER);
+            text::draw_scrolled(c, Face::Small, &ahead.label, 184 - 40, 184 + 40, y, now, AMBER);
         }
     }
     speeding_rim(c, nav);
@@ -137,7 +137,7 @@ pub(crate) fn warn_over(c: &mut Framebuffer, state: &DisplayState) {
 }
 
 /// Turn, speed and alerts on black.
-pub fn paint_turn(c: &mut Framebuffer, state: &DisplayState, nav: Navigation) {
+pub fn paint_turn(c: &mut Framebuffer, state: &DisplayState, nav: Navigation, now: u64) {
     c.pixels.fill(BLACK);
     let waze = state.waze.as_deref();
     let Signs { main: ahead, small } = Signs::of(state, nav);
@@ -153,19 +153,18 @@ pub fn paint_turn(c: &mut Framebuffer, state: &DisplayState, nav: Navigation) {
         turn_arrow(c, turn_code(waze, nav), 0, 76.0, 36.0, 19.0);
         text::centered(c, Face::Large, &metres(nav.meters), 142, 36, WHITE);
         if let Some(street) = waze.map(|w| w.next_street.as_str()).filter(|s| !s.is_empty()) {
-            text::centered(c, Face::Small, &text::fit(Face::Small, street, 184), MIDDLE, 64, ROUTE);
+            text::draw_scrolled(c, Face::Small, street, MIDDLE - 92, MIDDLE + 92, 64, now, ROUTE);
         }
     }
     let y = if guided { 121 } else { 90 };
     let y = if small.is_some() { y - 6 } else { y };
     if let Some(next) = &small {
         if next.sign == 0 {
-            // Without a sign of its own it needs its name.
+            // Without a sign of its own it needs its name, which slides beside the icon.
             next.icon(c, 74, 214, 12.0);
             let distance = next.distance().unwrap_or_default();
-            let room = 92 - text::width(Face::Small, &distance) - 6;
-            let line = format!("{} {distance}", text::fit(Face::Small, &next.label, room));
-            text::centered(c, Face::Small, &line, 137, 214, WHITE);
+            let line = format!("{} {distance}", next.label);
+            text::draw_scrolled(c, Face::Small, &line, 93, 181, 214, now, WHITE);
         } else if guided {
             small_alert(c, next, 99, 214, 15.0, Face::Medium, 43, false);
         } else {
@@ -187,7 +186,7 @@ pub fn paint_turn(c: &mut Framebuffer, state: &DisplayState, nav: Navigation) {
             if let Some(distance) = ahead.distance() {
                 text::centered(c, Face::Large, &distance, 166, below, WHITE);
             }
-            text::centered(c, Face::Small, &text::fit(Face::Small, &ahead.label, 104), 154, below + step, AMBER);
+            text::draw_scrolled(c, Face::Small, &ahead.label, 154 - 52, 154 + 52, below + step, now, AMBER);
         }
         (None, true) => {
             limit_sign(c, 72, y + 24, nav.speed_limit, 52.0);
@@ -667,7 +666,7 @@ mod tests {
         let mut canvas = Framebuffer::default();
         assert!(crate::scene::Frames::default().paint(Default::default(), 3, &mut canvas));
         let state = DisplayState { connected: true, navigation: Some(nav), waydial: true, view: View::Bike, ..Default::default() };
-        paint(&mut canvas, state, true, Some(&map));
+        paint(&mut canvas, state, true, Some(&map), 0);
         crate::screen::write_ppm(&canvas, &format!("{}/view-bike.ppm", std::env::var("WAYDIAL_PREVIEW").unwrap()));
         let waze = |list| Waze { turn: 2, next_street: "Khuất Duy Tiến".into(), alerts: alerts(list), ..Default::default() };
         let quiet = Navigation { flags: GUIDANCE | SPEED | LIMIT, sign_type: 0, sign_meters: 0, ..nav };
@@ -686,13 +685,13 @@ mod tests {
             let mut canvas = Framebuffer::default();
             assert!(crate::scene::Frames::default().paint(vehicle, frame, &mut canvas));
             let nav = Navigation { flags: quiet.flags | over, speed_tenths: if over > 0 { 670 } else { 470 }, maneuver: [Maneuver::Straight, Maneuver::Left, Maneuver::Right, Maneuver::Roundabout][frame / 16], ..quiet };
-            paint(&mut canvas, DisplayState { connected: true, waydial: true, navigation: Some(nav), waze: Some(Arc::new(waze(list))), view: View::Bike, ..Default::default() }, true, Some(&map));
+            paint(&mut canvas, DisplayState { connected: true, waydial: true, navigation: Some(nav), waze: Some(Arc::new(waze(list))), view: View::Bike, ..Default::default() }, true, Some(&map), 0);
             crate::screen::write_ppm(&canvas, &format!("{}/view-{name}.ppm", std::env::var("WAYDIAL_PREVIEW").unwrap()));
         }
         for (name, list) in [("p-bike", &[(11, 80, 0), (2, 300, 0)][..]), ("p-bikes", &[(75, 90, 0)][..])] {
             let mut canvas = Framebuffer::default();
             assert!(crate::scene::Frames::default().paint(Default::default(), 3, &mut canvas));
-            paint(&mut canvas, DisplayState { connected: true, waydial: true, navigation: Some(quiet), waze: Some(Arc::new(waze(list))), view: View::Bike, ..Default::default() }, true, Some(&map));
+            paint(&mut canvas, DisplayState { connected: true, waydial: true, navigation: Some(quiet), waze: Some(Arc::new(waze(list))), view: View::Bike, ..Default::default() }, true, Some(&map), 0);
             crate::screen::write_ppm(&canvas, &format!("{}/view-{name}.ppm", std::env::var("WAYDIAL_PREVIEW").unwrap()));
         }
         let mut canvas = Framebuffer::default();
@@ -724,7 +723,7 @@ mod tests {
             view,
             ..Default::default()
         };
-        paint(&mut canvas, state, false, map);
+        paint(&mut canvas, state, false, map, 0);
         if let Ok(dir) = std::env::var("WAYDIAL_PREVIEW") {
             crate::screen::write_ppm(&canvas, &format!("{dir}/view-{name}.ppm"));
         }
@@ -736,12 +735,12 @@ mod tests {
         for view in [View::Map, View::Turn, View::Bike] {
             let mut canvas = Framebuffer::default();
             let state = DisplayState { connected: true, view, picked: true, ..Default::default() };
-            paint(&mut canvas, state.clone(), false, None);
+            paint(&mut canvas, state.clone(), false, None, 0);
             if let Ok(dir) = std::env::var("WAYDIAL_PREVIEW") {
                 crate::screen::write_ppm(&canvas, &format!("{dir}/view-picked{}.ppm", view as u8));
             }
             let mut plain = Framebuffer::default();
-            paint(&mut plain, DisplayState { picked: false, ..state }, false, None);
+            paint(&mut plain, DisplayState { picked: false, ..state }, false, None, 0);
             assert!(canvas.pixels != plain.pixels);
         }
     }

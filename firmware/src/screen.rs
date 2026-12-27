@@ -200,6 +200,7 @@ pub fn paint(
     state: DisplayState,
     has_scene: bool,
     map: Option<&MapTexture>,
+    now: u64,
 ) {
     let free = state.update == Update::Idle && state.passkey.is_none();
     if state.lighting && free {
@@ -207,7 +208,7 @@ pub fn paint(
         return;
     }
     let picked = (state.picked && free).then_some(state.view);
-    paint_state(canvas, state, has_scene, map);
+    paint_state(canvas, state, has_scene, map, now);
     if let Some(view) = picked {
         views::paint_name(canvas, view);
     }
@@ -218,6 +219,7 @@ fn paint_state(
     state: DisplayState,
     has_scene: bool,
     map: Option<&MapTexture>,
+    now: u64,
 ) {
     let nav = state.navigation.unwrap_or_default();
     let demo = nav.has(DEMO);
@@ -266,8 +268,8 @@ fn paint_state(
     if state.view != View::Bike {
         match state.navigation {
             None => views::paint_waiting(canvas, state.connected),
-            Some(nav) if state.view == View::Map => views::paint_map(canvas, &state, nav, map),
-            Some(nav) => views::paint_turn(canvas, &state, nav),
+            Some(nav) if state.view == View::Map => views::paint_map(canvas, &state, nav, map, now),
+            Some(nav) => views::paint_turn(canvas, &state, nav, now),
         }
         return;
     }
@@ -959,6 +961,7 @@ mod tests {
             },
             false,
             None,
+            0,
         );
         // Without scene frames: a large turn arrow on a disc, speed and warning at the bottom.
         let pixel = |x: usize, y: usize| canvas.pixels[y * usize::from(SIZE) + x];
@@ -988,6 +991,7 @@ mod tests {
             },
             true,
             None,
+            0,
         );
         let pixel = |x: usize, y: usize| canvas.pixels[y * usize::from(SIZE) + x];
         // 3D view: signs stack on the left, turn and speed sit on the right over a dark map.
@@ -1034,7 +1038,7 @@ mod preview {
         assert!(Frames::default().paint(Default::default(), scene_index(nav, 0), &mut canvas));
         paint(&mut canvas, DisplayState {
             connected: true, navigation: Some(nav), view: View::Bike, ..Default::default()
-        }, true, None);
+        }, true, None, 0);
         assert!(canvas.pixels[64 * 240 + 23].r() > 24);
         let blue = canvas.pixels[106 * 240 + 31];
         assert!(blue.b() > 16 && blue.r() < 4);
@@ -1055,7 +1059,7 @@ mod preview {
             };
             let mut canvas=Framebuffer::default();
             assert!(Frames::default().paint(Default::default(), scene_index(nav,0),&mut canvas));
-            paint(&mut canvas,DisplayState {connected:true,navigation:Some(nav),view:View::Bike,..Default::default()},true,None);
+            paint(&mut canvas,DisplayState {connected:true,navigation:Some(nav),view:View::Bike,..Default::default()},true,None,0);
             assert!(canvas.pixels[64*240+23].r() > 24 && canvas.pixels[135*240+11].r() > 24);
             assert!((175..195).any(|y|canvas.pixels[y*240+30..y*240+86].contains(&SIGN_WHITE)));
             if let Ok(dir)=std::env::var("WAYDIAL_PREVIEW") { write_ppm(&canvas,&format!("{dir}/{name}.ppm")); }
@@ -1089,7 +1093,7 @@ mod preview {
                 view: View::Bike,
                 ..Default::default()
             };
-            paint(&mut canvas, state, true, Some(&map));
+            paint(&mut canvas, state, true, Some(&map), 0);
             let name = path.file_stem().unwrap().to_string_lossy();
             write_ppm(&canvas, &format!("{dir}/map-{name}.ppm"));
         }
@@ -1159,7 +1163,7 @@ mod preview {
                 view: View::Bike,
                 ..Default::default()
             };
-            paint(&mut canvas, state, true, None);
+            paint(&mut canvas, state, true, None, 0);
             write_ppm(&canvas, &format!("{dir}/{name}.ppm"));
         }
     }
