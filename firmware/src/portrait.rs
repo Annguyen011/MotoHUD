@@ -164,11 +164,55 @@ impl Portrait {
                 let sd_line2 = format!("Ảnh nền: {} · Chụp: {}", state.sd.sd_faces_count, state.sd.shots_count);
                 self.centered(Face::Small, &sd_line2, 86, 235, 152, MUTED);
 
-                // Bottom action buttons: Back to Status | Reset Oil
-                self.card_framed(6, 260, 83, 308, 12, DIAL, RIM);
-                self.centered(Face::Small, "‹ Trạng thái", 44, 284, 72, WHITE);
+                // Bottom action buttons: System Pro | Reset Oil
+                self.card_framed(6, 260, 83, 308, 12, DIAL, CYAN);
+                self.centered(Face::Small, "Hệ thống ›", 44, 284, 72, CYAN);
                 self.card_framed(89, 260, 166, 308, 12, GREEN, ACTIVE);
                 self.centered(Face::Small, "Reset nhớt", 127, 284, 72, WHITE);
+                return;
+            }
+            if state.panel_page == 2 {
+                // Page 3: HỆ THỐNG PRO (Live FPS, Die Temp, RAM/PSRAM, Thermal Guard)
+                self.centered(Face::Small, "HỆ THỐNG · PRO", 86, 26, 164, CYAN);
+
+                // 2-column hero metrics: Live FPS + Chip Die Temperature
+                self.card_framed(6, 40, 83, 114, 14, DIAL, ACTIVE);
+                self.centered(Face::Small, "Tốc độ hình", 44, 58, 70, MUTED);
+                let fps_txt = if state.hw.fps > 0 { format!("{} FPS", state.hw.fps) } else { "60 Hz".into() };
+                self.centered(Face::Medium, &fps_txt, 44, 86, 70, ACTIVE);
+
+                let has_temp = state.hw.chip_temp_c != i8::MIN;
+                let temp_col = if !has_temp { MUTED }
+                    else if state.hw.chip_temp_c >= 75 { RED }
+                    else if state.hw.chip_temp_c >= 68 { AMBER }
+                    else { ACTIVE };
+                self.card_framed(89, 40, 166, 114, 14, DIAL, if state.hw.thermal_throttled { temp_col } else { RIM });
+                self.centered(Face::Small, "Nhiệt độ", 127, 58, 70, MUTED);
+                let temp_txt = if has_temp { format!("{}°C", state.hw.chip_temp_c) } else { "--°C".into() };
+                self.centered(Face::Medium, &temp_txt, 127, 86, 70, temp_col);
+
+                // Memory card: Internal SRAM + 8MB Octal PSRAM
+                self.card_framed(6, 122, 166, 184, 12, DIAL, RIM);
+                self.centered(Face::Small, "ESP32-S3 · 240MHz · 2 nhân", 86, 140, 154, WHITE);
+                let psram_mb_t = (u32::from(state.hw.psram_kb) * 10) / 1024;
+                let mem_txt = format!("RAM {}KB · PSRAM {}.{}MB", state.hw.internal_kb, psram_mb_t / 10, psram_mb_t % 10);
+                self.centered(Face::Small, &mem_txt, 86, 165, 154, CYAN);
+
+                // Hardware protection & DMA status card
+                self.card_framed(6, 192, 166, 250, 12, DIAL, if state.hw.thermal_throttled { AMBER } else { ACTIVE });
+                let prot = if state.hw.thermal_throttled {
+                    "⚠ Giảm sáng bảo vệ nhiệt"
+                } else {
+                    "● Bảo vệ nhiệt: An toàn"
+                };
+                self.centered(Face::Small, prot, 86, 211, 154, if state.hw.thermal_throttled { AMBER } else { ACTIVE });
+                self.centered(Face::Small, "DMA 16KB · SPI 40MHz", 86, 234, 154, MUTED);
+
+                // Bottom action buttons: Back to Status | Trip
+                self.card_framed(6, 260, 83, 308, 12, GREEN, ACTIVE);
+                self.centered(Face::Small, "‹ Trạng thái", 44, 284, 72, WHITE);
+                self.card_framed(89, 260, 166, 308, 12, DIAL, RIM);
+                self.centered(Face::Small, "Hành trình", 127, 284, 72, WHITE);
                 return;
             }
             // Page 0: TRẠNG THÁI + Quick SD actions
@@ -627,6 +671,13 @@ impl Portrait {
             self.centered(Face::Small, "DEMO · KHÔNG GPS", 86, 9, 164, AMBER);
             return;
         }
+        if state.hw.thermal_throttled {
+            let txt = if state.hw.chip_temp_c != i8::MIN {
+                format!("⚠ NÓNG {}°C · GIẢM SÁNG", state.hw.chip_temp_c)
+            } else { "⚠ BẢO VỆ NHIỆT".into() };
+            self.centered(Face::Small, &txt, 86, 9, 164, AMBER);
+            return;
+        }
         if state.rain_lock {
             let clock = crate::faces::Time::new(state.faces.now);
             let txt = if clock.known {
@@ -849,7 +900,47 @@ impl Portrait {
             self.centered(Face::Medium,"km/h",86,213,100,MUTED);
         }
         if let Some(a)=secondary {self.small_alert(a,267);}
+        self.speed_bar(nav, 296);
+        self.overspeed_pulse(nav);
         self.footer(state,nav,false,false);
+    }
+
+    /// Dynamic BMW/Ducati-style segmented speed bar (0..100 km/h) shifting emerald -> cyan -> amber -> crimson.
+    fn speed_bar(&mut self, nav: Navigation, y: usize) {
+        if !nav.has(SPEED) || y + 4 >= HEIGHT as usize { return; }
+        let kmh = ((nav.speed_tenths + 5) / 10).min(100) as usize;
+        let segments = 16usize;
+        let lit = (kmh * segments + 50) / 100;
+        let over = nav.has(WARNING);
+        let w = WIDTH as usize;
+        for i in 0..segments {
+            let x0 = 6 + i * 10;
+            let x1 = x0 + 8;
+            let ink = if i < lit {
+                if over || i >= 13 { RED }
+                else if i >= 9 { AMBER }
+                else if i >= 5 { CYAN }
+                else { ACTIVE }
+            } else {
+                DIAL
+            };
+            for row in y..y + 4 {
+                self.pixels[row * w + x0..row * w + x1].fill(ink);
+            }
+        }
+    }
+
+    /// Peripheral-vision crimson edge pulse when exceeding a known speed limit.
+    fn overspeed_pulse(&mut self, nav: Navigation) {
+        if !nav.has(WARNING) || (self.now / 260) % 2 != 0 { return; }
+        let w = WIDTH as usize;
+        for y in 20..MAP_END {
+            let row = y * w;
+            self.pixels[row] = RED;
+            self.pixels[row + 1] = RED;
+            self.pixels[row + w - 2] = RED;
+            self.pixels[row + w - 1] = RED;
+        }
     }
 
     fn native_map(&mut self,state:&DisplayState,nav:Navigation,map:Option<&MapTexture>,scene:Option<&Framebuffer>) {
@@ -954,6 +1045,8 @@ impl Portrait {
                 self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,WHITE);
             }
         }
+        self.speed_bar(nav, 297);
+        self.overspeed_pulse(nav);
         self.footer(state,nav,matching.is_some(),true);
     }
 

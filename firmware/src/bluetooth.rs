@@ -293,6 +293,7 @@ impl Link {
                 auto_bright: self.auto_bright,
                 panel_page: self.panel_page,
                 sd: Default::default(),
+                hw: Default::default(),
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
             },
             self.ota.reboot_due(now),
@@ -505,8 +506,11 @@ impl Swiper {
         let now = millis();
         if now<state.launcher_until {state.launcher_until=0;return;}
         if now<state.panel_until {
-            if matches!(swipe, Swipe::Left | Swipe::Right) {
-                state.panel_page = if state.panel_page == 0 { 1 } else { 0 };
+            if swipe == Swipe::Left {
+                state.panel_page = (state.panel_page + 1) % 3;
+                state.panel_until = now + 12000;
+            } else if swipe == Swipe::Right {
+                state.panel_page = (state.panel_page + 2) % 3;
                 state.panel_until = now + 12000;
             } else {
                 state.panel_until = 0;
@@ -551,29 +555,32 @@ impl Swiper {
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
         if free && now < state.panel_until {
-            // Interactive 2-page Status & SD Trip Dashboard
+            // Interactive 3-page Control Center: 0 = Trạng thái, 1 = Hành trình/SD, 2 = Hệ thống PRO
             if y >= 175 {
                 if state.panel_page == 0 {
                     if x < 120 {
-                        // Switch to Page 1: Hành trình & Thẻ SD
                         state.panel_page = 1;
                         state.panel_until = now + 12000;
                     } else {
-                        // Capture screenshot of underlying HUD screen to SD
                         state.panel_until = 0;
                         state.sd_action = 1;
                     }
+                } else if state.panel_page == 1 {
+                    if x < 120 {
+                        state.panel_page = 2;
+                        state.panel_until = now + 12000;
+                    } else {
+                        state.sd_action = 2;
+                        state.panel_until = now + 12000;
+                    }
                 } else if x < 120 {
-                    // Back to Page 0: Trạng thái
                     state.panel_page = 0;
                     state.panel_until = now + 12000;
                 } else {
-                    // Reset oil-change counter on SD
-                    state.sd_action = 2;
+                    state.panel_page = 1;
                     state.panel_until = now + 12000;
                 }
             } else if state.panel_page == 1 && (70..=125).contains(&y) {
-                // Tap the Trip card to reset current session trip
                 state.sd_action = 3;
                 state.panel_until = now + 12000;
             } else {

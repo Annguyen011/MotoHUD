@@ -76,6 +76,52 @@ impl TripStats {
     }
 }
 
+/// Live ESP32-S3 hardware health & performance snapshot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HwTelemetry {
+    pub fps: u8,
+    pub chip_temp_c: i8, // i8::MIN = sensor unavailable
+    pub internal_kb: u16,
+    pub psram_kb: u16,
+    pub thermal_throttled: bool,
+}
+
+/// Thermal protection hysteresis: keeps the LCD & ESP32-S3 safe in hot sunlight
+/// without flickering brightness.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ThermalGuard {
+    level: u8, // 0 = normal, 1 = warm (>= 70 C), 2 = hot (>= 78 C)
+}
+
+impl ThermalGuard {
+    /// Update thermal state from die temperature (°C) and return max safe backlight level (1..=levels).
+    pub fn update(&mut self, temp_c: i8, max_levels: u8) -> u8 {
+        if temp_c == i8::MIN {
+            return max_levels;
+        }
+        self.level = match self.level {
+            0 => {
+                if temp_c >= 78 { 2 } else if temp_c >= 70 { 1 } else { 0 }
+            }
+            1 => {
+                if temp_c >= 78 { 2 } else if temp_c <= 65 { 0 } else { 1 }
+            }
+            _ => {
+                if temp_c <= 65 { 0 } else if temp_c <= 73 { 1 } else { 2 }
+            }
+        };
+        match self.level {
+            0 => max_levels,
+            1 => 3.min(max_levels),
+            _ => 2.min(max_levels),
+        }
+    }
+
+    pub fn is_throttled(&self) -> bool {
+        self.level > 0
+    }
+}
+
 /// Snapshot passed to `DisplayState` for rendering on the 172x320 HUD.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SdHudInfo {
@@ -462,5 +508,22 @@ mod tests {
         assert!(line.starts_with("42,18:30,48,60,2,120,3450,\"Lê Lợi  Q.1"));
         assert!(line.ends_with("\"\n"));
         assert_eq!(line.matches('\n').count(), 1);
+    }
+
+    #[test]
+    fn thermal_guard_hysteresis_protects_without_flicker() {
+        let mut g = ThermalGuard::default();
+        assert_eq!(g.update(45, 5), 5);
+        assert!(!g.is_throttled());
+        // Cross 70 C -> warm cap (3)
+        assert_eq!(g.update(71, 5), 3);
+        assert!(g.is_throttled());
+        // Slight drop to 68 C stays capped (hysteresis)
+        assert_eq!(g.update(68, 5), 3);
+        // Cross 78 C -> hot cap (2)
+        assert_eq!(g.update(79, 5), 2);
+        // Cool to 64 C -> restores full brightness (5)
+        assert_eq!(g.update(64, 5), 5);
+        assert!(!g.is_throttled());
     }
 }

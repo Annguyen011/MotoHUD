@@ -377,3 +377,9 @@ Rebuild before upload. The earlier 0.5.0 ELF can still exist after a failed buil
 - Host-tested (`cargo test`, 71 passed) and cross-compiled (`esp-build`, 77.00% of 4 MiB OTA slot), not yet physically verified with a live FAT32 MicroSD card on the board.
 - Uses verified LCD147 SDMMC slot 1 pins (`CLK=16, CMD=15, D0=17, D1=18, D2=13, D3=14`) with 4-bit → 1-bit fallback and `CONFIG_FATFS_LFN_HEAP=y`. Never auto-formats the card; requires a FAT32 partition.
 - Bench check after flashing: insert a FAT32 card, swipe down to open Status → tap `Hành trình ›` to confirm capacity (`SD XXGB`), test `Chụp SD` and verify `/sdcard/motohud/shots/shot_0001.bmp`, and drop a 24-bit `.bmp` into `/sdcard/motohud/faces/` to test clock wallpaper cycling.
+
+### LCD147 Dual-Core SPI DMA pipeline, die temp sensor & thermal guard
+
+- Host-tested (`cargo test`, 72 passed) and cross-compiled (`esp-build`, 77.59% of 4 MiB OTA slot), not yet physically verified on the board.
+- Keeps SPI2 safely at 40 MHz (`Dma::Auto(16384)`) with a dedicated `lcd-dma` flush thread and ping-pong framebuffer so rendering and SPI TX overlap without overclocking the JD9853 panel.
+- Bench check after flashing: swipe down → navigate to Page 3 (`HỆ THỐNG · PRO`) to confirm live FPS, die temperature (°C), RAM/PSRAM readout, and smooth PWM backlight fading.

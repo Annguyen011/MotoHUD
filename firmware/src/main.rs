@@ -29,23 +29,66 @@ mod device {
         options::{ColorInversion, ColorOrder, Orientation},
         Builder,
     };
-    use std::sync::{Arc, Mutex};
+    use embedded_graphics::pixelcolor::Rgb565;
+    use std::sync::{mpsc, Arc, Mutex};
     use waydial_firmware::{
         light,
-        navigation::{Maneuver, CAMERA, GUIDANCE, HAZARD, LIMIT, SPEED},
+        navigation::{Maneuver, CAMERA, GUIDANCE, HAZARD, LIMIT, SPEED, WARNING},
         scene,
         settings::View,
         screen::{self, Framebuffer, Update},
         portrait::{self, Portrait, WIDTH, HEIGHT},
         touch::Swipes,
+        trip::{HwTelemetry, ThermalGuard},
     };
 
     // Waveshare-compatible ESP32-S3-Touch-LCD-1.47 (JD9853/AXS5106L).
     const TOUCH: u8 = 0x63;
     use std::sync::atomic::{AtomicU32, Ordering};
-    // One-way feedback from the touch task. Never block the LCD on I2C.
+    // One-way feedback from the touch and DMA tasks. Never block the LCD on I2C.
     static TOUCH_EVENTS: AtomicU32 = AtomicU32::new(0);
     static TOUCH_FAULT: AtomicU32 = AtomicU32::new(0);
+    static DMA_FRAMES: AtomicU32 = AtomicU32::new(0);
+    static DMA_ROWS: AtomicU32 = AtomicU32::new(0);
+    static DMA_SPI_MS: AtomicU32 = AtomicU32::new(0);
+
+    struct FrameJob {
+        first: u16,
+        last: u16,
+        pixels: Vec<Rgb565>,
+    }
+
+    fn init_temp_sensor() -> sys::temperature_sensor_handle_t {
+        let mut handle: sys::temperature_sensor_handle_t = core::ptr::null_mut();
+        let cfg = sys::temperature_sensor_config_t {
+            range_min: -10,
+            range_max: 80,
+            ..Default::default()
+        };
+        unsafe {
+            if sys::temperature_sensor_install(&cfg, &mut handle) == sys::ESP_OK
+                && sys::temperature_sensor_enable(handle) == sys::ESP_OK
+            {
+                handle
+            } else {
+                core::ptr::null_mut()
+            }
+        }
+    }
+
+    fn read_temp_c(handle: sys::temperature_sensor_handle_t) -> i8 {
+        if handle.is_null() {
+            return i8::MIN;
+        }
+        let mut c = 0.0f32;
+        if unsafe { sys::temperature_sensor_get_celsius(handle, &mut c) } == sys::ESP_OK
+            && c.is_finite()
+        {
+            c.round().clamp(-40.0, 125.0) as i8
+        } else {
+            i8::MIN
+        }
+    }
 
     pub fn run() -> Result<()> {
         sys::link_patches();
@@ -63,11 +106,12 @@ mod device {
             pins.gpio39,
             None::<AnyIOPin<'_>>,
             Some(pins.gpio21),
-            &config::DriverConfig::new().dma(Dma::Auto(8192)),
+            &config::DriverConfig::new().dma(Dma::Auto(16384)),
             &config::Config::new().baudrate(40.MHz().into()).data_mode(config::MODE_3),
         )?;
-        let mut spi_buffer = vec![0u8; 8192];
-        let bus = SpiInterface::new(spi, PinDriver::output(pins.gpio45)?, &mut spi_buffer);
+        // Static 16 KB DMA staging buffer owned for the lifetime of the LCD task.
+        let spi_buffer: &'static mut [u8] = Box::leak(vec![0u8; 16384].into_boxed_slice());
+        let bus = SpiInterface::new(spi, PinDriver::output(pins.gpio45)?, spi_buffer);
         // Existing LCD147 port: panel window 172x320 in 240x320 GRAM, X offset 34,
         // portrait rotation 4 (vertical mirror), RGB, normal inversion.
         let mut display = Builder::new(ST7789, bus)
@@ -87,9 +131,51 @@ mod device {
         display
             .set_pixels(0, 0, WIDTH - 1, HEIGHT - 1, portrait.pixels.iter().copied())
             .map_err(|err| anyhow!("LCD147 first frame: {err:?}"))?;
-        log::info!("LCD147 portrait {}x{} initialized", WIDTH, HEIGHT);
-        let mut lit = bluetooth::stored_light();
-        backlight.set_duty(light::duty(lit, backlight.get_max_duty()))?;
+        log::info!("LCD147 portrait {}x{} initialized (16KB DMA dual-core pipeline)", WIDTH, HEIGHT);
+
+        // Spawn dedicated SPI DMA flush thread so frame N+1 renders in parallel with SPI TX of frame N.
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<FrameJob>(1);
+        let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<Rgb565>>(1);
+        let mut spare_buf = vec![Rgb565::new(0, 0, 0); portrait.pixels.len()];
+        let mut dma_in_flight = false;
+        std::thread::Builder::new()
+            .name("lcd-dma".into())
+            .stack_size(6144)
+            .spawn(move || {
+                for job in frame_rx {
+                    let t0 = bluetooth::millis();
+                    let start = job.first as usize * WIDTH as usize;
+                    let end = (job.last as usize + 1) as usize * WIDTH as usize;
+                    if let Err(err) = display.set_pixels(
+                        0,
+                        job.first,
+                        WIDTH - 1,
+                        job.last,
+                        job.pixels[start..end].iter().copied(),
+                    ) {
+                        log::warn!("LCD147 SPI flush error: {err:?}");
+                    }
+                    let dt = bluetooth::millis().saturating_sub(t0) as u32;
+                    DMA_SPI_MS.fetch_add(dt, Ordering::Relaxed);
+                    DMA_FRAMES.fetch_add(1, Ordering::Relaxed);
+                    DMA_ROWS.fetch_add(u32::from(job.last - job.first + 1), Ordering::Relaxed);
+                    let _ = recycle_tx.send(job.pixels);
+                }
+            })?;
+
+        let max_duty = backlight.get_max_duty();
+        let mut target_duty = light::duty(bluetooth::stored_light(), max_duty);
+        let mut current_duty = target_duty;
+        backlight.set_duty(current_duty)?;
+
+        let temp_sensor = init_temp_sensor();
+        let mut thermal = ThermalGuard::default();
+        let mut hw_info = HwTelemetry {
+            chip_temp_c: read_temp_c(temp_sensor),
+            ..Default::default()
+        };
+        let mut thermal_cap = thermal.update(hw_info.chip_temp_c, light::LEVELS);
+        hw_info.thermal_throttled = thermal.is_throttled();
 
         let link = Arc::new(Mutex::new(Link::default()));
         let swiper = bluetooth::start(Arc::clone(&link))?;
@@ -140,12 +226,11 @@ mod device {
             }
         }
         let mut heartbeat_at=bluetooth::millis();
+        let mut hw_sample_at = heartbeat_at;
         let mut cached_scene = None;
         let mut cache_valid = false;
-        let mut sent = 0u64;
-        let mut rows = 0u64;
         let mut render_ms = 0u64;
-        let mut spi_ms = 0u64;
+        let mut fps_frames = 0u32;
         let mut last_state = None;
         let mut seen=0;
         let mut feedback_until=0;
@@ -158,15 +243,36 @@ mod device {
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
+            if now.saturating_sub(hw_sample_at) >= 2000 {
+                let dt = now.saturating_sub(hw_sample_at).max(1);
+                hw_sample_at = now;
+                let done = DMA_FRAMES.load(Ordering::Relaxed);
+                let delta_f = done.wrapping_sub(fps_frames);
+                fps_frames = done;
+                let fps = ((u64::from(delta_f) * 1000) / dt).min(99) as u8;
+                let internal = unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) };
+                let psram = unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) };
+                let temp_c = read_temp_c(temp_sensor);
+                thermal_cap = thermal.update(temp_c, light::LEVELS);
+                hw_info = HwTelemetry {
+                    fps,
+                    chip_temp_c: temp_c,
+                    internal_kb: (internal / 1024).min(u16::MAX as usize) as u16,
+                    psram_kb: (psram / 1024).min(u16::MAX as usize) as u16,
+                    thermal_throttled: thermal.is_throttled(),
+                };
+            }
             if now.saturating_sub(heartbeat_at) >= 5000 {
                 let elapsed = now.saturating_sub(heartbeat_at);
                 heartbeat_at=now;
-                let internal=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) };
-                let psram=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) };
+                let sent = DMA_FRAMES.swap(0, Ordering::Relaxed);
+                fps_frames = 0;
+                let rows = DMA_ROWS.swap(0, Ordering::Relaxed);
+                let spi_ms = DMA_SPI_MS.swap(0, Ordering::Relaxed);
                 let sd_info = sd.info();
-                log::info!("LCD147 alive internal={} psram={} sd={}mb odo={}m sent={} window_ms={} rows={} render_ms={} spi_ms={}",
-                    internal,psram,sd_info.sd_total_mb,sd_info.odometer_m,sent,elapsed,rows,render_ms,spi_ms);
-                sent=0; rows=0; render_ms=0; spi_ms=0;
+                log::info!("LCD147 alive internal={}k psram={}k temp={}C fps={} sd={}mb odo={}m sent={} window_ms={} rows={} render_ms={} spi_ms={}",
+                    hw_info.internal_kb,hw_info.psram_kb,hw_info.chip_temp_c,hw_info.fps,sd_info.sd_total_mb,sd_info.odometer_m,sent,elapsed,rows,render_ms,spi_ms);
+                render_ms=0;
             }
             let sd_info = sd.info();
             let (mut state, reboot, map, sd_action) = {
@@ -177,6 +283,17 @@ mod device {
                 (st, rb, mp, action)
             };
             state.sd = sd_info;
+            state.hw = if state.faces.panel && state.panel_page == 2 {
+                hw_info
+            } else if hw_info.thermal_throttled {
+                HwTelemetry {
+                    chip_temp_c: hw_info.chip_temp_c,
+                    thermal_throttled: true,
+                    ..Default::default()
+                }
+            } else {
+                HwTelemetry::default()
+            };
             match sd_action {
                 1 => pending_shot = true,
                 2 => sd.send(SdCmd::ResetOil),
@@ -220,9 +337,18 @@ mod device {
             if reboot {
                 unsafe { sys::esp_restart() };
             }
-            if state.light != lit {
-                lit = state.light;
-                backlight.set_duty(light::duty(lit, backlight.get_max_duty()))?;
+            // Thermal-protected smooth PWM backlight ramp (~200 ms OLED-style fade).
+            let safe_light = state.light.min(thermal_cap);
+            target_duty = light::duty(safe_light, max_duty);
+            if current_duty != target_duty {
+                let diff = target_duty.abs_diff(current_duty);
+                let step = (diff / 4).max(1);
+                if current_duty < target_duty {
+                    current_duty = (current_duty + step).min(target_duty);
+                } else {
+                    current_duty = current_duty.saturating_sub(step).max(target_duty);
+                }
+                backlight.set_duty(current_duty)?;
             }
             let frame = state
                 .navigation
@@ -240,8 +366,10 @@ mod device {
             let feedback=if state.passkey.is_some() || state.update!=Update::Idle {0}
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
-            // Only schedule animation when the last frame actually had overflowing text.
-            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 20;
+            // Only schedule animation when text is scrolling or overspeed edge pulse is active.
+            let pulse_due = state.navigation.is_some_and(|n| n.has(WARNING))
+                && now.saturating_sub(last_scroll_paint) >= 130;
+            let scroll_due = (portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 18) || pulse_due;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
@@ -285,25 +413,31 @@ mod device {
                 let rendered = bluetooth::millis();
                 render_ms += rendered.saturating_sub(now);
                 if let Some((first,last)) = dirty {
-                    let start = first as usize * WIDTH as usize;
-                    let end = (last as usize + 1) * WIDTH as usize;
-                    display.set_pixels(0, first, WIDTH - 1, last, portrait.pixels[start..end].iter().copied())
-                        .map_err(|err| anyhow!("LCD147 frame: {err:?}"))?;
-                    spi_ms += bluetooth::millis().saturating_sub(rendered);
-                    sent += 1;
-                    rows += u64::from(last-first+1);
+                    // Wait for previous DMA buffer to recycle ONLY right before handing off the new frame!
+                    if dma_in_flight {
+                        if let Ok(recycled) = recycle_rx.recv() {
+                            spare_buf = recycled;
+                        }
+                        dma_in_flight = false;
+                    }
+                    let send_pixels = std::mem::replace(&mut portrait.pixels, spare_buf);
+                    spare_buf = Vec::new();
+                    if frame_tx.send(FrameJob { first, last, pixels: send_pixels }).is_ok() {
+                        dma_in_flight = true;
+                    } else {
+                        spare_buf = vec![Rgb565::new(0, 0, 0); portrait.pixels.len()];
+                    }
                 }
                 last_state = Some(state);
                 last_frame = frame;
                 last_map_id = map_id;
             }
-            // Include drawing and transfer in the budget. Always yield to BLE.
+            // Always yield at least 1 FreeRTOS tick so NimBLE, Touch I2C, and SD never starve.
             let spent = bluetooth::millis().saturating_sub(now);
-            // A moving map already produces distinct frames. Keep idle polling
-            // light and always yield after slow SPI transfers.
-            let busy=last_state.as_ref().is_some_and(|s| matches!(s.view,View::Map|View::Bike)
+            let busy = last_state.as_ref().is_some_and(|s| matches!(s.view, View::Map | View::Bike)
                 && !s.lighting && s.destination.is_none() && s.navigation.is_some());
-            let budget=if busy {16u64}else{25u64};
+            let fading = current_duty != target_duty;
+            let budget = if busy { 12u64 } else if fading { 16u64 } else { 24u64 };
             FreeRtos::delay_ms(budget.saturating_sub(spent).max(1) as u32);
         }
     }

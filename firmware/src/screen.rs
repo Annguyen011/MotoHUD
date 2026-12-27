@@ -181,10 +181,12 @@ pub struct DisplayState {
     /// Touch locked against raindrop ghost touches, and day/night auto-brightness enabled.
     pub rain_lock: bool,
     pub auto_bright: bool,
-    /// Status panel page: 0 = Status/Quick actions, 1 = Trip computer & SD card stats.
+    /// Status panel page: 0 = Status/Quick actions, 1 = Trip computer & SD card stats, 2 = Hardware Pro telemetry.
     pub panel_page: u8,
     /// Persistent SD card & trip computer snapshot.
     pub sd: crate::trip::SdHudInfo,
+    /// Live ESP32-S3 hardware health & performance snapshot.
+    pub hw: crate::trip::HwTelemetry,
     /// Metres ridden since the last packet at its speed, in decimetres, so the map scrolls
     /// smoothly between packets instead of jumping about once a second.
     pub travelled_dm: u16,
@@ -684,21 +686,23 @@ fn draw_ground(
     let mut buffer = [0u16; SIZE as usize];
     let row = &mut buffer[..width];
     let heading = pose.heading().sin_cos();
+    let rise = (camera.rider_y as f32 - camera.horizon) * camera.depth;
+    let inv_focal = 1.0 / camera.focal;
+    let inv_fade = 32.0 / camera.fade;
     for y in 0..camera.bottom {
-        let rise = (camera.rider_y as f32 - camera.horizon) * camera.depth;
-        let z_at = |y: f32| rise / (y - camera.horizon);
-        let z = z_at(y as f32 + 0.5);
-        let alpha = ((y as f32 + 14.0) / camera.fade).clamp(0.0, 1.0) * 32.0;
+        let yf = y as f32;
+        let z = rise / (yf + 0.5 - camera.horizon);
+        let z_next = rise / (yf + 1.5 - camera.horizon);
+        let alpha = ((yf + 14.0) * inv_fade).clamp(0.0, 32.0);
         let pixels = &mut pixels[y as usize * width..(y as usize + 1) * width];
         for (raw, pixel) in row.iter_mut().zip(pixels.iter()) {
             *raw = pixel.into_storage();
         }
-        let depth_step = z - z_at(y as f32 + 1.5);
         map.row(
             pose, heading,
             z - camera.depth + travelled,
-            z / camera.focal,
-            depth_step,
+            z * inv_focal,
+            z - z_next,
             alpha as u32,
             far,
             row,
