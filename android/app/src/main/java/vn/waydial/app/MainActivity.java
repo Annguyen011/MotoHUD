@@ -45,8 +45,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private Button driveButton, awakeChip, quickEspFab, voiceMuteBtn, bannerCockpitBtn;
     private LinearLayout readyStrip, recentStrip, topOverlay, turnBanner, speedFab;
     private LinearLayout simTopBar, simPad;
-    private TextView simBarStatus, simSpeedVal;
-    private Button simCancelRouteBtn, demoSimBtn;
+    private android.widget.HorizontalScrollView simToolsScroll;
+    private TextView simBarStatus, simSpeedVal, simLimitSign, simAlertPill;
+    private Button simCancelRouteBtn, demoSimBtn, simLimitBtn, simCamBtn, simHazardBtn, simVoiceBtn;
+    private int lastSimAlertKey = -1;
     private boolean simSteerL, simSteerR, simGas, simBrake;
     private android.widget.HorizontalScrollView recentStripScroll;
     private String lastRecentKey = "", lastHomeRecentKey = "", lastUpcomingKey = "", lastDevicesKey = "";
@@ -794,6 +796,56 @@ public final class MainActivity extends Activity implements NavigationService.Li
         simTopBar.addView(simExitBtn, seLp);
         show(simTopBar, false);
         topOverlay.addView(simTopBar, stbLp);
+
+        // Scrollable 1-tap Game Mode test toolbar: Quick Route, Speed Limit, Camera, Hazard, ESP32 Views, TTS!
+        simToolsScroll = new android.widget.HorizontalScrollView(this);
+        simToolsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout simTools = new LinearLayout(this);
+        simTools.setGravity(Gravity.CENTER_VERTICAL);
+        simTools.setPadding(dp(2), dp(6), dp(2), dp(2));
+        Button simQuickRouteBtn = simToolChip("🧭 Tuyến nhanh", true, v -> {
+            if (service != null) service.startSimQuickRoute();
+        });
+        simLimitBtn = simToolChip("🛑 Biển 50", false, v -> {
+            if (service != null) service.cycleSimSpeedLimit();
+        });
+        simCamBtn = simToolChip("📷 Camera", false, v -> {
+            if (service != null) service.triggerSimCamera();
+        });
+        simHazardBtn = simToolChip("⚠ Nguy hiểm", false, v -> {
+            if (service != null) service.triggerSimHazard();
+        });
+        Button simViewMap = simToolChip("🗺 Map", false, v -> {
+            if (service != null) service.bluetooth.chooseView(0);
+        });
+        Button simViewTurn = simToolChip("↱ Rẽ", false, v -> {
+            if (service != null) service.bluetooth.chooseView(1);
+        });
+        Button simViewBike = simToolChip("🏍 Xe 3D", false, v -> {
+            if (service != null) service.bluetooth.chooseView(2);
+        });
+        simVoiceBtn = simToolChip("🔊 TTS", false, v -> {
+            if (service != null) service.setVoiceEnabled(!service.voiceEnabled());
+        });
+        Button[] toolBtns = {simQuickRouteBtn, simLimitBtn, simCamBtn, simHazardBtn, simViewMap, simViewTurn, simViewBike, simVoiceBtn};
+        for (int i = 0; i < toolBtns.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+            if (i > 0) lp.leftMargin = dp(6);
+            simTools.addView(toolBtns[i], lp);
+        }
+        simToolsScroll.addView(simTools);
+        show(simToolsScroll, false);
+        topOverlay.addView(simToolsScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        // Live countdown alert / overspeed pill in Game Mode
+        simAlertPill = text("", 13, Color.WHITE, true);
+        simAlertPill.setGravity(Gravity.CENTER);
+        simAlertPill.setPadding(dp(12), dp(7), dp(12), dp(7));
+        simAlertPill.setElevation(dp(8));
+        LinearLayout.LayoutParams sapLp = new LinearLayout.LayoutParams(-1, -2);
+        sapLp.topMargin = dp(6);
+        show(simAlertPill, false);
+        topOverlay.addView(simAlertPill, sapLp);
 
         home.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
@@ -1677,6 +1729,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
         if (service != null) service.setSimControls(simSteerL, simSteerR, simGas, simBrake);
     }
 
+    private Button simToolChip(String label, boolean highlight, View.OnClickListener click) {
+        Button b = button(label, highlight, click);
+        b.setBackground(highlight
+            ? shape(TEAL_BTN, 18)
+            : shapeBorder(darkMode ? 0xee15171a : 0xf7ffffff, borderInk(), 18));
+        b.setTextColor(highlight ? Color.WHITE : INK);
+        b.setTextSize(12);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setSingleLine();
+        b.setMinHeight(0);
+        b.setPadding(dp(11), 0, dp(11), 0);
+        b.setElevation(dp(5));
+        return b;
+    }
+
     private LinearLayout buildSimPad() {
         LinearLayout pad = new LinearLayout(this);
         pad.setGravity(Gravity.BOTTOM);
@@ -1701,23 +1768,38 @@ public final class MainActivity extends Activity implements NavigationService.Li
         steerRow.addView(btnRight, rLp);
         pad.addView(steerRow, new LinearLayout.LayoutParams(-2, -2));
 
-        // Center live speed + quick cruise / cancel route
+        // Center live speed + red-ring speed limit badge + quick cruise / cancel route
         LinearLayout midCol = column();
         midCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout speedRow = new LinearLayout(this);
+        speedRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout speedBox = column();
         speedBox.setGravity(Gravity.CENTER);
         speedBox.setBackground(shapeBorder(0xeb101418, borderInk(), 18));
-        speedBox.setPadding(dp(12), dp(6), dp(12), dp(6));
-        simSpeedVal = text("0", 24, GOOD, true);
+        speedBox.setPadding(dp(11), dp(5), dp(11), dp(5));
+        simSpeedVal = text("0", 23, GOOD, true);
         simSpeedVal.setGravity(Gravity.CENTER);
         speedBox.addView(simSpeedVal);
-        TextView unit = text("km/h · chạm 40", 9, MUTED, true);
+        TextView unit = text("km/h · chạm 45", 9, MUTED, true);
         unit.setGravity(Gravity.CENTER);
         speedBox.addView(unit);
         speedBox.setOnClickListener(v -> {
-            if (service != null) service.setSimSpeedKmh(service.simSpeedKmh() >= 35 ? 0 : 40);
+            if (service != null) service.setSimSpeedKmh(service.simSpeedKmh() >= 40 ? 0 : 45);
         });
-        midCol.addView(speedBox, new LinearLayout.LayoutParams(-2, -2));
+        speedRow.addView(speedBox, new LinearLayout.LayoutParams(-2, -2));
+
+        simLimitSign = text("50", 14, 0xff111418, true);
+        simLimitSign.setGravity(Gravity.CENTER);
+        GradientDrawable signBg = shape(Color.WHITE, 21);
+        signBg.setStroke(dp(4), STOP_RED);
+        simLimitSign.setBackground(signBg);
+        simLimitSign.setOnClickListener(v -> {
+            if (service != null) service.cycleSimSpeedLimit();
+        });
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        slLp.leftMargin = dp(8);
+        speedRow.addView(simLimitSign, slLp);
+        midCol.addView(speedRow, new LinearLayout.LayoutParams(-2, -2));
 
         simCancelRouteBtn = button("Hủy tuyến", false, v -> {
             if (service != null) service.cancelDrive();
@@ -2435,11 +2517,47 @@ public final class MainActivity extends Activity implements NavigationService.Li
             || !batteryIgnored);
         show(topOverlay, showChrome || guidingNow || demo || sim);
         show(simTopBar, sim);
+        show(simToolsScroll, sim && !service.inspecting);
         show(simPad, showSimPad);
         if (sim) {
+            int sKmh = service.simSpeedKmh();
+            int sLim = service.simSpeedLimitKmh();
+            int camM = service.simCameraMeters();
+            int hazM = service.simHazardMeters();
+            boolean over = service.simOverspeed();
             setTextIf(simBarStatus, "🎮 LÁI THỬ · " + service.simCompass() + (ready ? " · ESP32" : ""));
-            setTextIf(simSpeedVal, String.valueOf(service.simSpeedKmh()));
+            setTextIf(simSpeedVal, String.valueOf(sKmh));
+            setColorIf(simSpeedVal, over ? STOP_RED : GOOD);
+            show(simLimitSign, sLim > 0);
+            if (sLim > 0) setTextIf(simLimitSign, String.valueOf(sLim));
+            setTextIf(simLimitBtn, sLim > 0 ? ("🛑 Biển " + sLim) : "🛑 Biển: Tắt");
+            setTextIf(simCamBtn, camM > 0 ? ("📷 " + camM + "m") : "📷 Camera");
+            setTextIf(simHazardBtn, hazM > 0 ? ("⚠ " + hazM + "m") : "⚠ Nguy hiểm");
+            setTextIf(simVoiceBtn, service.voiceEnabled() ? "🔊 TTS" : "🔇 TTS");
             show(simCancelRouteBtn, service.navigating);
+
+            boolean hasAlert = over || camM > 0 || hazM > 0;
+            show(simAlertPill, hasAlert && !service.inspecting);
+            if (hasAlert && !service.inspecting) {
+                StringBuilder sb = new StringBuilder();
+                if (over) sb.append("🛑 VƯỢT TỐC ").append(sKmh).append("/").append(sLim).append(" km/h!");
+                if (camM > 0) {
+                    if (sb.length() > 0) sb.append("  ·  ");
+                    sb.append("📷 Camera ").append(camM).append(" m");
+                }
+                if (hazM > 0) {
+                    if (sb.length() > 0) sb.append("  ·  ");
+                    sb.append("⚠ Nguy hiểm ").append(hazM).append(" m");
+                }
+                setTextIf(simAlertPill, sb.toString());
+                int aKey = over ? 2 : 1;
+                if (aKey != lastSimAlertKey) {
+                    lastSimAlertKey = aKey;
+                    simAlertPill.setBackground(shape(over ? STOP_RED : 0xffb45309, 14));
+                }
+            }
+        } else {
+            show(simAlertPill, false);
         }
         show(mapTools, showChrome);
         show(navigation, (!showSimPad && selectedPlace) || demo || (showChrome && urgentAlert));
@@ -2562,17 +2680,24 @@ public final class MainActivity extends Activity implements NavigationService.Li
         String[] turns = {"↑  Đi thẳng", "↰  Rẽ trái", "↱  Rẽ phải", "Vòng xuyến", "Đến đích", "Quay đầu", "Quay phải"};
         int turn = Math.max(0, Math.min(6, service.previewTurn()));
         String turnLine = turn == 4 ? "Cuối tuyến" : turns[turn] + (turn == 4 ? "" : service.previewMeters() == 0 && turn != 0 ? " ngay" : " · " + PlaceSearch.distanceLabel(service.previewMeters()));
-        show(turnBanner, guidingNow || demo);
-        if (guidingNow || demo) {
-            setTextIf(bannerMain, turnLine);
-            String streetSub = demo ? "Tuyến mô phỏng ESP32-S3"
-                : !service.previewStreet().isEmpty() ? service.previewStreet()
-                : service.destination != null ? service.destination.label : service.previewArea();
-            setTextIf(bannerSub, streetSub);
+        boolean showTurnBanner = guidingNow || demo || (sim && service.navigating);
+        show(turnBanner, showTurnBanner);
+        if (showTurnBanner) {
+            if (!guidingNow && !demo && sim) {
+                setTextIf(bannerMain, service.isRouting() ? "🧭 Đang vẽ tuyến mới…" : "🧭 Đang bám tuyến…");
+                setTextIf(bannerSub, service.routeStatus.isEmpty() ? "Tiếp tục lái xe để cập nhật" : service.routeStatus);
+                show(bannerNext, false);
+            } else {
+                setTextIf(bannerMain, turnLine);
+                String streetSub = demo ? "Tuyến mô phỏng ESP32-S3"
+                    : !service.previewStreet().isEmpty() ? service.previewStreet()
+                    : service.destination != null ? service.destination.label : service.previewArea();
+                setTextIf(bannerSub, streetSub);
+                show(bannerNext, !service.nextHint.isEmpty());
+                if (!service.nextHint.isEmpty()) setTextIf(bannerNext, service.nextHint);
+            }
             setTextIf(voiceMuteBtn, service.voiceEnabled() ? "🔊" : "🔇");
             show(voiceMuteBtn, !demo);
-            show(bannerNext, !service.nextHint.isEmpty());
-            if (!service.nextHint.isEmpty()) setTextIf(bannerNext, service.nextHint);
         }
         setTextIf(navTitle, guidingNow ? turnLine
             : service.hasFix() ? "Đang theo dõi GPS"

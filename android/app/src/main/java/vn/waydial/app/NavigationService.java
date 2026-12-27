@@ -100,6 +100,7 @@ public final class NavigationService extends Service implements LocationListener
     private boolean previewActive;
     private DemoRide demo;
     private SimDrive sim;
+    private long lastSimOverspeedVoiceAt;
     boolean demoLoop = true, demoVoice = false;
     int demoSpeedKmh = 32, demoAlertMode = DemoRide.ALERT_AUTO, demoTurnOverride = -1;
     private int demoShowcaseStep = -1;
@@ -690,8 +691,12 @@ public final class NavigationService extends Service implements LocationListener
         if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
             boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
+            int simLimit = sim != null ? sim.speedLimitKmh : 0;
+            int simAlerts = sim != null ? sim.roadAlerts() : 0;
+            int simSignType = sim != null ? sim.signType() : 0;
+            int simSignMeters = sim != null ? sim.signMeters() : 0;
             bluetooth.publish(sim != null, previewGuidance, previewGuidance?previewTurn:0, previewGuidance?previewMeters:0,
-                repeat?-1:speed, 0, 0, previewShape, hasCoarseFix()?place:null, 0, 0);
+                repeat?-1:speed, simLimit, simAlerts, previewShape, hasCoarseFix()?place:null, simSignType, simSignMeters);
             publishedFix=previewGuidance && fix!=null?fix.time:-1;
             publishedAt=now;sentTurn=previewTurn;
         }
@@ -750,6 +755,10 @@ public final class NavigationService extends Service implements LocationListener
     boolean simActive() { return sim != null; }
     String simCompass() { return sim == null ? "" : sim.compassLabel(); }
     int simSpeedKmh() { return sim == null ? 0 : sim.speedKmh(); }
+    int simSpeedLimitKmh() { return sim == null ? 0 : sim.speedLimitKmh; }
+    int simCameraMeters() { return sim == null ? 0 : (int) Math.ceil(sim.cameraMeters); }
+    int simHazardMeters() { return sim == null ? 0 : (int) Math.ceil(sim.hazardMeters); }
+    boolean simOverspeed() { return sim != null && sim.isOverspeed(); }
 
     void startSim() {
         if ("updating".equals(screen.optString("state"))) return;
@@ -760,6 +769,7 @@ public final class NavigationService extends Service implements LocationListener
         double startLat = origin != null ? origin.lat : Campus.LAT[0];
         double startLon = origin != null ? origin.lon : Campus.LON[0];
         sim = new SimDrive(startLat, startLon, 0.0, now);
+        lastSimOverspeedVoiceAt = 0;
         fix = sim.toFix(now);
         previewFrame = sim.toFrame();
         previewSpeed = 0;
@@ -791,6 +801,54 @@ public final class NavigationService extends Service implements LocationListener
             sim.setSpeedKmh(kmh);
             changed();
         }
+    }
+
+    void cycleSimSpeedLimit() {
+        if (sim == null) return;
+        int lim = sim.cycleSpeedLimit();
+        if (voice != null && voice.isEnabled()) {
+            voice.saySample(lim > 0 ? ("Giới hạn tốc độ thử nghiệm " + lim + " kilômét giờ") : "Đã tắt giới hạn tốc độ thử nghiệm");
+        }
+        changed();
+    }
+
+    void triggerSimCamera() {
+        if (sim == null) return;
+        if (sim.cameraMeters > 0) {
+            sim.triggerCamera(0);
+        } else {
+            sim.triggerCamera(300);
+            if (voice != null && voice.isEnabled()) {
+                voice.saySample("Chú ý camera tốc độ phía trước, 300 mét");
+            }
+        }
+        changed();
+    }
+
+    void triggerSimHazard() {
+        if (sim == null) return;
+        if (sim.hazardMeters > 0) {
+            sim.triggerHazard(0);
+        } else {
+            sim.triggerHazard(250);
+            if (voice != null && voice.isEnabled()) {
+                voice.saySample("Cảnh báo nguy hiểm phía trước, 250 mét");
+            }
+        }
+        changed();
+    }
+
+    /** 1-tap test route ~1.4 km ahead of the virtual motorcycle so the user can test turn-by-turn & rerouting immediately. */
+    void startSimQuickRoute() {
+        if (sim == null) startSim();
+        if (sim == null) return;
+        if (destination != null) cancelDrive();
+        NavEngine.Point ahead = sim.pointAhead(1400, 28);
+        DriveApi.Destination target = new DriveApi.Destination(ahead.lat, ahead.lon,
+            "Điểm test · 1,4 km phía trước", "Tuyến thử nghiệm tự động");
+        fix = sim.toFix(SystemClock.elapsedRealtime());
+        selectPlace(target);
+        startDrive();
     }
 
     void startDemo() {
@@ -1199,6 +1257,10 @@ public final class NavigationService extends Service implements LocationListener
             }
             sim.step(now);
             fix = sim.toFix(now);
+            if (sim.isOverspeed() && voice != null && voice.isEnabled() && now - lastSimOverspeedVoiceAt >= 9000) {
+                lastSimOverspeedVoiceAt = now;
+                voice.saySample("Chú ý, bạn đang vượt quá tốc độ " + sim.speedLimitKmh + " kilômét giờ");
+            }
             NavEngine.Frame simFrame = sim.toFrame();
             if (inspecting && destination != null) {
                 previewFrame = simFrame;
@@ -1225,7 +1287,8 @@ public final class NavigationService extends Service implements LocationListener
             previewArea = "Lái thử · " + sim.compassLabel();
             previewStreet = "";
             if (bluetooth.showsMap()) map.update(simFrame, sim.speedMs);
-            bluetooth.publish(true, false, 0, 0, sim.speedTenths(), 0, 0, null, simFrame, 0, 0);
+            bluetooth.publish(true, false, 0, 0, sim.speedTenths(),
+                sim.speedLimitKmh, sim.roadAlerts(), null, simFrame, sim.signType(), sim.signMeters());
             changed();
             main.postDelayed(tick, 90);
             return;

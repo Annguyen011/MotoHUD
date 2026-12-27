@@ -1,8 +1,9 @@
 package vn.waydial.app;
 
 /**
- * Interactive virtual motorcycle physics for bench-testing MotoHUD & ESP32-S3 on the phone map
- * like a driving game. Always explicitly opt-in and flagged DEMO on BLE; never touches real GPS.
+ * Interactive virtual motorcycle physics + live countdown speed/camera/hazard test alerts
+ * for bench-testing MotoHUD & ESP32-S3 on the phone map like a driving game.
+ * Always explicitly opt-in and flagged DEMO on BLE; never touches real GPS.
  */
 final class SimDrive {
     static final double MAX_SPEED_MS = 27.8; // ~100 km/h
@@ -15,6 +16,9 @@ final class SimDrive {
     double lat, lon;
     double headingDeg;
     double speedMs;
+    int speedLimitKmh = 50; // 0 = off, 50 or 60 = simulated test limit
+    double cameraMeters;    // > 0 counts down in real time as virtual bike moves
+    double hazardMeters;    // > 0 counts down in real time as virtual bike moves
     volatile boolean steerLeft, steerRight, throttle, brake;
     private long lastTickMs;
 
@@ -35,6 +39,19 @@ final class SimDrive {
 
     void setSpeedKmh(int kmh) {
         this.speedMs = Math.max(0.0, Math.min(MAX_SPEED_MS, kmh / 3.6));
+    }
+
+    int cycleSpeedLimit() {
+        speedLimitKmh = speedLimitKmh == 0 ? 50 : speedLimitKmh == 50 ? 60 : 0;
+        return speedLimitKmh;
+    }
+
+    void triggerCamera(double meters) {
+        cameraMeters = Math.max(0.0, meters);
+    }
+
+    void triggerHazard(double meters) {
+        hazardMeters = Math.max(0.0, meters);
     }
 
     void step(long nowMs) {
@@ -67,7 +84,41 @@ final class SimDrive {
             lat = Math.max(-84.0, Math.min(84.0, lat));
             if (lon > 180.0) lon -= 360.0;
             else if (lon < -180.0) lon += 360.0;
+
+            if (cameraMeters > 0) cameraMeters = Math.max(0.0, cameraMeters - ds);
+            if (hazardMeters > 0) hazardMeters = Math.max(0.0, hazardMeters - ds);
         }
+    }
+
+    NavEngine.Point pointAhead(double meters, double angleOffsetDeg) {
+        double rad = Math.toRadians(normalizeDeg(headingDeg + angleOffsetDeg));
+        double cosLat = Math.max(0.1, Math.cos(Math.toRadians(lat)));
+        double dLat = (meters * Math.cos(rad)) / 111195.0;
+        double dLon = (meters * Math.sin(rad)) / (111195.0 * cosLat);
+        return new NavEngine.Point(Math.max(-84.0, Math.min(84.0, lat + dLat)), lon + dLon);
+    }
+
+    int roadAlerts() {
+        return (cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0)
+            | (hazardMeters > 0 ? NavPacket.ALERT_HAZARD : 0);
+    }
+
+    int signType() {
+        if (cameraMeters > 0 && (hazardMeters <= 0 || cameraMeters <= hazardMeters)) return 6;
+        if (hazardMeters > 0) return 0;
+        return 0;
+    }
+
+    int signMeters() {
+        if (cameraMeters > 0 && (hazardMeters <= 0 || cameraMeters <= hazardMeters)) {
+            return (int) Math.ceil(cameraMeters);
+        }
+        if (hazardMeters > 0) return (int) Math.ceil(hazardMeters);
+        return 0;
+    }
+
+    boolean isOverspeed() {
+        return speedLimitKmh > 0 && speedKmh() > speedLimitKmh;
     }
 
     NavEngine.Fix toFix(long nowMs) {

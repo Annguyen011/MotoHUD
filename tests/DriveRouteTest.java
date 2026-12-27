@@ -184,17 +184,25 @@ public final class DriveRouteTest {
         check(routeB.adoptFrom(new NavEngine.Fix(0.0006, 0.00015, 6, 8, 1, 90, 6000), 6000));
         check(routeB.along > 70 && routeB.turn == 1);
 
-        // Interactive SimDrive motorcycle game physics (throttle, steer, brake, geodesic move).
+        // Interactive SimDrive motorcycle game physics + live countdown camera/hazard/limit alerts.
         SimDrive sim = new SimDrive(10.7718, 106.6982, 0.0, 1000);
+        sim.triggerCamera(300);
+        sim.triggerHazard(250);
+        check(sim.speedLimitKmh == 50 && sim.signType() == 0 && sim.signMeters() == 250);
         sim.setControls(false, false, true, false);
         for (int t = 1100; t <= 2000; t += 100) sim.step(t);
         check(sim.speedKmh() >= 20 && sim.lat > 10.7718 && Math.abs(sim.lon - 106.6982) < 1e-6);
+        check(sim.cameraMeters < 300 && sim.hazardMeters < 250);
+        sim.setSpeedKmh(68);
+        check(sim.isOverspeed());
         sim.setControls(false, true, true, false);
         for (int t = 2100; t <= 3000; t += 100) sim.step(t);
         check(sim.headingDeg > 60 && sim.headingDeg < 90 && sim.lon > 106.6982);
+        NavEngine.Point ahead = sim.pointAhead(1400, 0);
+        check(NavEngine.distance(new NavEngine.Point(sim.lat, sim.lon), ahead) > 1300);
         sim.setControls(false, false, false, true);
-        for (int t = 3100; t <= 5000; t += 100) sim.step(t);
-        check(sim.speedKmh() == 0 && sim.toFix(5000).guidance(5000));
+        for (int t = 3100; t <= 5500; t += 100) sim.step(t);
+        check(sim.speedKmh() == 0 && sim.toFix(5500).guidance(5500));
 
         System.out.println("Standalone route + BLE guidance tests passed");
     }
