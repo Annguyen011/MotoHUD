@@ -21,16 +21,16 @@ const MAP_END: usize = 302;
 const SCENE_TOP: usize = 151;
 const SCENE_FADE: usize = 24;
 const BLACK: Rgb565 = color(0x0000);
-const DIAL: Rgb565 = color(0x18e5);
-const RIM: Rgb565 = color(0x4a8b);
-const GREEN: Rgb565 = color(0x12c9);
-const CYAN: Rgb565 = color(0x36df);
+const DIAL: Rgb565 = color(0x10a4);
+const RIM: Rgb565 = color(0x3a6b);
+const GREEN: Rgb565 = color(0x0d29);
+const CYAN: Rgb565 = color(0x3f1f);
 const AMBER: Rgb565 = color(0xfda6);
 const RED: Rgb565 = color(0xf9a6);
-const BG: Rgb565 = color(0x0883);
+const BG: Rgb565 = color(0x0022);
 const WHITE: Rgb565 = color(0xffff);
-const MUTED: Rgb565 = color(0xa5f9);
-const ACTIVE: Rgb565 = color(0x7f97);
+const MUTED: Rgb565 = color(0x9d97);
+const ACTIVE: Rgb565 = color(0x57d6);
 /// Reuse the inactive square framebuffer. Return inclusive LCD row bounds.
 /// A full frame is mandatory after any other consumer has used the scratch area.
 pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Option<(u16,u16)> {
@@ -78,55 +78,64 @@ impl Portrait {
         self.scrolling=false;
         if state.destination.is_none() { self.pin_label.clear(); }
         if !state.navigation.is_some_and(|n| n.has(GUIDANCE)) { self.street_label.clear(); }
-        if let Some(game) = state.doom.as_ref().filter(|_| state.passkey.is_none() && state.update == Update::Idle && !state.lighting) {
-            crate::doom::render(&mut self.pixels, WIDTH as usize, HEIGHT as usize, game);
-            return;
-        }
         if let Some(selected)=state.faces.launcher {
             self.pixels.fill(BG);
             let t = crate::faces::Time::new(state.faces.now);
-            let head = if t.known { format!("{:02}:{:02} · Menu", t.hour, t.minute) } else { "Smart Menu".into() };
+            let head = if t.known { format!("{:02}:{:02} · Menu", t.hour, t.minute) } else { "MotoHUD Menu".into() };
             self.centered(Face::Medium, &head, 86, 22, 164, WHITE);
-            self.centered(Face::Small, "Chạm ứng dụng để mở", 86, 46, 164, MUTED);
-            let labels = ["Bản đồ", "Chỉ đường", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc", "DOOM 3D", "Độ sáng"];
-            let codes = ["01", "02", "03", "04", "05", "06", "07", "08"];
-            for i in 0..8usize {
+            let sub = state.faces.phone_battery
+                .map(|b| format!("Pin ĐT {b}% · {}", if state.connected { "BLE" } else { "Chờ" }))
+                .unwrap_or_else(|| if state.connected { "BLE đã nối".into() } else { "Chạm để mở".into() });
+            self.centered(Face::Small, &sub, 86, 46, 164, if state.connected { ACTIVE } else { MUTED });
+            self.h_line(62, 12, RIM);
+            let labels = ["Bản đồ", "Chỉ đường", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc"];
+            let codes = ["01", "02", "03", "04", "05", "06"];
+            let accents = [CYAN, ACTIVE, AMBER, WHITE, CYAN, ACTIVE];
+            for i in 0..6usize {
                 let x = 4 + 84 * (i % 2);
-                let y = 74 + 43 * (i / 2);
-                let on = i < 6 && i == selected as usize;
-                let fill = if on { GREEN } else if i == 6 { color(0x8842) } else if i == 7 { color(0x7282) } else { DIAL };
-                let accent = if i == 6 { AMBER } else if i == 7 { CYAN } else { ACTIVE };
-                self.plate(x, y, x + 80, y + 40, 9, fill);
-                self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 12, 74, accent);
-                self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 28, 76, WHITE);
+                let y = 74 + 57 * (i / 2);
+                let on = i == selected as usize;
+                self.card_framed(x, y, x + 80, y + 51, 11, if on { GREEN } else { DIAL }, if on { ACTIVE } else { RIM });
+                self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 15, 74, if on { WHITE } else { accents[i] });
+                self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 35, 76, WHITE);
             }
-            self.centered(Face::Small, "Vuốt để đóng", 86, 290, 160, CYAN);
+            let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
+            self.card_framed(10, 260, 162, 304, 12, DIAL, RIM);
+            self.centered(Face::Small, &format!("Sáng {pct}% · Vuốt đóng"), 86, 282, 146, CYAN);
             return;
         }
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
             self.pixels.fill(BG);
             self.plate(64,7,108,11,2,RIM);
-            self.centered(Face::Small,"KẾT NỐI",86,30,160,CYAN);
-            self.plate(6,49,166,136,14,DIAL);
+            self.centered(Face::Small,"TRẠNG THÁI",86,28,160,CYAN);
+            self.card_framed(6,44,166,122,14,DIAL,if state.connected{ACTIVE}else{RIM});
             let info=state.faces.phone.as_deref();
             let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
-            self.centered_scrolled(Face::Medium,model,86,77,152,WHITE);
-            self.centered(Face::Small,if state.connected{"BLE đã nối"}else{"Mở MotoHUD"},86,111,150,
+            self.centered_scrolled(Face::Medium,model,86,71,150,WHITE);
+            self.centered(Face::Small,if state.connected{"● BLE đã kết nối"}else{"○ Mở app MotoHUD"},86,102,150,
                 if state.connected{ACTIVE}else{AMBER});
-            let net=match info.map(|p|p.0){
-                Some(1)=>"Chưa xác thực mạng",Some(2)=>"Wi-Fi",Some(3)=>"Dữ liệu di động",
-                Some(4)=>"Có Internet",_=>"Chưa rõ",
-            };
-            self.centered(Face::Small,"Mạng điện thoại",86,163,162,MUTED);
-            self.centered(Face::Small,net,86,188,168,WHITE);
-            let pin=state.faces.phone_battery.map(|b|format!("Pin {b}%")).unwrap_or_else(||"Pin --".into());
+            // 2-column telemetry cards: Phone Battery + Brightness
+            let pin=state.faces.phone_battery.map(|b|format!("{b}%")).unwrap_or_else(||"--".into());
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.centered(Face::Medium,&format!("{pin} · Sáng {pct}%"),86,225,164,ACTIVE);
+            self.card_framed(6,130,83,196,12,DIAL,RIM);
+            self.centered(Face::Small,"Pin ĐT",44,148,70,MUTED);
+            self.centered(Face::Medium,&pin,44,174,70,ACTIVE);
+            self.card_framed(89,130,166,196,12,DIAL,RIM);
+            self.centered(Face::Small,"Độ sáng",127,148,70,MUTED);
+            self.centered(Face::Medium,&format!("{pct}%"),127,174,70,CYAN);
+            // Network + Date/Time card
+            let net=match info.map(|p|p.0){
+                Some(1)=>"Mạng chưa xác thực",Some(2)=>"Wi-Fi",Some(3)=>"4G / Di động",
+                Some(4)=>"Có Internet",_=>"Chưa rõ mạng",
+            };
+            self.card_framed(6,204,166,272,12,DIAL,RIM);
+            self.centered(Face::Small,net,86,225,152,WHITE);
             let t = crate::faces::Time::new(state.faces.now);
-            if t.known {
-                self.centered(Face::Small,&format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month),86,256,164,WHITE);
-            }
-            self.centered(Face::Small,"Vuốt lên để đóng",86,292,164,MUTED);
+            let dt = if t.known {
+                format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month)
+            } else { "Đang chờ giờ".into() };
+            self.centered(Face::Small,&dt,86,251,152,ACTIVE);
+            self.centered(Face::Small,"Vuốt lên để đóng",86,296,164,MUTED);
             return;
         }
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
@@ -138,18 +147,21 @@ impl Portrait {
                 self.pixels.fill(BG);
                 let t = crate::faces::Time::new(state.faces.now);
                 let top_status = if t.known {
-                    format!("{:02}:{:02} · {}", t.hour, t.minute, if state.connected { "BLE" } else { "Tự chạy" })
+                    format!("{:02}:{:02} · {}", t.hour, t.minute, if state.connected { "BLE" } else { "Độc lập" })
                 } else if state.connected {
                     "BLE đã nối".into()
                 } else {
                     "Chờ kết nối".into()
                 };
                 self.centered(Face::Small,&top_status,86,22,164,if state.connected {ACTIVE} else {MUTED});
-                self.centered(Face::Small,"ĐÃ CHỌN",86,63,160,ACTIVE);
-                self.centered(Face::Medium,state.view.label(),86,115,164,WHITE);
-                self.centered(Face::Small,"Chọn đích trên app",86,170,166,CYAN);
-                self.centered(Face::Small,"hoặc chạy demo",86,196,164,MUTED);
-                self.centered(Face::Small,"Chạm đáy · Tiện ích",86,287,168,WHITE);
+                self.card_framed(8,52,164,230,16,DIAL,RIM);
+                self.centered(Face::Small,"CHẾ ĐỘ LÁI",86,82,148,ACTIVE);
+                self.centered(Face::Medium,state.view.label(),86,120,148,WHITE);
+                self.h_line(148, 24, RIM);
+                self.centered(Face::Small,"Chọn đích trên app",86,174,148,CYAN);
+                self.centered(Face::Small,"hoặc chạy demo",86,200,148,MUTED);
+                self.card_framed(16,262,156,304,14,DIAL,RIM);
+                self.centered(Face::Small,"Chạm đáy · Menu",86,283,134,WHITE);
             } else if state.navigation.is_none() {
                 self.waiting(state,nav);
             } else if state.view==View::Turn {
@@ -177,35 +189,43 @@ impl Portrait {
         }
         if state.lighting {
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.centered(Face::Medium, "Độ sáng", 86, 22, 164, ACTIVE);
-            self.centered(Face::Medium, &format!("{pct}%"), 86, 48, 164, WHITE);
-            self.centered(Face::Small, "Chạm trên / dưới", 86, 272, 164, CYAN);
-            self.centered(Face::Small, "Vuốt xuống để đóng", 86, 298, 164, MUTED);
+            self.centered(Face::Medium, "Độ sáng", 86, 20, 164, ACTIVE);
+            self.centered(Face::Medium, &format!("{pct}%"), 86, 44, 164, WHITE);
+            self.plate(16, 58, 156, 65, 3, DIAL);
+            let fill_w = (140 * pct as usize / 100).max(6);
+            self.plate(16, 58, 16 + fill_w, 65, 3, CYAN);
+            self.card_framed(10, 256, 162, 308, 12, DIAL, RIM);
+            self.centered(Face::Small, "Chạm trên / dưới", 86, 272, 146, CYAN);
+            self.centered(Face::Small, "Vuốt xuống để đóng", 86, 294, 146, MUTED);
             return;
         }
         if state.passkey.is_some() {
-            self.centered(Face::Medium, "Ghép đôi BLE", 86, 28, 164, ACTIVE);
-            self.centered(Face::Small, "Nhập mã trên điện thoại", 86, 288, 164, CYAN);
+            self.card_framed(10, 12, 162, 56, 12, DIAL, ACTIVE);
+            self.centered(Face::Medium, "Ghép đôi BLE", 86, 34, 146, ACTIVE);
+            self.card_framed(10, 264, 162, 308, 12, DIAL, RIM);
+            self.centered(Face::Small, "Nhập mã trên điện thoại", 86, 286, 146, CYAN);
             return;
         }
         if state.update != Update::Idle {
-            self.centered(Face::Medium, "Cập nhật OTA", 86, 28, 164, AMBER);
-            self.centered(Face::Small, "Không tắt nguồn ESP32", 86, 288, 164, WHITE);
+            self.card_framed(10, 12, 162, 56, 12, DIAL, AMBER);
+            self.centered(Face::Medium, "Cập nhật OTA", 86, 34, 146, AMBER);
+            self.card_framed(10, 264, 162, 308, 12, DIAL, RIM);
+            self.centered(Face::Small, "Không tắt nguồn ESP32", 86, 286, 146, WHITE);
             return;
         }
         if state.view == View::Clock {
-            self.centered(Face::Small,"Chạm đáy · Tiện ích",86,23,166,ACTIVE);
-            self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
-            let link=state.faces.phone_battery.map(|b|format!("Pin ĐT {b}% · BLE"))
-                .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Độc lập · Chờ BLE".to_owned()});
-            self.centered(Face::Small,&link,86,270,164,if state.connected {ACTIVE} else {MUTED});
-            if state.faces.now.is_none() {
-                self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
-            } else if let Some(w)=&state.faces.weather {
-                self.centered(Face::Small,&format!("{}°C · Mưa {}%",w.temperature,w.rain),86,297,166,ACTIVE);
-            } else if !state.connected {
-                self.centered(Face::Small,"Vuốt lên: Độ sáng",86,298,166,CYAN);
+            self.card_framed(12, 10, 160, 56, 12, DIAL, RIM);
+            self.centered(Face::Small, if state.connected { "● BLE · Chạm đổi mặt" } else { "Chạm giữa · Đổi mặt" }, 86, 24, 144, if state.connected { ACTIVE } else { CYAN });
+            let sub_top = state.faces.phone_battery.map(|b| format!("Pin ĐT {b}%"))
+                .unwrap_or_else(|| if state.connected { "Đã đồng bộ".into() } else { "Chạy giờ độc lập".into() });
+            self.centered(Face::Small, &sub_top, 86, 44, 144, MUTED);
+            self.card_framed(12, 256, 160, 310, 12, DIAL, RIM);
+            if let Some(w) = &state.faces.weather {
+                self.centered(Face::Small, &format!("{}°C · Mưa {}%", w.temperature, w.rain), 86, 272, 144, ACTIVE);
+            } else {
+                self.centered(Face::Small, "Vuốt trái/phải · Đổi app", 86, 272, 144, WHITE);
             }
+            self.centered(Face::Small, "Chạm đáy · Menu", 86, 296, 144, CYAN);
             return;
         }
         let nav=state.navigation.unwrap_or_default();
@@ -287,14 +307,30 @@ impl Portrait {
         self.centered(face, value, x, y, room, ink);
     }
 
-    // A proper rounded rectangular surface, without allocating another sprite.
+    // Fast rounded rectangular surface using integer isqrt (no float sqrt per row).
     fn plate(&mut self, left: usize, top: usize, right: usize, bottom: usize, radius: usize, ink: Rgb565) {
+        if left >= right || top >= bottom { return; }
         let w=WIDTH as usize;
         let r=radius.min((right-left)/2).min((bottom-top)/2);
+        let r2 = r * r;
         for y in top..bottom {
             let dy=if y<top+r {top+r-y} else {(y+1).saturating_sub(bottom-r)};
-            let inset=if dy==0 {0} else {r-((r*r-dy*dy) as f32).sqrt() as usize};
+            let inset=if dy==0 {0} else {r - (r2 - dy * dy).isqrt()};
             self.pixels[y*w+left+inset..y*w+right-inset].fill(ink);
+        }
+    }
+
+    fn card_framed(&mut self, left: usize, top: usize, right: usize, bottom: usize, radius: usize, fill: Rgb565, border: Rgb565) {
+        self.plate(left, top, right, bottom, radius, border);
+        if right > left + 2 && bottom > top + 2 {
+            self.plate(left + 1, top + 1, right - 1, bottom - 1, radius.saturating_sub(1), fill);
+        }
+    }
+
+    fn h_line(&mut self, y: usize, inset: usize, ink: Rgb565) {
+        let w = WIDTH as usize;
+        if y < HEIGHT as usize && inset * 2 < w {
+            self.pixels[y * w + inset..y * w + w - inset].fill(ink);
         }
     }
 
@@ -474,22 +510,17 @@ impl Portrait {
 
     fn footer(&mut self,state:&DisplayState,nav:Navigation,matching:bool,map_view:bool) {
         self.band(MAP_END,HEIGHT as usize,BLACK);
+        self.h_line(MAP_END, 0, RIM);
         if !nav.has(DEMO) && nav.has(GUIDANCE) {
             if let Some(guide) = state.guide.as_deref().filter(|g| !g.eta.is_empty()) {
-                let tag = if guide.source == 1 { "Maps · " } else { "" };
-                let text = format!("{tag}{}", guide.eta);
-                self.centered_scrolled(Face::Small, &text, 86, 310, 164, ACTIVE);
-                return;
-            }
-            if state.guide.as_deref().is_some_and(|g| g.source == 1) {
-                self.centered(Face::Small, "Google Maps · HUD", 86, 310, 164, ACTIVE);
+                self.centered_scrolled(Face::Small, &guide.eta, 86, 311, 164, ACTIVE);
                 return;
             }
         }
         let label=if nav.has(DEMO) {"TUYẾN MÔ PHỎNG"} else if map_view && matching {"© OpenStreetMap"} else if map_view {
             if nav.pose.is_none() && nav.route.is_empty() {"Chờ GPS / bản đồ"} else {"Chờ nền bản đồ"}
         } else if state.connected {"BLE · MOTOHUD"} else {"Chưa kết nối"};
-        self.centered(Face::Small,label,86,310,164,MUTED);
+        self.centered(Face::Small,label,86,311,164,MUTED);
     }
 
     fn native_turn(&mut self,state:&DisplayState,nav:Navigation) {
@@ -568,18 +599,18 @@ impl Portrait {
                 if a.distance().is_some(){self.centered_scrolled(Face::Small,&a.label,37,221,64,AMBER);}
             }
             if nav.has(GUIDANCE) {
-                self.plate(103,43,169,128,9,GREEN);
+                self.card_framed(103,43,169,128,10,GREEN,ACTIVE);
                 self.arrow(state,nav,136.0,67.0,16.0);
                 if nav.maneuver==Maneuver::Arrived {
                     self.centered(Face::Small,"Đến nơi",136,101,60,WHITE);
                 } else {
                     self.number(&views::metres(nav.meters),136,101,60,WHITE);
                 }
-                self.plate(5,20,167,36,7,DIAL);
+                self.card_framed(5,20,167,37,7,DIAL,RIM);
                 let st = self.street(state,nav).to_owned();
                 self.street_scrolled(Face::Small,&st,86,28,154,CYAN);
             }
-            self.plate(103,213,169,273,9,if nav.has(WARNING){RED}else{GREEN});
+            self.card_framed(103,213,169,273,10,if nav.has(WARNING){RED}else{GREEN},if nav.has(WARNING){WHITE}else{ACTIVE});
             self.speed_value(nav,136,235,260,62,WHITE);
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
@@ -587,7 +618,7 @@ impl Portrait {
                 let fast = nav.has(SPEED) && nav.speed_tenths >= 450;
                 let urgent_dist = if fast { 100 } else { 50 };
                 let urgent=nav.meters<=urgent_dist && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
-                self.band(19,62,if urgent {color(0x036e)} else {color(0x0925)});
+                self.band(19,62,if urgent {color(0x036e)} else {color(0x09e6)});
                 self.arrow(state,nav,22.0,40.0,18.0);
                 let name=match nav.maneuver {
                     Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",

@@ -53,7 +53,6 @@ pub struct Link {
     phone: Option<Arc<(u8,String)>>,
     panel_until: u64,
     launcher_until:u64,
-    doom: Option<waydial_firmware::doom::Game>,
     preview_until:u64,
     touch_view: Option<View>,
     idle_touch: bool,
@@ -216,12 +215,8 @@ impl Link {
         let mut view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
         let parked=destination.is_none() && View::Map.for_display(navigation)==View::Clock;
         if !parked || self.passkey.is_some() || self.ota.update()!=Update::Idle {
-            self.launcher_until=0;self.preview_until=0;self.doom=None;
+            self.launcher_until=0;self.preview_until=0;
         }
-        let doom = self.doom.as_mut().map(|g| {
-            g.tick(now);
-            g.snapshot(now)
-        });
         if now<self.preview_until {view=self.view;}
         // Touch task only needs the visible mode, never a second render snapshot.
         self.touch_view=destination.is_none().then_some(view);
@@ -272,7 +267,6 @@ impl Link {
                 light: self.light,
                 lighting: self.lighting(now),
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
-                doom,
             },
             self.ota.reboot_due(now),
             map.cloned(),
@@ -473,15 +467,6 @@ impl Swiper {
             return;
         }
         let now = millis();
-        if let Some(game) = state.doom.as_mut() {
-            match swipe {
-                Swipe::Down => state.doom = None,
-                Swipe::Left => game.turn(-0.55),
-                Swipe::Right => game.turn(0.55),
-                Swipe::Up => game.step(0.75),
-            }
-            return;
-        }
         if now<state.launcher_until {state.launcher_until=0;return;}
         if now<state.panel_until {state.panel_until=0;return;}
         if swipe==Swipe::Down && !state.lighting(now) {
@@ -520,12 +505,6 @@ impl Swiper {
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
         if free && now<state.panel_until {state.panel_until=0;return;}
-        if free {
-            if let Some(game) = state.doom.as_mut() {
-                game.tap(x, y, now);
-                return;
-            }
-        }
         if free && state.lighting(now) {
             state.lit_at = Some(now);
             let level = light::tapped(state.light, y);
@@ -537,26 +516,15 @@ impl Swiper {
             return;
         }
         if free && now<state.launcher_until {
-            match waydial_firmware::settings::menu_item(x, y) {
-                Some(waydial_firmware::settings::MenuItem::View(view)) => {
-                    if self.queue.try_send(HudInput::Swiped(view)).is_ok(){
-                        state.launcher_until=0;
-                        state.show(view);
-                        state.preview_until=now+10000;
-                        if view==View::Weather && state.peer.is_some(){
-                            let _=self.queue.try_send(HudInput::Button(0x44));
-                        }
+            if let Some(view)=View::launcher(x,y){
+                if self.queue.try_send(HudInput::Swiped(view)).is_ok(){
+                    state.launcher_until=0;
+                    state.show(view);
+                    state.preview_until=now+10000;
+                    if view==View::Weather && state.peer.is_some(){
+                        let _=self.queue.try_send(HudInput::Button(0x44));
                     }
                 }
-                Some(waydial_firmware::settings::MenuItem::Doom) => {
-                    state.launcher_until = 0;
-                    state.doom = Some(waydial_firmware::doom::Game::new(now));
-                }
-                Some(waydial_firmware::settings::MenuItem::Brightness) => {
-                    state.launcher_until = 0;
-                    state.lit_at = Some(now);
-                }
-                None => {}
             }
             return;
         }

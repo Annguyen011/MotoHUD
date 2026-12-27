@@ -26,33 +26,6 @@ const VIEWS: [(View, &str, &str); 6] = [
     (View::Music, "music", "Nhạc"),
 ];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MenuItem {
-    View(View),
-    Doom,
-    Brightness,
-}
-
-/// 2 x 4 smartwatch app grid aligned 1:1 top-to-bottom with `portrait::axs_point` (`y` 0..239).
-pub fn menu_item(x: i32, y: i32) -> Option<MenuItem> {
-    if !(4..236).contains(&x) || !(0..240).contains(&y) || (116..124).contains(&x) {
-        return None;
-    }
-    let row = (y / 60).min(3);
-    let col = i32::from(x >= 120);
-    match row * 2 + col {
-        0 => Some(MenuItem::View(View::Map)),
-        1 => Some(MenuItem::View(View::Turn)),
-        2 => Some(MenuItem::View(View::Bike)),
-        3 => Some(MenuItem::View(View::Clock)),
-        4 => Some(MenuItem::View(View::Weather)),
-        5 => Some(MenuItem::View(View::Music)),
-        6 => Some(MenuItem::Doom),
-        7 => Some(MenuItem::Brightness),
-        _ => None,
-    }
-}
-
 impl View {
     pub const COUNT: usize = VIEWS.len();
 

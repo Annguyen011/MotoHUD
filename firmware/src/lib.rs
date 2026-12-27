@@ -1,4 +1,3 @@
-pub mod doom;
 pub mod faces;
 pub mod map;
 pub mod hlp;
