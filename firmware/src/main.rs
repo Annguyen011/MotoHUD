@@ -190,7 +190,7 @@ mod device {
             d1: pins.gpio18,
             d2: pins.gpio13,
             d3: pins.gpio14,
-        })?;
+        }, swiper.clone())?;
         confirm_boot();
 
         // Poll AXS5106L register 0x01 (14 bytes). A failed touch controller
@@ -243,6 +243,7 @@ mod device {
         let mut last_scroll_paint = 0;
         let mut last_sd_tick = 0u64;
         let mut pending_shot = false;
+        let mut pending_shot_ble = false;
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
@@ -278,12 +279,13 @@ mod device {
                 render_ms=0;
             }
             let sd_info = sd.info();
-            let (mut state, reboot, map, sd_action) = {
+            let (mut state, reboot, map, sd_action, sd_ble_req) = {
                 let mut guard = link.lock().unwrap();
                 guard.sync_sd_faces(sd_info.sd_ready, sd_info.sd_faces_count, sd_info.sd_face_active);
                 let action = guard.take_sd_action();
+                let ble_req = guard.take_sd_ble_req();
                 let (st, rb, mp) = guard.snapshot(now);
-                (st, rb, mp, action)
+                (st, rb, mp, action, ble_req)
             };
             state.sd = sd_info;
             if let Some(nav) = state.navigation {
@@ -309,6 +311,18 @@ mod device {
                 3 => sd.send(SdCmd::ResetTrip),
                 4 => sd.send(SdCmd::CycleFace),
                 _ => {}
+            }
+            if let Some((sub, name)) = sd_ble_req {
+                match sub {
+                    1 => sd.send(SdCmd::ListForBle),
+                    2 => {
+                        pending_shot = true;
+                        pending_shot_ble = true;
+                    }
+                    3 => sd.send(SdCmd::DownloadShot(name)),
+                    4 => sd.send(SdCmd::DeleteShot(name)),
+                    _ => {}
+                }
             }
             if now.saturating_sub(last_sd_tick) >= 1000 {
                 last_sd_tick = now;
@@ -379,7 +393,7 @@ mod device {
             let pulse_due = state.custom.overspeed_pulse
                 && state.navigation.is_some_and(|n| state.custom.is_overspeed(n))
                 && now.saturating_sub(last_scroll_paint) >= 130;
-            let scroll_due = (portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 18) || pulse_due;
+            let scroll_due = (portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 18) || pulse_due || pending_shot_ble;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
@@ -403,11 +417,14 @@ mod device {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref(), now);
                 }
                 portrait.compose_with_sd(&canvas, &state, map.as_deref(), scene, now, sd_wp.as_ref().map(|(w, _)| w.as_slice()));
-                if pending_shot && !state.faces.panel {
+                if pending_shot && (!state.faces.panel || pending_shot_ble) {
+                    let notify_ble = pending_shot_ble;
                     pending_shot = false;
+                    pending_shot_ble = false;
                     sd.send(SdCmd::SaveScreenshot {
                         now_ms: now,
                         pixels: portrait.pixels.clone(),
+                        notify_ble,
                     });
                 }
                 portrait.touch_feedback(feedback);

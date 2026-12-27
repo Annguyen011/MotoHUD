@@ -119,6 +119,112 @@ final class NavPacket {
             .array();
     }
 
+    static boolean isSafeShotName(String name) {
+        if (name == null || name.length() < 5 || name.length() > 32 || name.contains("..")) return false;
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".bmp")) return false;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** LCD147 authenticated extras type 13: MicroSD browser (1=list, 2=capture, 3=download, 4=delete). */
+    static byte[] sdRequest(int sub, String name) {
+        if (sub == 1 || sub == 2) return new byte[]{13, (byte) sub};
+        if ((sub == 3 || sub == 4) && isSafeShotName(name)) {
+            byte[] ascii = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return ByteBuffer.allocate(3 + ascii.length)
+                .put((byte) 13).put((byte) sub).put((byte) ascii.length).put(ascii).array();
+        }
+        throw new IllegalArgumentException("Invalid SD request");
+    }
+
+    /** Reassembles TAPS BLE chunks `[kind, xferId, idx_lo, idx_hi, total_lo, total_hi, data...]`. */
+    static final class BleChunkAssembler {
+        private int xferId = -1;
+        private int total;
+        private int received;
+        private byte[][] parts;
+
+        synchronized void reset() {
+            xferId = -1; total = 0; received = 0; parts = null;
+        }
+
+        synchronized int percent() {
+            return total <= 0 ? 0 : Math.min(100, (received * 100) / total);
+        }
+
+        synchronized byte[] push(byte[] packet) {
+            if (packet == null || packet.length < 6) return null;
+            int id = packet[1] & 255;
+            int idx = (packet[2] & 255) | ((packet[3] & 255) << 8);
+            int count = (packet[4] & 255) | ((packet[5] & 255) << 8);
+            if (count <= 0 || count > 4096 || idx >= count) return null;
+            if (id != xferId || parts == null || total != count) {
+                xferId = id;
+                total = count;
+                received = 0;
+                parts = new byte[count][];
+            }
+            if (parts[idx] == null) {
+                byte[] chunk = java.util.Arrays.copyOfRange(packet, 6, packet.length);
+                parts[idx] = chunk;
+                received++;
+            }
+            if (received < total) return null;
+            int size = 0;
+            for (byte[] p : parts) size += p.length;
+            byte[] joined = new byte[size];
+            int at = 0;
+            for (byte[] p : parts) {
+                System.arraycopy(p, 0, joined, at, p.length);
+                at += p.length;
+            }
+            reset();
+            return joined;
+        }
+    }
+
+    /** Inflates zlib-compressed little-endian RGB565 screenshot pixels into ARGB_8888 ints. */
+    static int[] decodeZlibRgb565ToArgb(byte[] zlibBytes, int expectedPixels) throws java.io.IOException {
+        if (zlibBytes == null || zlibBytes.length == 0 || expectedPixels <= 0) {
+            throw new java.io.IOException("Empty screenshot payload");
+        }
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater();
+        try {
+            inflater.setInput(zlibBytes);
+            int expectedBytes = expectedPixels * 2;
+            byte[] raw = new byte[expectedBytes];
+            int offset = 0;
+            while (!inflater.finished() && offset < expectedBytes) {
+                int n = inflater.inflate(raw, offset, expectedBytes - offset);
+                if (n <= 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) break;
+                }
+                offset += n;
+            }
+            if (offset != expectedBytes) {
+                throw new java.io.IOException("Truncated RGB565 frame: " + offset + "/" + expectedBytes);
+            }
+            int[] argb = new int[expectedPixels];
+            for (int i = 0; i < expectedPixels; i++) {
+                int v = (raw[i * 2] & 255) | ((raw[i * 2 + 1] & 255) << 8);
+                int r = ((v >> 11) & 31) * 255 / 31;
+                int g = ((v >> 5) & 63) * 255 / 63;
+                int b = (v & 31) * 255 / 31;
+                argb[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+            }
+            return argb;
+        } catch (java.util.zip.DataFormatException bad) {
+            throw new java.io.IOException("Corrupt zlib screenshot", bad);
+        } finally {
+            inflater.end();
+        }
+    }
+
     static byte[] demo(byte[] packet) {
         // A copy protects queued real navigation packets from being relabelled.
         byte[] labelled = packet.clone();

@@ -522,6 +522,9 @@ pub enum Message<'a> {
     Prefs { rain_lock: bool, auto_bright: bool },
     /// MotoHUD LCD147 Pro customization profile (themes, clock/gauge styles, units, rider tag).
     Custom { config: crate::custom::CustomConfig, rain_lock: bool, auto_bright: bool },
+    /// MotoHUD LCD147 MicroSD remote browser & screenshot streaming (opcode 13).
+    /// sub: 1 = list shots + stats, 2 = capture screenshot now, 3 = download shot, 4 = delete shot.
+    SdRequest { sub: u8, name: String },
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -608,6 +611,20 @@ impl<'a> Message<'a> {
             12 => {
                 let (config, rain_lock, auto_bright) = crate::custom::CustomConfig::decode_ble(data)?;
                 Self::Custom { config, rain_lock, auto_bright }
+            }
+            13 => {
+                let (&sub, rest) = data.split_first()?;
+                match sub {
+                    1 | 2 if rest.is_empty() => Self::SdRequest { sub, name: String::new() },
+                    3 | 4 => {
+                        let (name, tail) = string(rest)?;
+                        if !tail.is_empty() || !crate::trip::is_safe_shot_name(&name) {
+                            return None;
+                        }
+                        Self::SdRequest { sub, name }
+                    }
+                    _ => return None,
+                }
             }
             6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,

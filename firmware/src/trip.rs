@@ -329,6 +329,60 @@ pub fn format_km(meters: u64) -> String {
     }
 }
 
+/// Strict allowlist for screenshot filenames inside `/sdcard/motohud/shots/`.
+/// Prevents path traversal (`..`, `/`, `\`) or unexpected file access.
+pub fn is_safe_shot_name(name: &str) -> bool {
+    let len = name.len();
+    if !(5..=32).contains(&len) || name.contains("..") {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".bmp") {
+        return false;
+    }
+    name.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+}
+
+/// Converts a 24-bit BMP screenshot (172x320) to zlib-compressed little-endian RGB565
+/// for fast BLE streaming (~8-25 KB vs 165 KB uncompressed BMP).
+pub fn compress_shot_bmp_to_zlib_rgb565(bmp: &[u8]) -> Option<Vec<u8>> {
+    let pixels = decode_wallpaper(bmp)?;
+    if pixels.len() < PORTRAIT_PIXELS {
+        return None;
+    }
+    let mut raw = Vec::with_capacity(PORTRAIT_PIXELS * 2);
+    for px in &pixels[..PORTRAIT_PIXELS] {
+        let v: u16 = ((u16::from(px.r()) & 31) << 11)
+            | ((u16::from(px.g()) & 63) << 5)
+            | (u16::from(px.b()) & 31);
+        raw.extend_from_slice(&v.to_le_bytes());
+    }
+    Some(miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6))
+}
+
+/// Splits a binary/JSON payload into TAPS BLE notify frames:
+/// `[kind (0x60/0x61), xfer_id, idx_lo, idx_hi, total_lo, total_hi, chunk_bytes...]`
+pub fn encode_ble_chunks(kind: u8, xfer_id: u8, payload: &[u8], max_packet: usize) -> Vec<Vec<u8>> {
+    let chunk_cap = max_packet.saturating_sub(6).max(14);
+    let total = payload.len().div_ceil(chunk_cap).max(1).min(u16::MAX as usize);
+    let total_u16 = total as u16;
+    let mut packets = Vec::with_capacity(total);
+    for idx in 0..total {
+        let start = idx * chunk_cap;
+        let end = (start + chunk_cap).min(payload.len());
+        let slice = if start < payload.len() { &payload[start..end] } else { &[] };
+        let mut pkt = Vec::with_capacity(6 + slice.len());
+        pkt.push(kind);
+        pkt.push(xfer_id);
+        pkt.extend_from_slice(&(idx as u16).to_le_bytes());
+        pkt.extend_from_slice(&total_u16.to_le_bytes());
+        pkt.extend_from_slice(slice);
+        packets.push(pkt);
+    }
+    packets
+}
+
 /// Encode a 172x320 RGB565 framebuffer into a standard 24-bit uncompressed BMP file.
 pub fn encode_bmp_172x320(pixels: &[Rgb565]) -> Option<Vec<u8>> {
     if pixels.len() < PORTRAIT_PIXELS {
@@ -525,5 +579,39 @@ mod tests {
         // Cool to 64 C -> restores full brightness (5)
         assert_eq!(g.update(64, 5), 5);
         assert!(!g.is_throttled());
+    }
+
+    #[test]
+    fn shot_name_validation_and_ble_compression_chunking() {
+        assert!(is_safe_shot_name("shot_0001.bmp"));
+        assert!(is_safe_shot_name("HUD-01.BMP"));
+        assert!(!is_safe_shot_name("../stats.json"));
+        assert!(!is_safe_shot_name("a/b.bmp"));
+        assert!(!is_safe_shot_name("shot.txt"));
+        assert!(!is_safe_shot_name(".bmp"));
+
+        let mut frame = vec![Rgb565::new(1, 2, 3); PORTRAIT_PIXELS];
+        frame[0] = Rgb565::new(31, 0, 0);
+        frame[PORTRAIT_PIXELS - 1] = Rgb565::new(0, 63, 31);
+        let bmp = encode_bmp_172x320(&frame).unwrap();
+        let compressed = compress_shot_bmp_to_zlib_rgb565(&bmp).unwrap();
+        assert!(compressed.len() < 2000, "solid HUD frame should compress tightly, got {}", compressed.len());
+
+        let chunks = encode_ble_chunks(0x61, 7, &compressed, 240);
+        assert!(!chunks.is_empty());
+        let mut rebuilt = Vec::new();
+        for (i, pkt) in chunks.iter().enumerate() {
+            assert!(pkt.len() <= 240);
+            assert_eq!(pkt[0], 0x61);
+            assert_eq!(pkt[1], 7);
+            assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]) as usize, i);
+            assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]) as usize, chunks.len());
+            rebuilt.extend_from_slice(&pkt[6..]);
+        }
+        assert_eq!(rebuilt, compressed);
+        let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&rebuilt).unwrap();
+        assert_eq!(raw.len(), PORTRAIT_PIXELS * 2);
+        let first = u16::from_le_bytes([raw[0], raw[1]]);
+        assert_eq!(first, 31 << 11);
     }
 }

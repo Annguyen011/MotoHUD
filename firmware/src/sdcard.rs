@@ -3,6 +3,7 @@
 //!   CLK=16, CMD=15, D0=17, D1=18, D2=13, D3=14.
 //! Never formats the card; all I/O runs off the display/BLE threads.
 
+use crate::bluetooth::Swiper;
 use embedded_graphics::pixelcolor::Rgb565;
 use esp_idf_svc::{
     fs::fatfs::Fatfs,
@@ -26,8 +27,8 @@ use std::{
     },
 };
 use waydial_firmware::trip::{
-    decode_wallpaper, encode_bmp_172x320, format_csv_line, SdHudInfo, TripStats, TripTracker,
-    PORTRAIT_PIXELS,
+    compress_shot_bmp_to_zlib_rgb565, decode_wallpaper, encode_bmp_172x320, format_csv_line,
+    is_safe_shot_name, SdHudInfo, TripStats, TripTracker, PORTRAIT_PIXELS,
 };
 
 const ROOT: &str = "/sdcard/motohud";
@@ -71,7 +72,11 @@ pub enum SdCmd {
     SaveScreenshot {
         now_ms: u64,
         pixels: Vec<Rgb565>,
+        notify_ble: bool,
     },
+    ListForBle,
+    DownloadShot(String),
+    DeleteShot(String),
     ResetOil,
     ResetTrip,
     CycleFace,
@@ -98,14 +103,14 @@ impl SdHandle {
     }
 }
 
-pub fn start(pins: SdPins) -> anyhow::Result<SdHandle> {
+pub fn start(pins: SdPins, ble: Swiper) -> anyhow::Result<SdHandle> {
     let (tx, rx) = mpsc::sync_channel::<SdCmd>(24);
     let shared = Arc::new(Mutex::new(Shared::default()));
     let worker_shared = Arc::clone(&shared);
     std::thread::Builder::new()
         .name("sd-worker".into())
-        .stack_size(12288)
-        .spawn(move || worker_loop(pins, rx, worker_shared))?;
+        .stack_size(16384)
+        .spawn(move || worker_loop(pins, rx, worker_shared, ble))?;
     Ok(SdHandle { tx, shared })
 }
 
@@ -293,7 +298,44 @@ fn append_boot_log(sd_mb: u32, trips: u32, odo_m: u64) {
     }
 }
 
-fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>) {
+fn scan_shots() -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(entries) = fs::read_dir(SHOTS_DIR) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                if is_safe_shot_name(name) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+    }
+    // Newest screenshots first (e.g. shot_0012.bmp before shot_0011.bmp).
+    names.sort_by(|a, b| b.cmp(a));
+    names.truncate(40);
+    names
+}
+
+fn build_ble_list_json(sd_ready: bool, sd_total_mb: u32, face_count: u16, tracker: &TripTracker) -> Vec<u8> {
+    let shots = if sd_ready { scan_shots() } else { Vec::new() };
+    serde_json::json!({
+        "ready": sd_ready,
+        "mb": sd_total_mb,
+        "odo": tracker.stats.odometer_m,
+        "oil": tracker.stats.oil_remaining_km(),
+        "trips": tracker.stats.trips_count,
+        "best": tracker.stats.best_kmh.max(tracker.trip_max_kmh),
+        "faces": face_count,
+        "shots": shots,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, ble: Swiper) {
     // Give display & BLE 350 ms head-start on power rails before probing SDMMC.
     FreeRtos::delay_ms(350);
 
@@ -395,7 +437,8 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>) {
                 }
                 publish(&tracker, active_face, shot_flash_until);
             }
-            SdCmd::SaveScreenshot { now_ms, pixels } => {
+            SdCmd::SaveScreenshot { now_ms, pixels, notify_ble } => {
+                let mut saved = false;
                 if sd_ready && pixels.len() >= PORTRAIT_PIXELS {
                     if let Some(bmp) = encode_bmp_172x320(&pixels) {
                         tracker.stats.shots_count = tracker.stats.shots_count.saturating_add(1);
@@ -404,10 +447,57 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>) {
                             log::info!("Saved HUD screenshot: {path} ({} bytes)", bmp.len());
                             save_stats(&tracker.stats);
                             shot_flash_until = now_ms + 2400;
+                            saved = true;
                         }
                     }
                 }
                 publish(&tracker, active_face, shot_flash_until);
+                if notify_ble {
+                    if !sd_ready {
+                        ble.send_sd_notice(1);
+                    } else if saved {
+                        ble.send_sd_notice(4);
+                        ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
+                    } else {
+                        ble.send_sd_notice(3);
+                    }
+                }
+            }
+            SdCmd::ListForBle => {
+                ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
+            }
+            SdCmd::DownloadShot(name) => {
+                if !sd_ready {
+                    ble.send_sd_notice(1);
+                    continue;
+                }
+                if !is_safe_shot_name(&name) {
+                    ble.send_sd_notice(2);
+                    continue;
+                }
+                let path = format!("{SHOTS_DIR}/{name}");
+                match fs::read(&path).ok().and_then(|bmp| compress_shot_bmp_to_zlib_rgb565(&bmp)) {
+                    Some(zlib_rgb565) => {
+                        log::info!("Sending SD shot {name} compressed={} bytes", zlib_rgb565.len());
+                        ble.send_sd_reply(0x61, zlib_rgb565);
+                    }
+                    None => {
+                        log::warn!("SD shot unreadable: {path}");
+                        ble.send_sd_notice(2);
+                    }
+                }
+            }
+            SdCmd::DeleteShot(name) => {
+                if !sd_ready {
+                    ble.send_sd_notice(1);
+                    continue;
+                }
+                if is_safe_shot_name(&name) {
+                    let path = format!("{SHOTS_DIR}/{name}");
+                    let _ = fs::remove_file(&path);
+                    log::info!("Deleted SD shot: {path}");
+                }
+                ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
             }
             SdCmd::ResetOil => {
                 tracker.reset_oil();

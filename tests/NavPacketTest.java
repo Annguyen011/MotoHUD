@@ -72,6 +72,38 @@ public final class NavPacketTest {
         require(new String(custom,8,tagLen,java.nio.charset.StandardCharsets.UTF_8).equals("SH150i · 43-D1"));
         byte[] longCustom=NavPacket.customHud(99,-1,5,false,true,false,false,true,200,"Tên Rider siêu dài vượt quá giới hạn hai mươi bốn byte");
         require(longCustom[2]==3 && longCustom[3]==3 && longCustom[4]==2 && (longCustom[6]&255)==150 && (longCustom[7]&255)<=24);
+
+        // MicroSD BLE gallery opcode 13 + chunk reassembler + zlib RGB565 decoder
+        require(NavPacket.isSafeShotName("shot_0001.bmp"));
+        require(!NavPacket.isSafeShotName("../stats.json"));
+        require(!NavPacket.isSafeShotName("dir/shot.bmp"));
+        byte[] sdListReq=NavPacket.sdRequest(1,null);
+        require(sdListReq.length==2 && sdListReq[0]==13 && sdListReq[1]==1);
+        byte[] sdDlReq=NavPacket.sdRequest(3,"shot_0007.bmp");
+        require(sdDlReq[0]==13 && sdDlReq[1]==3 && sdDlReq[2]==13);
+
+        // Compress a tiny 2x2 RGB565 frame (red, green, blue, white), split into 2 BLE chunks, reassemble & decode
+        byte[] rgb565=new byte[]{0x00,(byte)0xf8, (byte)0xe0,0x07, 0x1f,0x00, (byte)0xff,(byte)0xff};
+        java.io.ByteArrayOutputStream zOut=new java.io.ByteArrayOutputStream();
+        try(java.util.zip.DeflaterOutputStream def=new java.util.zip.DeflaterOutputStream(zOut)){
+            def.write(rgb565);
+        }catch(Exception ex){throw new RuntimeException(ex);}
+        byte[] zBytes=zOut.toByteArray();
+        int mid=zBytes.length/2;
+        byte[] p0=new byte[6+mid];
+        p0[0]=0x61; p0[1]=9; p0[2]=0; p0[3]=0; p0[4]=2; p0[5]=0;
+        System.arraycopy(zBytes,0,p0,6,mid);
+        byte[] p1=new byte[6+(zBytes.length-mid)];
+        p1[0]=0x61; p1[1]=9; p1[2]=1; p1[3]=0; p1[4]=2; p1[5]=0;
+        System.arraycopy(zBytes,mid,p1,6,zBytes.length-mid);
+        NavPacket.BleChunkAssembler asm=new NavPacket.BleChunkAssembler();
+        require(asm.push(p1)==null && asm.percent()==50);
+        byte[] joined=asm.push(p0);
+        require(joined!=null && java.util.Arrays.equals(joined,zBytes));
+        try{
+            int[] argb=NavPacket.decodeZlibRgb565ToArgb(joined,4);
+            require(argb[0]==0xffff0000 && argb[1]==0xff00ff00 && argb[2]==0xff0000ff && argb[3]==0xffffffff);
+        }catch(Exception ex){throw new RuntimeException(ex);}
         System.out.println("WayDial upstream navigation wire tests PASS");
     }
 }

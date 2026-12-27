@@ -59,6 +59,7 @@ pub struct Link {
     panel_until: u64,
     panel_page: u8,
     sd_action: u8,
+    sd_ble_req: Option<(u8, String)>,
     sd_ready: bool,
     sd_faces_count: u16,
     sd_face_active: u16,
@@ -96,6 +97,10 @@ enum HudInput {
     Custom(CustomConfig, bool, bool),
     /// Real-ride 0-60 km/h personal best persisted to NVS.
     BestDrag(u16),
+    /// Chunked MicroSD gallery reply (0x60 = JSON list, 0x61 = zlib RGB565 shot) over TAPS.
+    SdReply { kind: u8, payload: Vec<u8> },
+    /// Short MicroSD status notice (0x62, code) over TAPS.
+    SdNotice(u8),
     /// A tap for WayDial to act on.
     Button(u8),
     MapReady(u32,u8,bool),
@@ -312,6 +317,10 @@ impl Link {
 
     pub fn take_sd_action(&mut self) -> u8 {
         std::mem::replace(&mut self.sd_action, 0)
+    }
+
+    pub fn take_sd_ble_req(&mut self) -> Option<(u8, String)> {
+        self.sd_ble_req.take()
     }
 
     pub fn sync_sd_faces(&mut self, sd_ready: bool, faces_count: u16, face_active: u16) {
@@ -569,6 +578,14 @@ pub struct Swiper {
 impl Swiper {
     pub fn record_best_drag(&self, best_ds: u16) {
         let _ = self.queue.try_send(HudInput::BestDrag(best_ds));
+    }
+
+    pub fn send_sd_reply(&self, kind: u8, payload: Vec<u8>) {
+        let _ = self.queue.send(HudInput::SdReply { kind, payload });
+    }
+
+    pub fn send_sd_notice(&self, code: u8) {
+        let _ = self.queue.try_send(HudInput::SdNotice(code));
     }
 
     pub fn swipe(&self, swipe: Swipe) {
@@ -1093,6 +1110,9 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 if auto_bright { state.manual_light_until = 0; }
                 let _ = chosen.try_send(HudInput::Custom(config, rain_lock, auto_bright));
             }
+            Some(Message::SdRequest { sub, name }) => {
+                state.sd_ble_req = Some((sub, name));
+            }
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
             Some(Message::Battery(level)) => state.phone_battery=Some(level),
             Some(Message::ClearWeather) => state.weather=None,
@@ -1178,6 +1198,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         };
         let mut decoder = hlp::Decoder::default();
         let (mut epoch, mut expected) = (0, 0);
+        let mut sd_xfer_id: u8 = 0;
         // The phone that has said hello on this connection.
         let mut greeted = None;
         for input in inputs {
@@ -1240,6 +1261,46 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::BestDrag(best_ds) => {
                     let _ = store_u32(c"b060", u32::from(best_ds));
                     log::info!("New real 0-60 km/h record saved: {}.{}s", best_ds / 10, best_ds % 10);
+                    continue;
+                }
+                HudInput::SdNotice(code) => {
+                    let peer = link.lock().unwrap().peer;
+                    if let Some(conn) = peer {
+                        let _ = taps.lock().notify_with(&[0x62, code], conn);
+                    }
+                    continue;
+                }
+                HudInput::SdReply { kind, payload } => {
+                    let (peer, gen_start) = {
+                        let s = link.lock().unwrap();
+                        (s.peer, s.generation)
+                    };
+                    if let Some(conn) = peer {
+                        sd_xfer_id = sd_xfer_id.wrapping_add(1).max(1);
+                        let mtu = usize::from(unsafe { sys::ble_att_mtu(conn) }.saturating_sub(3)).clamp(20, 512);
+                        let chunks = waydial_firmware::trip::encode_ble_chunks(kind, sd_xfer_id, &payload, mtu);
+                        let total = chunks.len();
+                        let mut sent_ok = 0usize;
+                        for pkt in &chunks {
+                            let still_alive = {
+                                let s = link.lock().unwrap();
+                                s.peer == Some(conn) && s.generation == gen_start
+                            };
+                            if !still_alive { break; }
+                            let ok = (0..40).any(|attempt| {
+                                if attempt > 0 {
+                                    std::thread::sleep(std::time::Duration::from_millis(8));
+                                }
+                                taps.lock().notify_with(pkt, conn).is_ok()
+                            });
+                            if !ok { break; }
+                            sent_ok += 1;
+                            if total > 4 {
+                                std::thread::sleep(std::time::Duration::from_millis(6));
+                            }
+                        }
+                        log::info!("SD BLE stream kind=0x{kind:02x} bytes={} chunks={sent_ok}/{total} mtu={mtu}", payload.len());
+                    }
                     continue;
                 }
                 HudInput::MapReady(epoch,id,ok) => {
