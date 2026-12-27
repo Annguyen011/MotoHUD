@@ -284,6 +284,7 @@ pub struct Receiver {
     yaw_slope: f32,
     shift: (f32, f32),
     ease_ms: u64,
+    shift_ms:u64,
 }
 
 impl Receiver {
@@ -324,12 +325,18 @@ impl Receiver {
                 }
             }
         }
+        // Correct drift across most of the measured sample interval instead
+        // of snapping back over a fixed 400 ms on slow GPS feeds.
+        self.shift_ms=if shift.0*shift.0+shift.1*shift.1<=9.0 {400}
+            else {(interval*3/4).clamp(260,800)};
         self.shift=shift;
         self.yaw_offset=offset;
         let angle_ms=180+offset.unsigned_abs() as u64*480/16384;
         // Spread small turns over the observed update cadence. Never let an
         // old velocity overshoot the target or carry a turn into a reversal.
-        self.ease_ms=angle_ms.max(interval.min(1000)*3/5).min(720);
+        let cadence=interval.min(1000);
+        let blend=if offset.unsigned_abs()>4096 {cadence*4/5}else{cadence*3/5};
+        self.ease_ms=angle_ms.max(blend).min(800);
         self.yaw_slope=if slope*(offset as f32)<0.0 {
             let limit=2.0*offset.unsigned_abs() as f32/self.ease_ms as f32;
             slope.clamp(-limit,limit)
@@ -339,7 +346,8 @@ impl Receiver {
     }
 
     fn correction(&self, age:u64) -> (f32,f32) {
-        let t=age.min(400) as f32/400.0;
+        let window=self.shift_ms.max(1);
+        let t=age.min(window) as f32/window as f32;
         let k=(1.0-t)*(1.0-t)*(1.0+2.0*t);
         (self.shift.0*k,self.shift.1*k)
     }
@@ -425,6 +433,18 @@ mod tests {
         assert!((y(&rx,1400)-168.0).abs()<0.1);
         assert!(rx.accept(pkt(3,3,165.0),1500));
         assert!((y(&rx,1500)-165.0).abs()<0.1);
+    }
+
+    #[test]
+    fn gps_correction_has_no_jump_and_expires(){
+        let mut rx=Receiver::default();
+        let pkt=|sequence,x|Navigation{sequence,session:7,flags:GUIDANCE,
+            pose:Some(MapPose::new(1,(x,80.0),0.0)),..Default::default()};
+        rx.accept(pkt(1,80.0),0);
+        rx.accept(pkt(2,86.0),1000);
+        assert_eq!(rx.displayed(1000).unwrap().pose.unwrap().position().0,80.0);
+        assert_eq!(rx.displayed(1375).unwrap().pose.unwrap().position().0,83.0);
+        assert_eq!(rx.displayed(1750).unwrap().pose.unwrap().position().0,86.0);
     }
 
     #[test]

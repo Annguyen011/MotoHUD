@@ -1,3 +1,9 @@
+## MotoHUD 0.12.0 / LCD147 0.7.0
+
+- GPS, network and fused providers are registered independently where available. Start requires a fix at most 5 seconds old within 35 m. GPS wait ends after 30 s. OSRM has a 20 s deadline with late result rejection. Failed network requests can retry on validated connectivity with a fresh fix. Test Android 9 indoors, outdoors, after Wi-Fi handover and with data disabled. Opening external Google Maps passes the destination and exits MotoHUD navigation. The external app does not supply its route to this HUD.
+- Swipe down outside brightness mode for the phone panel. It closes after five seconds or a tap/swipe. Encrypted extras type 9 carries transport state and a short manufacturer/model label, not a unique ID, SSID or phone number. The phone supplies internet over its own connection. ESP Wi-Fi remains disabled. While following an active route on unmetered validated phone Wi-Fi, the phone map can fetch one tile up to 900 m ahead after visible requests. OpenFreeMap sees the requested tile area. A download in progress may finish after network handover.
+- Centered route tangents span up to 18 m either side of the rider. Firmware blends larger position corrections and turns over the measured packet cadence. No change to the safety cues. Check 90-degree turns, new patches, interrupted updates and BLE reconnect on hardware. No FPS or field results yet.
+
 ## MotoHUD 0.11.0 / LCD147 0.6.0
 
 - Online OpenFreeMap viewport, temporary tile cache, explicit Photon search with optional rounded 0.01-degree location bias, and OSRM driving routes. Demo stays synthetic. No Hanoi road pack, inferred Waze road line, local speed limit or sign fallback. Existing files on the PC are left untouched.

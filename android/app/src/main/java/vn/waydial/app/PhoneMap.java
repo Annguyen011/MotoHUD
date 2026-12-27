@@ -89,6 +89,14 @@ final class PhoneMap {
             c.drawBitmap(t.image,null,new RectF(l,u,l+(float)span+.5f,u+(float)span+.5f),paint);
             visible=true;
         }
+        // One optional tile on the actual route. Leave room for every visible
+        // tile in the LRU even when zoomed out, and never guess a bearing.
+        NavEngine.Point ahead=view.upcoming;
+        if(visible && !busy && ahead!=null && (x1-x0+1)*(y1-y0+1)<10){
+            int x=(int)MapPatch.tileX(ahead.lon),y=(int)MapPatch.tileY(ahead.lat);
+            if(x>=0 && x<N && y>=0 && y<N && cache.get(y*N+x)==null)
+                load(x,y,MapPatch.pixelsPerTile(ahead.lat));
+        }
         if(!visible){
             paint.setTextSize(12*dp);paint.setColor(0xff48615a);
             c.drawText(busy?"Đang tải bản đồ…":"Chưa tải được nền · Kiểm tra mạng",12*dp,22*dp,paint);

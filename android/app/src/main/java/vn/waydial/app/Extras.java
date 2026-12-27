@@ -28,6 +28,23 @@ final class Extras {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WayDialBle screen;
     private final android.os.BatteryManager battery;
+    private final android.net.ConnectivityManager internet;
+    private long networkAt;
+    private int lastNetwork;
+    // 0 unknown, 1 unvalidated, 2 Wi-Fi, 3 mobile, 4 other validated transport.
+    int network(){
+        try{
+            if(internet==null)return 0;
+            android.net.NetworkCapabilities c=internet.getNetworkCapabilities(internet.getActiveNetwork());
+            if(c==null || !c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))return 1;
+            if(c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))return 2;
+            return c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)?3:4;
+        }catch(SecurityException ignored){return 0;}
+    }
+    boolean unmeteredWifi(){
+        try{return network()==2 && !internet.isActiveNetworkMetered();}
+        catch(SecurityException denied){return false;}
+    }
     private long batteryAt,manualAt=-10000;
     private int request;
     private DriveApi.Destination town;
@@ -68,6 +85,7 @@ final class Extras {
 
     Extras(Context context, WayDialBle screen,Runnable changed) {
         this.changed=changed;
+        internet=context.getSystemService(android.net.ConnectivityManager.class);
         battery=context.getSystemService(android.os.BatteryManager.class);
         this.screen = screen;
         music = new Music(context, screen::sendExtra);
@@ -81,6 +99,13 @@ final class Extras {
     void tick(Location place) {
         long now = SystemClock.elapsedRealtime();
         latest=place;
+        if(!connected || now>=networkAt){
+            int transport=network();networkAt=now+5000;
+            if(!connected || transport!=lastNetwork){
+                screen.sendExtra(BlePolicy.phone(android.os.Build.MANUFACTURER,android.os.Build.MODEL,transport));
+                lastNetwork=transport;
+            }
+        }
         if(weather!=null && now-weatherAt>=STALE_MS){
             weather=null;detail="Dự báo đã hết hạn";screen.sendExtra(new byte[]{2});
         }

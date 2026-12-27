@@ -5,6 +5,10 @@ final class BlePolicyTest {
         if (!condition) throw new AssertionError(reason);
     }
     public static void main(String[] args) {
+        byte[] phone=BlePolicy.phone("OPPO","CPH2083",2);
+        if(phone[0]!=9 || phone[1]!=2 || !new String(phone,2,phone.length-2,java.nio.charset.StandardCharsets.UTF_8).equals("OPPO CPH2083"))throw new AssertionError();
+        byte[] longName=BlePolicy.phone("abc","Điện thoại Việt Hàn",3);
+        if(longName.length>20 || new String(longName,java.nio.charset.StandardCharsets.UTF_8).contains("�"))throw new AssertionError();
         for(int kind:new int[]{2,3}){
             int h=kind==2?15:11;
             byte[] raw=new byte[h+242];raw[0]=(byte)kind;

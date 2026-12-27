@@ -51,10 +51,15 @@ final class DriveApi {
         return found;
     }
 
+    static final class RouteError extends IOException {
+        RouteError(String reason){super(reason);}
+    }
     static DriveRoute route(NavEngine.Point from,Destination to) throws Exception {
         String url="https://router.project-osrm.org/route/v1/driving/"+from.lon+","+from.lat+";"+to.lon+","+to.lat
             +"?overview=false&steps=true&geometries=geojson";
         JSONObject response=get(url);
+        if(!"Ok".equals(response.optString("code")))throw new RouteError("Không có tuyến ô tô phù hợp · Chọn lại điểm");
+
         JSONArray steps=response.getJSONArray("routes").getJSONObject(0).getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
         ArrayList<double[]> points=new ArrayList<>();
         ArrayList<DriveRoute.Step> turns=new ArrayList<>();
@@ -78,7 +83,9 @@ final class DriveApi {
             }
         }
         DriveRoute result=new DriveRoute(points.toArray(new double[0][]),turns);
-        if(NavEngine.distance(to,result.road.points[result.road.points.length-1])>100) throw new IOException();
+        if(NavEngine.distance(to,result.road.points[result.road.points.length-1])>100) throw new RouteError("Đích cách đường ô tô hơn 100 m · Ghim tại cổng hoặc đường vào");
+        if(NavEngine.distance(from,result.road.points[0])>Math.max(25,from instanceof NavEngine.Fix?((NavEngine.Fix)from).accuracy*1.6:25))
+            throw new RouteError("Điểm đầu ở xa đường ô tô · Di chuyển gần đường và thử lại");
         return result;
     }
 }

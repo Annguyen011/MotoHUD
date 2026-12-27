@@ -9,6 +9,14 @@ final class BlePolicy {
     private BlePolicy() {}
 
     // Both payloads contain a fixed header followed by two length-prefixed UTF-8 strings.
+    static byte[] phone(String brand,String model,int transport){
+        String name=model.toLowerCase(java.util.Locale.ROOT).startsWith(brand.toLowerCase(java.util.Locale.ROOT))
+                ?model:brand+" "+model;
+        byte[] text=name.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int n=prefix(text,0,text.length,18);
+        byte[] result=new byte[2+n];result[0]=9;result[1]=(byte)transport;
+        System.arraycopy(text,0,result,2,n);return result;
+    }
     static byte[] compact(byte[] msg,int mtu) {
         int limit=Math.max(23,mtu)-3;
         if(msg.length<=limit || (msg[0]!=2 && msg[0]!=3))return msg;

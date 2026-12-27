@@ -32,6 +32,7 @@ final class MapPreview extends View {
     private boolean demo;
     int routeColor=0xff2169ea;
     DriveApi.Destination destination;
+    NavEngine.Point upcoming;
     boolean inspecting;
     java.util.function.Consumer<DriveApi.Destination> onPin;
     private final android.view.GestureDetector gestures;

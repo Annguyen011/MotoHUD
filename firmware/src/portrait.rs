@@ -74,6 +74,27 @@ impl Portrait {
         let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
+        if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
+            self.pixels.fill(BG);
+            self.plate(64,7,108,11,2,RIM);
+            self.centered(Face::Small,"KẾT NỐI",86,30,160,CYAN);
+            self.plate(6,49,166,136,14,DIAL);
+            let info=state.faces.phone.as_deref();
+            let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
+            self.centered(Face::Medium,model,86,77,152,WHITE);
+            self.centered(Face::Small,if state.connected{"BLE đã nối"}else{"Mở MotoHUD"},86,111,150,
+                if state.connected{ACTIVE}else{AMBER});
+            let net=match info.map(|p|p.0){
+                Some(1)=>"Chưa xác thực mạng",Some(2)=>"Wi-Fi",Some(3)=>"Dữ liệu di động",
+                Some(4)=>"Có Internet",_=>"Chưa rõ",
+            };
+            self.centered(Face::Small,"Mạng điện thoại",86,163,162,MUTED);
+            self.centered(Face::Small,net,86,188,168,WHITE);
+            let pin=state.faces.phone_battery.map(|b|format!("Pin {b}%")).unwrap_or_else(||"Pin --".into());
+            self.centered(Face::Medium,&pin,86,231,162,ACTIVE);
+            self.centered(Face::Small,"Vuốt lên để đóng",86,292,164,MUTED);
+            return;
+        }
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
             let nav=state.navigation.unwrap_or_default();
             if let Some(pin)=state.destination.as_deref() {

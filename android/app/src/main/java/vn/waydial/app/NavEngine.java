@@ -30,6 +30,15 @@ final class NavEngine {
         }
 
         boolean fresh(long now) { return now >= time && now - time <= MAX_FIX_AGE; }
+        boolean guidance(long now) {return fresh(now) && accuracy>0 && accuracy<=35;}
+        boolean preferOver(Fix old,long now){
+            if(!fresh(now) || !(accuracy>0))return false;
+            if(old==null || !old.fresh(now))return true;
+            if(time<old.time)return false;
+            if(guidance(now)!=old.guidance(now))return guidance(now);
+            if(time==old.time)return accuracy<old.accuracy;
+            return now-old.time>=2200 || accuracy<=Math.max(12,old.accuracy*1.8);
+        }
         boolean usable(long now) { return fresh(now) && accuracy > 0 && accuracy <= 45; }
 
         double kmh(long now) {
@@ -90,7 +99,7 @@ final class NavEngine {
         }
 
         /** Point at a distance along the route. */
-        private Point at(double along) {
+        Point at(double along) {
             along = Math.max(0, Math.min(meters, along));
             int i = Math.max(0,lowerBound(along)-1);
             double span = cumulative[i + 1] - cumulative[i];
@@ -104,6 +113,14 @@ final class NavEngine {
             // A centred tangent eases into and out of a corner. Keep the actual
             // rider on the polyline, including on a tight hairpin.
             Point a=at(along-12), b=at(along+12);
+            // Blend three local tangents to reduce the angular jerk at a vertex.
+            Point c=at(along-6), d=at(along+6);
+            Point e=at(along-18), f=at(along+18);
+            double x=(b.lon-a.lon)*2+(d.lon-c.lon)+(f.lon-e.lon);
+            double y=(b.lat-a.lat)*2+(d.lat-c.lat)+(f.lat-e.lat);
+            double sx=Math.cos(Math.toRadians(origin.lat));
+            if(distance(a,b)>12 && Math.hypot(x*sx,y)*111195>45)
+                return new Frame(origin,Math.atan2(x*sx,y));
             if(distance(a,b)<2) {
                 a=origin; b=at(along+3);
                 if(distance(a,b)<1){a=at(along-3); b=origin;}

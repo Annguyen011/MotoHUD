@@ -481,6 +481,8 @@ impl Picture {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Faces {
     pub phone_battery: Option<u8>,
+    pub panel: bool,
+    pub phone: Option<Arc<(u8,String)>>,
     pub dial: Dial,
     pub now: Option<u32>,
     pub weather: Option<Arc<Weather>>,
@@ -495,6 +497,7 @@ pub enum Message<'a> {
     /// Seconds since 1970 on the rider's own clock.
     Time(u32),
     Battery(u8),
+    Phone(u8,String),
     ClearWeather,
     Weather(Weather),
     Song(Option<Song>),
@@ -518,6 +521,11 @@ impl<'a> Message<'a> {
         let (&kind, data) = data.split_first()?;
         Some(match kind {
             1 => Self::Time(u32::from_le_bytes(data.try_into().ok()?)).filter_time()?,
+            9 if (2..=19).contains(&data.len()) && data[0]<=4 => {
+                let name=std::str::from_utf8(&data[1..]).ok()?.trim();
+                if name.is_empty() || name.chars().any(char::is_control){return None;}
+                Self::Phone(data[0],name.to_owned())
+            }
             8 if data.len()==1 && data[0]<=100 => Self::Battery(data[0]),
             2 if data.is_empty() => Self::ClearWeather,
             2 => {
@@ -684,6 +692,10 @@ mod tests {
 
     #[test]
     fn reads_what_the_phone_sends() {
+        assert_eq!(Message::decode(&[9,2,65]),Some(Message::Phone(2,"A".into())));
+        for bad in [&[9,2][..],&[9,5,65],&[9,1,255],&[9,1,10]]{
+            assert_eq!(Message::decode(bad),None);
+        }
         assert_eq!(Message::decode(&[8,83]),Some(Message::Battery(83)));
         assert_eq!(Message::decode(&[8,101]),None);
         assert_eq!(Message::decode(&[2]),Some(Message::ClearWeather));

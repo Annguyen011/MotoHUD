@@ -49,6 +49,8 @@ pub struct Link {
     lit_at: Option<u64>,
     quick_at: Option<u64>,
     phone_battery: Option<u8>,
+    phone: Option<Arc<(u8,String)>>,
+    panel_until: u64,
     touch_view: Option<View>,
     idle_touch: bool,
     demo_touch: bool,
@@ -204,6 +206,8 @@ impl Link {
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             phone_battery:self.phone_battery,
+            panel: now<self.panel_until && self.passkey.is_none() && self.ota.update()==Update::Idle,
+            phone: if now<self.panel_until {self.phone.clone()} else {None},
             dial: self.dial,
             now: self.clock.filter(|_| view == View::Clock)
                 .map(|(seconds, at)| seconds.wrapping_add((now.saturating_sub(at) / 1000) as u32)),
@@ -429,6 +433,11 @@ impl Swiper {
             return;
         }
         let now = millis();
+        if now<state.panel_until {state.panel_until=0;return;}
+        if swipe==Swipe::Down && !state.lighting(now) {
+            state.panel_until=now+5000;
+            return;
+        }
         if swipe == Swipe::Up {
             state.lit_at = Some(now);
             return;
@@ -451,6 +460,7 @@ impl Swiper {
         let mut state = self.link.lock().unwrap();
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
+        if free && now<state.panel_until {state.panel_until=0;return;}
         if free && state.lighting(now) {
             state.lit_at = Some(now);
             let level = light::tapped(state.light, y);
@@ -582,7 +592,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.destination = None;
         state.hud = None;
         state.song = None;
-        state.phone_battery=None;
+        state.phone_battery=None;state.phone=None;state.panel_until=0;
         state.weather=None;
         state.incoming_picture = Parts::default();
         state.incoming_map = Assembler::default();
@@ -777,6 +787,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         match Message::decode(args.recv_data()) {
             Some(Message::Time(seconds)) => state.clock = Some((seconds, now)),
             Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
+            Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
             Some(Message::Battery(level)) => state.phone_battery=Some(level),
             Some(Message::ClearWeather) => state.weather=None,
             Some(Message::Weather(weather)) => state.weather = Some((Arc::new(weather), now)),

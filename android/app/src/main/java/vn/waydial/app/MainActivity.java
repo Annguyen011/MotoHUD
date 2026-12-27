@@ -559,7 +559,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             if(service!=null){service.extras.music.sync();changed();}
         }));
 
-        TextView hint = text("Chạm giữa HUD để đổi mặt đồng hồ khi chờ hoặc chuyển bản đồ và mũi tên khi dẫn đường. Vuốt ngang để đổi màn. Vuốt lên để chỉnh sáng, vuốt xuống để đóng.", 14, MUTED, false);
+        TextView hint = text("Vuốt xuống để xem điện thoại, pin và mạng. Chạm giữa HUD để đổi mặt đồng hồ khi chờ hoặc chuyển bản đồ và mũi tên khi dẫn đường. Vuốt ngang để đổi màn. Vuốt lên để chỉnh sáng, vuốt xuống để đóng.", 14, MUTED, false);
         hint.setPadding(dp(4), dp(20), dp(4), 0);
         page.addView(hint);
         TextView credit = text("Bản đồ: OpenFreeMap © OpenMapTiles, dữ liệu © OpenStreetMap. Thời tiết: Open-Meteo.com (CC BY 4.0).", 12, MUTED, false);
@@ -746,7 +746,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử lại":"Đi đến đây");
+        driveButton.setText(service.awaitingGps()?"Chờ GPS…":(service.canRetry() || service.gpsExpired)?"Thử lại":"Đi đến đây");
         driveButton.setEnabled(!updating && !service.awaitingGps());
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
@@ -769,6 +769,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":" · "+service.previewMeters()+" m"):
             service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
         preview.destination=service.destination;
+        preview.upcoming=service.drive!=null && service.previewGuidance() && !service.drive.arrived
+            && service.extras.unmeteredWifi()?service.drive.road.at(Math.min(service.drive.road.meters,service.drive.along+900)):null;
         preview.inspecting=service.showingPin();
         preview.show(service.displayMap(),service.showingPin()?null:service.previewFrame(),service.showingPin()?null:service.previewShape(),demo);
         if(service.showingPin()) {
@@ -840,13 +842,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 "Chỉ xem trên điện thoại; kết nối HUD để kiểm thử BLE.", null, null);
         } else if (selectedPlace) {
             String note=service.routeStatus;
-            if(service.inspecting && !service.awaitingGps()) {
+            if(service.inspecting && !service.awaitingGps() && !service.gpsExpired) {
                 note=ready?service.bluetooth.mapStatus():"Xem trước trên điện thoại · Chưa kết nối HUD";
                 if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth())note="Cần quyền vị trí và thiết bị ở gần";
             }
             if(service.drive!=null && service.previewGuidance() && !service.drive.arrived)
                 note=String.format(java.util.Locale.US,"Còn %.1f km · %s",(service.drive.road.meters-service.drive.along)/1000, note);
-            map(service.destination.label,INK,note,null,null);
+            final DriveApi.Destination end=service.destination;
+            boolean fallback=service.offerMaps();
+            map(end.label,INK,note,fallback?"Mở Google Maps ngoài app":null,v->{
+                Uri uri=Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+end.lat+","+end.lon);
+                try{startActivity(new Intent(Intent.ACTION_VIEW,uri));service.cancelDrive();}
+                catch(android.content.ActivityNotFoundException missingApp){
+                    android.widget.Toast.makeText(this,"Không tìm thấy ứng dụng bản đồ hoặc trình duyệt",android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
         } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()) {
             map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác và Thiết bị ở gần để vẽ bản đồ quanh xe.",
                 "Mở cài đặt quyền", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

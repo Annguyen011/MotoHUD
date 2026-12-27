@@ -7,6 +7,11 @@ public final class DriveRouteTest {
         if(Campus.match("VKU")!=3 || Campus.match("ĐH Việt Hàn")!=3 ||
            Campus.match("470 Tran Dai Nghia")!=1 || Campus.match("vku khu V")!=2 ||
            Campus.match("Việt Nam")!=0) throw new AssertionError("VKU search");
+        NavEngine.Fix weak=new NavEngine.Fix(0,0,42,0,0,0,10);
+        NavEngine.Fix good=new NavEngine.Fix(0,0,12,0,0,0,11);
+        check(good.preferOver(weak,11) && !weak.guidance(11));
+        check(!good.guidance(5012) && !weak.preferOver(good,11));
+        check(!new NavEngine.Fix(0,0,90,0,0,0,12).preferOver(good,12));
         DriveRoute trip=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001},{.002,.001}},
             Arrays.asList(new DriveRoute.Step(1,2,"A"),new DriveRoute.Step(2,1,"B")));
         double corner=trip.road.cumulative[1];
@@ -24,7 +29,7 @@ public final class DriveRouteTest {
         check(dup.lowerBound(0)==0 && dup.lowerBound(.1)==2);
         check(Double.isFinite(dup.frame(0).heading));
         double previous=0;
-        for(int i=-12;i<=12;i++){
+        for(int i=-18;i<=18;i++){
             NavEngine.Frame frame=trip.road.frame(corner+i);
             check(frame.heading>=previous-1e-5 && frame.heading-previous<.10);
             if(i==0)check(Math.abs(frame.heading-Math.PI/4)<.01);

@@ -91,6 +91,9 @@ public final class NavigationService extends Service implements LocationListener
     private long publishedFix=-1, publishedAt=-1;
     private int sentTurn=-1;
     boolean awaitingGps(){return waitingForFix;}
+    boolean gpsExpired;
+    boolean offerMaps(){return waitingForFix || gpsExpired || canRetry() || (drive!=null && !previewGuidance);}
+
     DriveApi.Destination destination;
     DriveRoute drive;
     String routeStatus="";
@@ -122,6 +125,7 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null; destinationMap=null;
+        cancelRequest();gpsExpired=false;
         arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
         routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
         previewShape=null; previewGuidance=false;
@@ -129,10 +133,25 @@ public final class NavigationService extends Service implements LocationListener
         follow(); changed();
     }
 
+    private long waitingSince;
+    private java.util.concurrent.Future<?> currentRoute;
+    private Runnable deadline;
+    private boolean recoverOnline;
+    private void cancelRequest(){
+        if(deadline!=null)main.removeCallbacks(deadline);
+        if(currentRoute!=null)currentRoute.cancel(true);
+        currentRoute=null;deadline=null;recoverOnline=false;
+    }
+    private String accuracyText(){
+        return fix==null?"Chưa có vị trí":"Sai số ±"+Math.round(fix.accuracy)+" m";
+    }
     void startDrive() {
         if(destination==null || routing) return;
+        gpsExpired=false;
         if(!hasFix() || fix.accuracy>35) {
-            waitingForFix=true;
+            waitingForFix=true;waitingSince=SystemClock.elapsedRealtime();
+            if(running && !locating)foreground(true);
+            follow();
             routeStatus="Đang chờ GPS ≤ 35 m · Sẽ tự bắt đầu";
             changed();return;
         }
@@ -149,6 +168,7 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     private void requestRoute() {
+        cancelRequest();
         final int token=++generation;
         final NavEngine.Point start=fix;
         final DriveApi.Destination goal=destination;
@@ -156,16 +176,32 @@ public final class NavigationService extends Service implements LocationListener
         routing=true; drive=null; previewShape=null; previewGuidance=false;
         routeStatus="Đang tính tuyến ô tô…";
         changed();
-        router.execute(()->{
+        deadline=()->{
+            if(token!=generation || !routing)return;
+            generation++;cancelRequest();routing=false;
+            routeStatus="Máy chủ tính tuyến quá 20 giây · Thử lại hoặc mở Maps";
+            changed();
+        };
+        main.postDelayed(deadline,20000);
+        currentRoute=router.submit(()->{
             DriveRoute result=null;
-            try { result=DriveApi.route(start,goal); } catch(Exception unavailable) { /* keep coordinates out of logs */ }
+            String reason="Không đọc được tuyến · Chọn điểm trên đường";
+            boolean network=false;
+            try { result=DriveApi.route(start,goal); }
+            catch(DriveApi.RouteError e){reason=e.getMessage();}
+            catch(java.io.IOException e){reason="Không liên lạc được OSRM · Kiểm tra Internet hoặc thử lại";network=true;}
+            catch(Exception invalid){/* Never log coordinates. */}
             final DriveRoute route=result;
+            final String message=reason;
+            final boolean retryNetwork=network;
             main.post(()->{
-                if(token!=generation) return;
-                routing=false; drive=route; misses=0;
-                retryAt=SystemClock.elapsedRealtime()+30000;
-                routeStatus=route==null?"Không lấy được tuyến · Kiểm tra mạng hoặc điểm đến":"Đang xác định vị trí";
-                changed();
+                if(token!=generation)return;
+                main.removeCallbacks(deadline);deadline=null;currentRoute=null;
+                routing=false;drive=route;misses=0;
+                recoverOnline=retryNetwork && extras.network()==1;
+                retryAt=SystemClock.elapsedRealtime()+10000;
+                routeStatus=route==null?message:"Đang xác định vị trí";
+                main.removeCallbacks(tick);main.post(tick);changed();
             });
         });
     }
@@ -342,7 +378,7 @@ public final class NavigationService extends Service implements LocationListener
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_directions)
             .setContentTitle(locating ? "MotoHUD chạy ngầm" : "Bản đồ đồng hồ đang tạm dừng")
-            .setContentText(locating ? "Tự gửi bản đồ khi đồng hồ kết nối. GPS chỉ bật lúc đó."
+            .setContentText(locating ? "Tự gửi bản đồ khi đồng hồ kết nối. GPS hoạt động khi xem bản đồ hoặc dẫn đường."
                 : "Chạm để mở MotoHUD và bật lại bản đồ.")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, options))
             .addAction(new Notification.Action.Builder(null, "Dừng",
@@ -362,15 +398,17 @@ public final class NavigationService extends Service implements LocationListener
     /** Matches GPS, the Waze link and the wake lock to whether the screen is connected. */
     private void follow() {
         boolean connected = running && bluetooth != null && bluetooth.isReady();
-        boolean wanted = running && (connected || previewActive || navigating) && demo == null;
+        boolean wanted = running && (connected || previewActive || navigating || waitingForFix) && demo == null;
         if (wanted && !listening && locating) {
-            try {
-                locator.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
-                listening = true;
-                // Fills in where satellites are out of sight, as Waze does.
-                if (Build.VERSION.SDK_INT >= 31 && locator.hasProvider(LocationManager.FUSED_PROVIDER))
-                    locator.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000, 0, this);
-            } catch (SecurityException | IllegalArgumentException error) { Log.w("WayDial", "No GPS", error); }
+            for(String provider:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER,"fused"}){
+                try {
+                    if(!locator.getAllProviders().contains(provider))continue;
+                    locator.requestLocationUpdates(provider,1000,0,this);
+                    listening=true;
+                    Location last=locator.getLastKnownLocation(provider);
+                    if(last!=null)onLocationChanged(last);
+                } catch(SecurityException | IllegalArgumentException ignored){}
+            }
         } else if (!wanted && listening) {
             locator.removeUpdates(this);
             listening = false;
@@ -384,7 +422,7 @@ public final class NavigationService extends Service implements LocationListener
             if(!previewActive || !running || demo!=null)extras.music.stop();
         }
         main.removeCallbacks(tick);
-        if (demo != null || wanted || connected) main.post(tick);
+        if (demo != null || wanted || connected || waitingForFix) main.post(tick);
     }
 
     /** Good enough for the weather, also indoors. */
@@ -413,8 +451,7 @@ public final class NavigationService extends Service implements LocationListener
             location.hasBearing()?location.getBearing():Double.NaN,
             location.getElapsedRealtimeNanos()/1000000); } catch (IllegalArgumentException invalid) { return; }
         long now = SystemClock.elapsedRealtime();
-        if (!next.fresh(now) || !(next.accuracy > 0) || (fix != null && next.time <= fix.time)) return;
-        if (!LocationManager.GPS_PROVIDER.equals(location.getProvider()) && fix != null && fix.usable(now)) return;
+        if(!next.preferOver(fix,now))return;
         fix = next;
         if(navigating || waitingForFix){main.removeCallbacks(tick);main.post(tick);}
     }
@@ -442,10 +479,22 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();
-        if(waitingForFix && destination!=null && !routing && hasFix() && fix.accuracy<=35) {
-            startDrive();
-            return;
+        if(waitingForFix && !running && now-waitingSince>=5000){
+            waitingForFix=false;gpsExpired=true;
+            routeStatus="Dịch vụ vị trí chưa chạy · Mở lại ứng dụng";
+            changed();return;
         }
+        if(waitingForFix && destination!=null && !routing){
+            if(fix!=null && fix.guidance(now)){startDrive();return;}
+            long elapsed=(now-waitingSince)/1000;
+            if(elapsed>=30){
+                waitingForFix=false;gpsExpired=true;
+                routeStatus=accuracyText()+" · Ra chỗ thoáng rồi thử lại";
+
+            }else routeStatus=accuracyText()+" · Cần ≤35 m · "+(30-elapsed)+" s";
+        }
+        if(recoverOnline && canRetry() && !waitingForFix && destination!=null && extras.network()>=2 &&
+           fix!=null && fix.guidance(now)){recoverOnline=false;requestRoute();}
         if (running && !navigating && Build.VERSION.SDK_INT>=29 && (bluetooth.isReady() || previewActive)) waze.sync(true);
         if (bluetooth.isReady()) extras.tick(lastPlace());
         else if(previewActive)extras.music.tick();
@@ -528,7 +577,7 @@ public final class NavigationService extends Service implements LocationListener
         listener = null;
         follow();
         main.removeCallbacksAndMessages(null);
-        generation++; router.shutdownNow();
+        generation++;cancelRequest(); router.shutdownNow();
         if(destinationSource!=null) destinationSource.close();
         extras.destroy();
         map.close();
