@@ -396,6 +396,12 @@ final class DriveApi {
     static ArrayList<DriveRoute> valhalla(NavEngine.Point from, Destination to,
                                           boolean motorcycle, boolean avoidHighways,
                                           CancelToken token) throws IOException {
+        return valhalla(from, to, motorcycle, avoidHighways, Double.NaN, token);
+    }
+
+    static String valhallaRequestJson(NavEngine.Point from, Destination to,
+                                      boolean motorcycle, boolean avoidHighways,
+                                      double bearingDeg) {
         String costing = motorcycle ? "motorcycle" : "auto";
         String options = motorcycle
             ? (avoidHighways
@@ -404,18 +410,41 @@ final class DriveApi {
             : (avoidHighways
                 ? ",\"costing_options\":{\"auto\":{\"use_highways\":0.1,\"use_tolls\":0.1}}"
                 : "");
-        String request=String.format(Locale.US,
-            "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f},{\"lat\":%.6f,\"lon\":%.6f}],"+
-            "\"costing\":\"%s\"%s,\"alternates\":2,\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
-            from.lat,from.lon,to.lat,to.lon,costing,options);
-        String url="https://valhalla1.openstreetmap.de/route?json="+java.net.URLEncoder.encode(request,"UTF-8");
-        String label = motorcycle ? (avoidHighways ? "Xe máy · ưu tiên tránh cao tốc" : "Xe máy · Valhalla") : "Valhalla";
-        try {
-            return parseRoutes(readBody(url,4000,7500,MAX_ROUTE_BYTES,true,token),from,to,label,Double.NaN);
-        } catch(CancelledException stop) { throw stop; }
-        catch(IOException error) {
-            throw new RouteError((motorcycle ? "Chưa có tuyến xe máy · " : "Valhalla · ")+describeNetworkError(error),false,true);
+        String origin;
+        if (Double.isFinite(bearingDeg)) {
+            int heading = (((int) Math.round(bearingDeg)) % 360 + 360) % 360;
+            origin = String.format(Locale.US, "{\"lat\":%.6f,\"lon\":%.6f,\"heading\":%d,\"heading_tolerance\":55}",
+                from.lat, from.lon, heading);
+        } else {
+            origin = String.format(Locale.US, "{\"lat\":%.6f,\"lon\":%.6f}", from.lat, from.lon);
         }
+        return String.format(Locale.US,
+            "{\"locations\":[%s,{\"lat\":%.6f,\"lon\":%.6f}]," +
+            "\"costing\":\"%s\"%s,\"alternates\":2,\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
+            origin, to.lat, to.lon, costing, options);
+    }
+
+    static ArrayList<DriveRoute> valhalla(NavEngine.Point from, Destination to,
+                                          boolean motorcycle, boolean avoidHighways,
+                                          double bearingDeg, CancelToken token) throws IOException {
+        String label = motorcycle ? (avoidHighways ? "Xe máy · ưu tiên tránh cao tốc" : "Xe máy · Valhalla") : "Valhalla";
+        boolean useHeading = Double.isFinite(bearingDeg);
+        for (int attempt = 0; attempt < (useHeading ? 2 : 1); attempt++) {
+            double h = attempt == 0 && useHeading ? bearingDeg : Double.NaN;
+            String request = valhallaRequestJson(from, to, motorcycle, avoidHighways, h);
+            String url = "https://valhalla1.openstreetmap.de/route?json=" + java.net.URLEncoder.encode(request, "UTF-8");
+            try {
+                return parseRoutes(readBody(url, 4000, 7500, MAX_ROUTE_BYTES, true, token), from, to, label, h);
+            } catch (CancelledException stop) {
+                throw stop;
+            } catch (RouteError err) {
+                if (attempt == 0 && useHeading) continue;
+                throw err;
+            } catch (IOException error) {
+                throw new RouteError((motorcycle ? "Chưa có tuyến xe máy · " : "Valhalla · ") + describeNetworkError(error), false, true);
+            }
+        }
+        throw new RouteError("Không có tuyến khả dụng nối hai điểm", false, true);
     }
 
     private static ArrayList<DriveRoute> fetchRoutes(NavEngine.Point from, Destination to, boolean alternate,

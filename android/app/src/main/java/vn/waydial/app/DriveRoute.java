@@ -52,14 +52,67 @@ final class DriveRoute {
     }
     int maneuverIndex;
     double along, error;
+    boolean headingDiverged;
 
     void restart() {
         along = error = 0;
+        headingDiverged = false;
         arrived = false;
         remainingSec = durationSec;
         matchedAt = -1;
         accepted = null; frame = null; geometry = null;
         lastSpeed = 0;
+    }
+
+    /**
+     * Snap onto this route from anywhere along its length (used for instant 0ms alternate-route
+     * adoption when the rider deliberately turns onto another fetched route, or right after a
+     * dynamic reroute arrives while moving). Requires same-direction heading when moving.
+     */
+    boolean adoptFrom(NavEngine.Fix sample, long now) {
+        if (!sample.guidance(now)) return false;
+        double speed = Double.isFinite(sample.kmh(now)) ? sample.speed : Double.NaN;
+        boolean useHeading = speed >= 2.2 && Double.isFinite(sample.bearing);
+        double headingRad = useHeading ? Math.toRadians(sample.bearing) : 0;
+        double best = Double.POSITIVE_INFINITY, bestLat = Double.POSITIVE_INFINITY, bestPos = -1;
+        double bestDiff = 0;
+        double sy = 111195, sx = sy * Math.cos(Math.toRadians(sample.lat));
+        for (int i = 1; i < road.points.length; i++) {
+            NavEngine.Point a = road.points[i - 1], b = road.points[i];
+            double x = (a.lon - sample.lon) * sx, y = (a.lat - sample.lat) * sy;
+            double dx = (b.lon - a.lon) * sx, dy = (b.lat - a.lat) * sy;
+            double segLenSq = dx * dx + dy * dy;
+            double t = Math.max(0, Math.min(1, -(x * dx + y * dy) / Math.max(.001, segLenSq)));
+            double lateral = Math.hypot(x + t * dx, y + t * dy);
+            if (lateral > 40.0) continue;
+            double diff = 0, penalty = 0;
+            if (useHeading && segLenSq > 4.0) {
+                double segHeading = Math.atan2(dx, dy);
+                diff = Math.abs(NavEngine.shortArc(segHeading - headingRad));
+                if (diff > Math.toRadians(60.0)) continue;
+                penalty = (1.0 - Math.cos(diff)) * 18.0;
+            }
+            double score = lateral + penalty;
+            if (score < best) {
+                best = score;
+                bestLat = lateral;
+                bestPos = road.cumulative[i - 1] + t * (road.cumulative[i] - road.cumulative[i - 1]);
+                bestDiff = diff;
+            }
+        }
+        if (bestPos < 0 || bestLat > Math.max(22.0, sample.accuracy * 1.4)) return false;
+        if (road.meters - bestPos <= 20.0) return false;
+        if (useHeading && bestDiff > Math.toRadians(55.0)) return false;
+        along = bestPos;
+        frame = null;
+        geometry = null;
+        matchedAt = -1;
+        accepted = null;
+        if (!match(sample, sample.accuracy, speed, sample.bearing, 85)) return false;
+        accepted = sample;
+        matchedAt = sample.time;
+        lastSpeed = Double.isFinite(speed) ? speed : 0;
+        return true;
     }
 
     // Reject implausible shortcuts across switchbacks, including on the first fix.
@@ -256,6 +309,7 @@ final class DriveRoute {
         double headingRad = useHeading ? Math.toRadians(bearingDeg) : 0;
 
         double best = Double.POSITIVE_INFINITY, pos = along, bestLateral = Double.POSITIVE_INFINITY;
+        double bestHeadingDiff = 0;
         double sy = 111195, sx = sy * Math.cos(Math.toRadians(fix.lat));
         for (int i = Math.max(1, road.lowerBound(along - 35)); i < road.points.length; i++) {
             if (road.cumulative[i - 1] > along + reach) break;
@@ -268,9 +322,11 @@ final class DriveRoute {
             if (at > along + reach || at < along - 35) continue;
             double lateral = Math.hypot(x + t * dx, y + t * dy);
             double penalty = 0;
+            double absDiff = 0;
             if (useHeading && segLenSq > 4.0) {
                 double segHeading = Math.atan2(dx, dy);
                 double diff = NavEngine.shortArc(segHeading - headingRad);
+                absDiff = Math.abs(diff);
                 // Penalize opposite-direction carriageways (up to 28 m) and cross streets (14 m).
                 penalty = (1.0 - Math.cos(diff)) * 14.0;
             }
@@ -278,11 +334,26 @@ final class DriveRoute {
             if (score < best) {
                 best = score;
                 bestLateral = lateral;
+                bestHeadingDiff = absDiff;
                 pos = at;
             }
         }
         error = bestLateral;
+        headingDiverged = false;
         if (!Double.isFinite(best) || bestLateral > Math.max(25, accuracy * 1.6)) return false;
+        // Detect deliberate turn-off or U-turn while riding so rerouting triggers quickly
+        // instead of clinging to Route 1 for 40+ meters.
+        if (useHeading && speedMs >= 2.2) {
+            boolean nearPlannedTurn = turn != 0 && meters <= 25;
+            if (!nearPlannedTurn && bestLateral >= 14.0 && bestHeadingDiff > Math.toRadians(68.0)) {
+                headingDiverged = true;
+                return false;
+            }
+            if (speedMs >= 3.0 && bestHeadingDiff > Math.toRadians(125.0) && bestLateral >= 6.0) {
+                headingDiverged = true;
+                return false;
+            }
+        }
         if (pos > along) { frame = null; geometry = null; along = pos; }
         double left = road.meters - along;
         remainingSec = remainingSecondsAt(along);

@@ -450,21 +450,27 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     private void requestRoute() {
+        requestRoute(false);
+    }
+
+    private void requestRoute(boolean reroute) {
         cancelRequest();
         final int token=++generation;
         final NavEngine.Fix startFix=fix;
         final DriveApi.Destination goal=destination;
-        final double bearing = (startFix != null && startFix.speed >= 2.5 && Double.isFinite(startFix.bearing))
+        final double bearing = (startFix != null && startFix.speed >= 2.2 && Double.isFinite(startFix.bearing))
             ? startFix.bearing : Double.NaN;
         publishedFix=publishedAt=-1; sentTurn=-1;
         map.stopPrefetch();
         routing=true;
-        // Keep lastKnownRoute faintly visible while recalculating so the phone map never blanks out.
+        // Keep the previous route alive during dynamic rerouting so the map & retry loop never stall.
         if (drive != null) lastKnownRoute = drive;
-        drive=null; previewShape=null; previewGuidance=false;
+        if (!reroute) {
+            drive=null; previewShape=null; previewGuidance=false;
+        }
         final boolean backup=alternate, independent=useValhalla, moto=motorcycleMode, noHwy=avoidHighways;
         final String cacheKey = (moto?"moto:":independent?"valhalla:":"car:")+(noHwy?"nohwy:":"")+routeCacheKey(startFix, goal, bearing, backup);
-        CachedRoute cached = lastKnownRoute == null ? routeCache.get(cacheKey) : null;
+        CachedRoute cached = (!reroute && lastKnownRoute == null) ? routeCache.get(cacheKey) : null;
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 120_000L && !cached.options.isEmpty()) {
             routing = false;
             routeOptions.clear();
@@ -475,7 +481,7 @@ public final class NavigationService extends Service implements LocationListener
             lastKnownRoute = drive;
             map.prefetchRoute(drive.road);
             misses = 0; missAnchor = null;
-            retryAt = SystemClock.elapsedRealtime() + 8000;
+            retryAt = SystemClock.elapsedRealtime() + 4500;
             routeStatus = "Đang xác định vị trí";
             main.removeCallbacks(tick);
             main.post(tick);
@@ -484,12 +490,17 @@ public final class NavigationService extends Service implements LocationListener
         }
         final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
         activeRouteToken = cancel;
-        routeStatus=moto?(noHwy?"Đang tính tuyến xe máy (tránh cao tốc)…":"Đang tính tuyến xe máy…"):independent?"Đang tính tuyến · Valhalla":backup?"Đang tính tuyến · OSM DE":"Đang tính tuyến nhanh · OSRM / OSM DE";
+        routeStatus = reroute
+            ? "Bạn đã rẽ hướng khác · Đang vẽ lại đường…"
+            : moto ? (noHwy ? "Đang tính tuyến xe máy (tránh cao tốc)…" : "Đang tính tuyến xe máy…")
+            : independent ? "Đang tính tuyến · Valhalla"
+            : backup ? "Đang tính tuyến · OSM DE" : "Đang tính tuyến nhanh · OSRM / OSM DE";
         changed();
         deadline=()->{
             if(token!=generation || !routing)return;
             generation++;cancelRequest();routing=false;
-            routeStatus="Máy chủ tính tuyến quá 16 giây · Chọn dịch vụ khác trong MotoHUD";
+            retryAt=SystemClock.elapsedRealtime()+4500;
+            routeStatus=reroute?"Chưa tải được đường mới · Sẽ tự thử lại":"Máy chủ tính tuyến quá 16 giây · Chọn dịch vụ khác trong MotoHUD";
             changed();
         };
         main.postDelayed(deadline,16000);
@@ -499,9 +510,9 @@ public final class NavigationService extends Service implements LocationListener
             boolean network=false;
             try {
                 results = moto
-                    ? DriveApi.valhalla(startFix, goal, true, noHwy, cancel)
+                    ? DriveApi.valhalla(startFix, goal, true, noHwy, bearing, cancel)
                     : (independent
-                        ? DriveApi.valhalla(startFix, goal, false, noHwy, cancel)
+                        ? DriveApi.valhalla(startFix, goal, false, noHwy, bearing, cancel)
                         : DriveApi.routes(startFix, goal, backup, bearing, cancel));
             }
             catch(DriveApi.CancelledException cancelled){return;}
@@ -519,23 +530,31 @@ public final class NavigationService extends Service implements LocationListener
                 if(deadline!=null)main.removeCallbacks(deadline);
                 deadline=null;currentRoute=null;activeRouteToken=null;
                 routing=false;
-                routeOptions.clear();
                 if(found!=null && !found.isEmpty()){
+                    routeOptions.clear();
                     routeCache.put(cacheKey, new CachedRoute(SystemClock.elapsedRealtime(), found));
                     routeOptions.addAll(found);
                     selectedRouteIndex=0;
                     drive=found.get(0);
-                    if (voice != null) voice.reset();
+                    long nowMs = SystemClock.elapsedRealtime();
+                    if (fix != null) drive.adoptFrom(fix, nowMs);
+                    if (voice != null) {
+                        voice.reset();
+                        if (reroute) voice.sayNewRoute();
+                    }
                     lastKnownRoute=drive;
                     map.prefetchRoute(drive.road);
                     previewStatus=PlaceSearch.durationLabel(drive.durationSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters)+" · "+drive.serverLabel;
-                } else {
+                } else if (!reroute) {
+                    routeOptions.clear();
                     drive=null;
                 }
                 misses=0;missAnchor=null;
                 recoverOnline=retryNetwork && extras.network()==1;
-                retryAt=SystemClock.elapsedRealtime()+8000;
-                routeStatus=drive==null?message:"Đang xác định vị trí";
+                retryAt=SystemClock.elapsedRealtime()+4500;
+                routeStatus=drive==null?message:(reroute && (found==null || found.isEmpty()))
+                    ?"Chưa tải được đường mới · Sẽ tự thử lại"
+                    :reroute?"Đã cập nhật đường mới theo hướng bạn đi":"Đang xác định vị trí";
                 main.removeCallbacks(tick);main.post(tick);changed();
             });
         });
@@ -552,34 +571,65 @@ public final class NavigationService extends Service implements LocationListener
                 routeStatus="GPS ±" + Math.round(fix.accuracy) + " m · Tạm dừng báo rẽ";
                 misses=0; missAnchor=null;
             } else if(!drive.track(fix, now)) {
-                routeStatus="Lệch tuyến · Chờ xác nhận GPS";
-                double gap = NavEngine.distance(fix, drive.road.points[0]);
-                boolean atAccess = drive.along == 0 && drive.startSnapMeters > 25
-                    && gap <= drive.startSnapMeters + 15 && !(fix.speed >= 1.2);
-                if (atAccess) {
-                    routeStatus="Cách đầu tuyến " + Math.round(gap) + " m · Ra đường để bắt đầu";
-                    misses=0; missAnchor=null;
-                }
-                if(!atAccess && lastMiss!=fix.time) {
-                    lastMiss=fix.time;
-                    if (missAnchor == null) {
-                        missAnchor = fix;
-                        misses = 1;
-                    } else {
-                        boolean moving = fix.speed >= 1.2 || NavEngine.distance(missAnchor, fix) >= 8.0;
-                        if (moving) misses++;
-                        else if (fix.accuracy <= 15) {
-                            // High-accuracy stationary off-route fix (e.g. pulled into a side street): count slowly.
-                            misses++;
-                        }
+                // 1) Instant 0ms adoption if the rider turned onto an already-fetched alternate route!
+                int adoptedIdx = -1;
+                for (int i = 0; i < routeOptions.size(); i++) {
+                    if (i == selectedRouteIndex) continue;
+                    DriveRoute alt = routeOptions.get(i);
+                    if (alt.adoptFrom(fix, now)) {
+                        adoptedIdx = i;
+                        break;
                     }
                 }
-                int needed = (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
-                if(misses>=needed && now>=retryAt) {
-                    if (voice != null) voice.sayRerouting();
-                    requestRoute();
+                if (adoptedIdx >= 0) {
+                    if (routing) { cancelRequest(); routing = false; }
+                    selectedRouteIndex = adoptedIdx;
+                    drive = routeOptions.get(adoptedIdx);
+                    lastKnownRoute = drive;
+                    map.prefetchRoute(drive.road);
+                    misses = 0; missAnchor = null;
+                    publishedFix = publishedAt = -1; sentTurn = -1;
+                    if (voice != null) { voice.reset(); voice.sayNewRoute(); }
+                    place = drive.guidanceFrame();
+                    previewShape = drive.guidanceShape();
+                    previewGuidance = true; previewTurn = drive.turn; previewMeters = drive.meters;
+                    remainingSec = drive.remainingSec;
+                    previewInstruction = drive.instruction;
+                    routeStatus = "Đã chuyển sang đường mới · " + (drive.instruction.isEmpty() ? drive.street : drive.instruction);
+                    previewDetailTurn = turnDetailFromWire(drive.turn);
+                    previewStreet = drive.street.isEmpty() ? drive.instruction : drive.street;
+                    previewEta = drive.arrived ? "" : (PlaceSearch.durationLabel(drive.remainingSec) + " · " + PlaceSearch.distanceLabel(drive.road.meters - drive.along));
+                } else {
+                    routeStatus = routing ? "Bạn đã rẽ hướng khác · Đang vẽ lại đường…" : "Đang đi hướng khác · Tự vẽ lại tuyến…";
+                    double gap = NavEngine.distance(fix, drive.road.points[0]);
+                    boolean atAccess = drive.along == 0 && drive.startSnapMeters > 25
+                        && gap <= drive.startSnapMeters + 15 && !(fix.speed >= 1.2);
+                    if (atAccess) {
+                        routeStatus = "Cách đầu tuyến " + Math.round(gap) + " m · Ra đường để bắt đầu";
+                        misses = 0; missAnchor = null;
+                    }
+                    if (!atAccess && lastMiss != fix.time) {
+                        lastMiss = fix.time;
+                        if (missAnchor == null) {
+                            missAnchor = fix;
+                            misses = 1;
+                        } else {
+                            boolean moving = fix.speed >= 1.2 || NavEngine.distance(missAnchor, fix) >= 8.0;
+                            if (moving || fix.accuracy <= 15) misses++;
+                        }
+                    }
+                    boolean clearDetour = drive.headingDiverged || drive.error >= 35.0
+                        || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 22.0);
+                    int needed = (clearDetour && fix.speed >= 2.0) ? 2
+                        : (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
+                    if (!routing && misses >= needed && now >= retryAt) {
+                        if (voice != null) voice.sayRerouting();
+                        requestRoute(true);
+                    }
                 }
             } else {
+                // Rider rejoined the route cleanly; cancel any in-flight reroute.
+                if (routing) { cancelRequest(); routing = false; }
                 misses=0; missAnchor=null;
                 place=drive.guidanceFrame();
                 previewShape=drive.guidanceShape();

@@ -166,6 +166,24 @@ public final class DriveRouteTest {
         check(RouteTls.explain(tls).contains("hết hạn"));
         check(RouteTls.explain(new javax.net.ssl.SSLPeerUnverifiedException("private URL")).contains("danh tính"));
         check(RouteTls.explain(new java.io.IOException())==null);
+
+        // Dynamic off-route heading divergence + instant alternate-route adoption.
+        DriveRoute routeA = new DriveRoute(
+            new double[][]{{0,0},{0.002,0},{0.004,0}},
+            Arrays.asList(new DriveRoute.Step(1,0,"Trục A","Đi thẳng Trục A",30)));
+        check(routeA.track(new NavEngine.Fix(0.0005, 0, 6, 8, 1, 0, 5000), 5000));
+        // Turning 90 deg east 16m off Route A at 8 m/s immediately triggers heading divergence.
+        check(!routeA.track(new NavEngine.Fix(0.0006, 0.00015, 6, 8, 1, 90, 6000), 6000));
+        check(routeA.headingDiverged);
+        // Meanwhile an alternate route heading east at that exact spot is adopted instantly (0ms).
+        DriveRoute routeB = new DriveRoute(
+            new double[][]{{0,0},{0.0006,0},{0.0006,0.002},{0.004,0.002}},
+            Arrays.asList(new DriveRoute.Step(2,1,"Trục B","Rẽ trái vào Trục B",40)));
+        // Opposite heading (west = 270 deg) must be rejected; same heading (east = 90 deg) adopted.
+        check(!routeB.adoptFrom(new NavEngine.Fix(0.0006, 0.00015, 6, 8, 1, 270, 6000), 6000));
+        check(routeB.adoptFrom(new NavEngine.Fix(0.0006, 0.00015, 6, 8, 1, 90, 6000), 6000));
+        check(routeB.along > 70 && routeB.turn == 1);
+
         System.out.println("Standalone route + BLE guidance tests passed");
     }
 }

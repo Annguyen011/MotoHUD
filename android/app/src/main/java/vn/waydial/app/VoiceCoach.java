@@ -88,7 +88,13 @@ final class VoiceCoach {
     void sayRerouting() {
         if (!enabled || !ready || tts == null) return;
         speakOnce("reroute:" + (SystemClock.elapsedRealtime() / 12000),
-            "Đang tính lại tuyến đường", SystemClock.elapsedRealtime(), 8000);
+            "Đang tính lại tuyến đường mới", SystemClock.elapsedRealtime(), 6000);
+    }
+
+    void sayNewRoute() {
+        if (!enabled || !ready || tts == null) return;
+        speakOnce("newroute:" + (SystemClock.elapsedRealtime() / 6000),
+            "Đã chuyển sang tuyến đường mới", SystemClock.elapsedRealtime(), 3000);
     }
 
     private void speakOnce(String key, String text, long now, long minGapMs) {
