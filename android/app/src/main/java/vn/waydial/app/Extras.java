@@ -49,8 +49,7 @@ final class Extras {
         if (!connected || zone != offset || now - clockAt > CLOCK_MS) {
             offset = zone;
             clockAt = now;
-            screen.sendExtra(ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte) 1)
-                .putInt((int) ((clock + zone + 500) / 1000)).array());
+            screen.sendExtra(screen.clockPacket());
         }
         connected = true;
         music.tick();

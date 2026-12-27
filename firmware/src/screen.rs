@@ -155,6 +155,7 @@ pub enum Update {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DisplayState {
+    pub destination: Option<Arc<(u8,Option<u8>,String)>>,
     pub connected: bool,
     /// WayDial on the phone is sending. Without it there is no map, whatever Waze Mod does.
     pub waydial: bool,

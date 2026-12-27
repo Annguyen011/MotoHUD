@@ -498,6 +498,7 @@ pub enum Message<'a> {
     Dial(Dial),
     /// MotoHUD LCD147 extension on the existing authenticated extras characteristic.
     View(View),
+    Destination(Option<(u8,Option<u8>,String)>),
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -551,6 +552,14 @@ impl<'a> Message<'a> {
             5 => {
                 let (&[a, b, c, d], data) = data.split_first_chunk()?;
                 Self::Picture { index: u16::from_le_bytes([a, b]), count: u16::from_le_bytes([c, d]), data }
+            }
+            7 if data == [0] => Self::Destination(None),
+            7 => {
+                let (&[stage,has_map,id],name) = data.split_first_chunk()?;
+                if !(1..=5).contains(&stage) || has_map>1 || name.is_empty() || name.len()>60 {return None;}
+                let label=std::str::from_utf8(name).ok()?;
+                if label.chars().any(char::is_control){return None;}
+                Self::Destination(Some((stage,(has_map==1).then_some(id),label.to_owned())))
             }
             6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,
@@ -670,6 +679,9 @@ mod tests {
 
     #[test]
     fn reads_what_the_phone_sends() {
+        assert_eq!(Message::decode(&[7,0]),Some(Message::Destination(None)));
+        assert_eq!(Message::decode(&[7,1,1,255,b'A']),Some(Message::Destination(Some((1,Some(255),"A".into())))));
+        for bad in [&[7,1][..], &[7,1,1,0,0xff], &[7,6,0,0,b'A']] {assert_eq!(Message::decode(bad),None);}
         assert_eq!(Message::decode(&[1, 0, 0, 0, 1]), None);
         assert_eq!(Message::decode(&[4, 2]), Some(Message::Dial(Dial::Rings)));
         assert_eq!(Message::decode(&[4, 9]), None);

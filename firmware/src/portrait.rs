@@ -76,7 +76,9 @@ impl Portrait {
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
             let nav=state.navigation.unwrap_or_default();
-            if state.navigation.is_none() {
+            if let Some(pin)=state.destination.as_deref() {
+                self.destination_card(pin,map);
+            } else if state.navigation.is_none() {
                 self.waiting(state,nav);
             } else if state.view==View::Turn {
                 self.native_turn(state,nav);
@@ -240,6 +242,30 @@ impl Portrait {
         let room=121-text::width(Face::Small,&distance)-5;
         let name=text::fit(Face::Small,&alert.label,room.max(10));
         self.centered(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
+    }
+
+    fn destination_card(&mut self, pin:&(u8,Option<u8>,String), map:Option<&MapTexture>){
+        self.pixels.fill(BG);
+        self.centered(Face::Small,"ĐIỂM ĐẾN",86,17,164,ACTIVE);
+        self.centered(Face::Medium,&pin.2,86,45,164,WHITE);
+        let ground=map.filter(|m|pin.1==Some(m.id()));
+        if let Some(tex)=ground {
+            for y in 0..200usize {
+                for x in 0..172usize {
+                    self.pixels[(y+66)*172+x]=color(tex.preview_pixel(x+26,y+12));
+                }
+            }
+        }
+        let mut layer=MapLayer{pixels:&mut self.pixels,width:172};
+        layer.triangles(&[[ (70.0,150.0),(102.0,150.0),(86.0,166.0) ]],RED);
+        layer.disc((86.0,140.0),19.0,RED,1.0);
+        layer.disc((86.0,140.0),8.0,WHITE,1.0);
+        if ground.is_none(){self.centered(Face::Small,"Chưa có nền bản đồ",86,204,166,MUTED);}
+        let status=match pin.0 {
+            1=>"Xem trước",2=>"Chờ GPS",3=>"Đang tính tuyến",4=>"Lỗi tính tuyến",_=>"Kiểm tra vị trí",
+        };
+        self.centered(Face::Medium,status,86,281,164,if pin.0==4 {AMBER}else{CYAN});
+        self.centered(Face::Small,if ground.is_some(){"© OpenStreetMap"}else{"MOTOHUD"},86,307,166,MUTED);
     }
 
     fn waiting(&mut self,state:&DisplayState,nav:Navigation) {
@@ -523,6 +549,17 @@ mod tests {
         out.compose(&Framebuffer::default(),&state,None,false);
         assert_eq!(out.pixels,mismatched);
         preview(&out,"lcd147-no-map");
+    }
+
+    #[test] fn destination_pin_without_gps_is_not_a_rider() {
+        let (mut state,map)=demo_fixture();
+        state.navigation=None;
+        state.destination=Some(std::sync::Arc::new((1,Some(map.id()),"Hà Nội".into())));
+        let mut out=Portrait::default();
+        out.compose(&Framebuffer::default(),&state,Some(&map),false);
+        assert_eq!(out.pixels[140*172+86],WHITE);
+        assert_eq!(out.pixels[66*172],color(map.preview_pixel(26,12)));
+        preview(&out,"lcd147-pin");
     }
 
     #[test] fn raw_touch_bounds_and_orientation(){

@@ -20,6 +20,12 @@ public final class NavPacketTest {
         byte[] small=NavPacket.fitRoute(base,road,32);
         require(small.length==29 && small[20]==2 && small[23]==-10 && small[27]==30);
         require(NavPacket.fitRoute(base,road,100).length==37);
+        String dest="Đường Nguyễn Huệ, Quận 1";
+        byte[] pin=NavPacket.destination(dest,1,255,23);
+        require(pin.length<=20 && pin[0]==7 && pin[1]==1 && pin[2]==1 && (pin[3]&255)==255);
+        require(dest.startsWith(new String(pin,4,pin.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        require(NavPacket.destination(null,0,-1,23).length==2);
+        require(NavPacket.destination(dest,2,-1,100)[2]==0);
         byte[] noGps=NavPacket.encode(1,2,false,0,0,-1,0,0);
         require(noGps[1]==0);
         require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);

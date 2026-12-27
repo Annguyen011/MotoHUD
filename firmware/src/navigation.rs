@@ -281,6 +281,7 @@ pub struct Receiver {
     latest: Option<(Navigation, u64)>,
     // Signed shortest arc in 1/65536 turns, from target back to displayed bearing.
     yaw_offset: i32,
+    shift: (f32, f32),
     ease_ms: u64,
 }
 
@@ -295,20 +296,40 @@ impl Receiver {
             }
         }
         let mut offset=0;
+        let mut shift=(0.0,0.0);
         if let Some((old,at))=self.latest {
             if old.session==packet.session && old.has(DEMO)==packet.has(DEMO)
                 && old.has(GUIDANCE) && packet.has(GUIDANCE)
                 && now.saturating_sub(at)<EXPIRY_MS {
                 if let (Some(from),Some(to))=(old.pose,packet.pose) {
+                    let age=now.saturating_sub(at);
+                    if from.id==to.id && age<1500 {
+                        let (x,y)=from.position();
+                        let (tx,ty)=to.position();
+                        let (s,c)=from.heading().sin_cos();
+                        let d=self.travelled_dm(now) as f32/10.0;
+                        let (ox,oy)=self.correction(age);
+                        let dx=x+d*s+ox-tx;
+                        let dy=y-d*c+oy-ty;
+                        // Only blend small GPS corrections within one texture.
+                        if dx*dx+dy*dy<=144.0 {shift=(dx,dy);}
+                    }
                     let shown=from.heading.wrapping_add(self.remaining_yaw(now.saturating_sub(at)) as u16);
                     offset=shown.wrapping_sub(to.heading) as i16 as i32;
                 }
             }
         }
+        self.shift=shift;
         self.yaw_offset=offset;
         self.ease_ms=(180+offset.unsigned_abs() as u64*480/16384).min(720);
         self.latest = Some((packet, now));
         true
+    }
+
+    fn correction(&self, age:u64) -> (f32,f32) {
+        let t=age.min(400) as f32/400.0;
+        let k=(1.0-t)*(1.0-t)*(1.0+2.0*t);
+        (self.shift.0*k,self.shift.1*k)
     }
 
     fn remaining_yaw(&self, age:u64) -> i32 {
@@ -322,7 +343,8 @@ impl Receiver {
         let mut nav=self.fresh(now)?;
         let (_,at)=self.latest?;
         let yaw=self.remaining_yaw(now.saturating_sub(at));
-        if yaw==0 {return Some(nav);}
+        let (east,south)=self.correction(now.saturating_sub(at));
+        if yaw==0 && east==0.0 && south==0.0 {return Some(nav);}
         if let Some(mut pose)=nav.pose {
             let (sin,cos)=(yaw as f32*std::f32::consts::TAU/65536.0).sin_cos();
             let d=self.travelled_dm(now) as f32/10.0;
@@ -331,11 +353,13 @@ impl Receiver {
             pose.heading=pose.heading.wrapping_add(yaw as u16);
             let (s1,c1)=pose.heading().sin_cos();
             let (x,y)=pose.position();
-            nav.pose=Some(MapPose::new(pose.id,(x+d*(s0-s1),y+d*(c1-c0)),pose.heading()));
+            nav.pose=Some(MapPose::new(pose.id,(x+east+d*(s0-s1),y+south+d*(c1-c0)),pose.heading()));
+            let right=2.0*(east*c1+south*s1);
+            let forward=2.0*(east*s1-south*c1);
             let count=nav.route.len as usize;
             for pair in &mut nav.route.points[..count] {
                 let (x,y)=(pair.0 as f32,pair.1 as f32-2.0*d);
-                *pair=((x*cos-y*sin).round() as i16,(x*sin+y*cos+2.0*d).round() as i16);
+                *pair=((x*cos-y*sin-right).round() as i16,(x*sin+y*cos+2.0*d-forward).round() as i16);
             }
         }
         Some(nav)
@@ -367,6 +391,20 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correction_preserves_motion_on_one_patch() {
+        let mut rx=Receiver::default();
+        let pkt=|sequence,id,y| Navigation{sequence,session:1,flags:GUIDANCE|SPEED,speed_tenths:360,
+            pose:Some(MapPose::new(id,(100.0,y),0.0)),..Default::default()};
+        assert!(rx.accept(pkt(1,2,180.0),0));
+        assert!(rx.accept(pkt(2,2,168.0),1000));
+        let y=|r:&Receiver,t| r.displayed(t).unwrap().pose.unwrap().position().1;
+        assert!((y(&rx,1000)-170.0).abs()<0.1);
+        assert!((y(&rx,1400)-168.0).abs()<0.1);
+        assert!(rx.accept(pkt(3,3,165.0),1500));
+        assert!((y(&rx,1500)-165.0).abs()<0.1);
+    }
 
     #[test]
     fn camera_uses_short_arc_and_never_blends_sessions() {

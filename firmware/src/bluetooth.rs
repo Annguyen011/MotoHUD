@@ -38,6 +38,7 @@ pub struct Link {
     dial: Dial,
     /// Seconds on the rider's clock, and when the phone told them.
     clock: Option<(u32, u64)>,
+    destination: Option<(Arc<(u8,Option<u8>,String)>,u64)>,
     weather: Option<(Arc<Weather>, u64)>,
     song: Option<(Arc<Song>, u64)>,
     picture: Option<Arc<Picture>>,
@@ -186,7 +187,11 @@ impl Link {
         };
         let pose = navigation.and_then(|nav| nav.pose);
         // Only what the view shows, so the others are not drawn again every second.
-        let view = self.view.for_display(navigation);
+        let destination=self.destination.as_ref()
+            .filter(|(_,at)| now.saturating_sub(*at)<12000 && !demo
+                && !navigation.is_some_and(|n| n.has(waydial_firmware::navigation::GUIDANCE)))
+            .map(|(p,_)|Arc::clone(p));
+        let view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             dial: self.dial,
@@ -206,9 +211,13 @@ impl Link {
             .maps
             .iter()
             .flatten()
-            .find(|map| pose.is_some_and(|pose| pose.id == map.id()));
+            .find(|map| match &destination {
+                Some(pin)=>pin.1==Some(map.id()),
+                None=>pose.is_some_and(|pose| pose.id == map.id()),
+            });
         (
             DisplayState {
+                destination,
                 connected: self.peer.is_some(),
                 waydial: waydial.is_some(),
                 navigation,
@@ -523,6 +532,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         // that this application could use the secured characteristics.
         let usable = nav_frames > 0 && (state.secured || peer.bonded());
         state.peer = None;
+        state.destination = None;
         state.hud = None;
         state.song = None;
         state.incoming_picture = Parts::default();
@@ -717,6 +727,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         }
         match Message::decode(args.recv_data()) {
             Some(Message::Time(seconds)) => state.clock = Some((seconds, now)),
+            Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
             Some(Message::Weather(weather)) => state.weather = Some((Arc::new(weather), now)),
             Some(Message::Song(song)) => state.song = song.map(|song| (Arc::new(song), now)),
             Some(Message::Dial(dial)) => {

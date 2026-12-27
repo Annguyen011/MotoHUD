@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "waydial-firmware"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "embedded-graphics",

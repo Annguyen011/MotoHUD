@@ -86,6 +86,8 @@ public final class NavigationService extends Service implements LocationListener
     private long retryAt, lastMiss=-1;
     private boolean routing, waitingForFix;
     private long arrivedSince=-1;
+    private long publishedFix=-1, publishedAt=-1;
+    private int sentTurn=-1;
     boolean awaitingGps(){return waitingForFix;}
     DriveApi.Destination destination;
     DriveRoute drive;
@@ -102,20 +104,26 @@ public final class NavigationService extends Service implements LocationListener
         routeStatus="Xem điểm đến";
         // An isolated map for browsing, never sent as the rider's position.
         destinationSource=new MapSource(this, patch->{
-            if(destination==target && inspecting){destinationMap=patch;changed();}
+            if(destination==target && inspecting){destinationMap=patch;bluetooth.sendMap(patch);changed();}
         }, "destination14");
+        bluetooth.discardMap();
+        bluetooth.destination(target.label,1,null);
         destinationSource.centerOn(target);
         changed();
     }
 
     void cancelDrive() {
         generation++;
-        if(destinationSource!=null) destinationSource.close();
+        if(destinationSource!=null) {
+            destinationSource.close();
+            bluetooth.discardMap();
+            if(liveMap!=null)bluetooth.sendMap(liveMap);
+        }
         destinationSource=null; destinationMap=null;
         arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
         routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
         previewShape=null; previewGuidance=false; line=null;
-        if(bluetooth!=null) bluetooth.clearScreen();
+        if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.clearScreen();}
         follow(); changed();
     }
 
@@ -128,8 +136,12 @@ public final class NavigationService extends Service implements LocationListener
         }
         waitingForFix=false;
         navigating=true; inspecting=false; waze.sync(false);
-        if(destinationSource!=null) destinationSource.close();
-        destinationSource=null; destinationMap=null;
+        if(destinationSource!=null) {
+            destinationSource.close();
+            bluetooth.discardMap();
+            if(liveMap!=null)bluetooth.sendMap(liveMap);
+        }
+        destinationSource=null;
         requestRoute();
         follow();
     }
@@ -138,6 +150,7 @@ public final class NavigationService extends Service implements LocationListener
         final int token=++generation;
         final NavEngine.Point start=fix;
         final DriveApi.Destination goal=destination;
+        publishedFix=publishedAt=-1; sentTurn=-1;
         routing=true; drive=null; previewShape=null; previewGuidance=false;
         routeStatus="Đang tính tuyến ô tô…";
         changed();
@@ -181,14 +194,25 @@ public final class NavigationService extends Service implements LocationListener
         previewArea="Ô tô · OSRM";
         if(!hasFix()){previewFrame=null;place=null;}
         if(place!=null && (previewActive || bluetooth.showsMap())) map.update(place);
-        bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
-            speed,limit,alerts,previewShape,hasFix()?place:null,sign==null?0:sign.signType(),sign==null?0:sign.meters);
+        if(previewGuidance)bluetooth.destination(null,0,null);
+        else if(destination!=null)bluetooth.destination(destination.label,
+            routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
+        // Do not rewind the HUD to the same old GPS sample at every heartbeat.
+        if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn
+                || now-publishedAt>=1500 || !bluetooth.confirmed()) {
+            boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
+            bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
+                repeat?-1:speed,limit,alerts,previewShape,hasFix()?place:null,sign==null?0:sign.signType(),sign==null?0:sign.meters);
+            publishedFix=previewGuidance && fix!=null?fix.time:-1;
+            publishedAt=now;sentTurn=previewTurn;
+        }
         changed();
         main.postDelayed(tick,TICK_MS);
     }
 
     boolean canRetry(){return navigating && !routing && drive==null;}
-    MapPatch displayMap(){return inspecting?destinationMap:previewMap();}
+    boolean showingPin(){return inspecting || (navigating && drive==null);}
+    MapPatch displayMap(){return showingPin()?destinationMap:previewMap();}
     private int demoSerial;
     boolean demoActive() { return demo != null; }
     MapPatch previewMap() { return demo != null ? demo.patch : liveMap; }
@@ -254,7 +278,7 @@ public final class NavigationService extends Service implements LocationListener
         extras = new Extras(this, bluetooth);
         map = new MapSource(this, patch -> {
             liveMap = patch;
-            if (demo == null) bluetooth.sendMap(patch);
+            if (demo == null && !inspecting) bluetooth.sendMap(patch);
             changed();
         });
         try (android.content.res.AssetFileDescriptor file = getAssets().openFd("hanoi.wdh");
@@ -398,6 +422,7 @@ public final class NavigationService extends Service implements LocationListener
         if (!next.fresh(now) || !(next.accuracy > 0) || (fix != null && next.time <= fix.time)) return;
         if (!LocationManager.GPS_PROVIDER.equals(location.getProvider()) && fix != null && fix.usable(now)) return;
         fix = next;
+        if(navigating || waitingForFix){main.removeCallbacks(tick);main.post(tick);}
         ahead = offlineRoad == null ? null : offlineRoad.update(
             fix.lat, fix.lon, fix.bearing, fix.accuracy, fix.kmh(now), fix.time);
     }
@@ -440,6 +465,12 @@ public final class NavigationService extends Service implements LocationListener
         int alerts = sign == null ? 0 : sign.camera() ? NavPacket.ALERT_CAMERA : NavPacket.ALERT_HAZARD;
 
         NavEngine.Frame place = place(now);
+        if(inspecting && destination!=null){
+            bluetooth.destination(destination.label,waitingForFix?2:1,destinationMap);
+            bluetooth.clearScreen();
+            if(destinationMap==null && destinationSource!=null)destinationSource.centerOn(destination);
+            changed();main.postDelayed(tick,TICK_MS);return;
+        }
         if(navigating) {
             driveTick(now,place,validSpeed?(int)Math.round(speed*10):-1,limit,alerts,sign);
             return;

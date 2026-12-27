@@ -138,6 +138,10 @@ impl MapTexture {
         result
     }
 
+    pub(crate) fn preview_pixel(&self,x:usize,y:usize) -> u16 {
+        self.levels[1][y*(SIZE/2)+x]
+    }
+
     pub fn id(&self) -> u8 {
         self.id
     }

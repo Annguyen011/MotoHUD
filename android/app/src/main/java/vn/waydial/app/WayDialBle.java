@@ -135,6 +135,39 @@ final class WayDialBle {
     private byte[] picture;
     private int pictureChunk;
     private byte[] sentExtra;
+    private byte[] lastDestination;
+    private long destinationSentAt;
+    private String clockStatus="Chưa đồng bộ";
+    private String dialStatus="";
+    String clockReport(){
+        String mode=preferences.getLong("hudClockDelta",0L)==0?"Theo điện thoại":"Giờ tùy chỉnh";
+        if(!isReady())return mode+" · Kết nối HUD để gửi cài đặt";
+        if(!hasFaces())return "Không tìm thấy kênh đồng hồ trên HUD";
+        return mode+" · "+clockStatus+(dialStatus.isEmpty()?"":" · "+dialStatus);
+    }
+    byte[] clockPacket(){
+        long now=System.currentTimeMillis();
+        long local=now+java.util.TimeZone.getDefault().getOffset(now)+preferences.getLong("hudClockDelta",0L);
+        return ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte)1)
+            .putInt((int)((local+500)/1000)).array();
+    }
+    boolean syncClock(long delta){
+        preferences.edit().putLong("hudClockDelta",delta).apply();
+        if(!isReady() || !hasFaces() || upgrade!=null)return false;
+        clockStatus="Đang gửi giờ";
+        sendExtra(clockPacket());
+        sendExtra(new byte[]{4,(byte)dial()});
+        return true;
+    }
+    void destination(String label,int stage,MapPatch preview){
+        if(!isReady() || !hasFaces() || upgrade!=null)return;
+        int id=preview!=null && preview==shownMap && !basicMode()?preview.id:-1;
+        byte[] msg=NavPacket.destination(label,stage,id,negotiatedMtu);
+        long now=SystemClock.elapsedRealtime();
+        if(java.util.Arrays.equals(lastDestination,msg) && (stage==0 || now-destinationSentAt<4000))return;
+        lastDestination=msg;destinationSentAt=now;
+        sendExtra(msg);
+    }
     private java.util.function.IntConsumer tapped = code -> {};
     private enum Kind { NAV, TAPS, EXTRA, VEHICLE, MAP, PICTURE }
     private Kind sentKind = Kind.NAV;
@@ -484,6 +517,7 @@ final class WayDialBle {
 
     void chooseDial(int dial) {
         preferences.edit().putInt(DIAL_KEY, dial).apply();
+        dialStatus="Đang gửi mặt đồng hồ";
         sendExtra(new byte[] {4, (byte) dial});
         report();
     }
@@ -516,7 +550,11 @@ final class WayDialBle {
 
     /** The first message that fits one packet; longer ones wait for the packet size to be agreed. */
     private byte[] nextExtra() {
-        for (byte[] message : outbox.values()) if (message.length <= Math.max(23, negotiatedMtu) - 3) return message;
+        if(extrasCharacteristic==null)return null;
+        for(byte[] message:outbox.values()){
+            if(basicMode() && message[0]!=1 && message[0]!=4 && message[0]!=7)continue;
+            if(message.length<=Math.max(23,negotiatedMtu)-3)return message;
+        }
         return null;
     }
 
@@ -541,7 +579,12 @@ final class WayDialBle {
                 else vehicleCharacteristic = null;
                 break;
             case TAPS: tapSwitch = null; break;
-            case EXTRA: outbox.values().remove(sentExtra); break;
+            case EXTRA:
+                outbox.values().remove(sentExtra);
+                if(sentExtra[0]==1)clockStatus=done?"Đã ghi giờ qua BLE":"Ghi giờ lỗi BLE "+status;
+                if(sentExtra[0]==4)dialStatus=done?"Đã ghi mặt qua BLE":"Ghi mặt lỗi BLE "+status;
+                if(sentExtra[0]==1 || sentExtra[0]==4)report();
+                break;
             default:
                 // A picture chosen during this write has started again from its first part.
                 if (!done) picture = null;
@@ -615,6 +658,7 @@ final class WayDialBle {
 
     void firmwarePickerError(String text) { update(state, text); }
 
+    boolean confirmed(){return isReady() && navConfirmed;}
     boolean isReady() { return "ready".equals(state); }
 
     boolean canUpdate() { return isReady() && otaControl != null && otaData != null; }
@@ -769,16 +813,17 @@ final class WayDialBle {
         }
         if (queued != null && now - queuedAt > FRAME_MAX_AGE_MS) queued = null;
         // Verify authenticated navigation before optional writes on each connection.
-        if (queued == null && (!navConfirmed || basicMode())) return;
+        if (queued == null && !navConfirmed) return;
         Kind kind;
         byte[] bytes = queued;
         BluetoothGattCharacteristic target = packetCharacteristic;
         byte[] extra = nextExtra();
+        if(queued==null && basicMode() && extra==null)return;
         if (bytes != null) kind = Kind.NAV;
         else if (now < optionalAfter) {
             main.postDelayed(retryWrite, optionalAfter - now);
             return;
-        } else if (tapSwitch != null) {
+        } else if (!basicMode() && tapSwitch != null) {
             kind = Kind.TAPS;
             bytes = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
         } else if (extra != null) {
@@ -924,6 +969,7 @@ final class WayDialBle {
         extrasCharacteristic = null;
         tapSwitch = null;
         outbox.clear();
+        lastDestination=null; clockStatus="Chưa đồng bộ"; dialStatus="";
         picture = null;
         shownMap = null;
         mapChunk = 0;
@@ -1073,7 +1119,10 @@ final class WayDialBle {
                 tapSwitch = taps == null ? null : taps.getDescriptor(NOTIFY);
                 try { if (tapSwitch != null && !client.setCharacteristicNotification(taps, true)) tapSwitch = null; }
                 catch (SecurityException error) { tapSwitch = null; }
-                if (extrasCharacteristic != null) outbox.put((byte) 4, new byte[] {4, (byte) dial()});
+                if (extrasCharacteristic != null) {
+                    outbox.put((byte)1,clockPacket());
+                    outbox.put((byte)4,new byte[]{4,(byte)dial()});
+                }
                 loadPicture();
                 // Android keeps the service list of a bonded screen, even across firmware updates, so
                 // missing features may only mean an old list. Read it from the screen once.

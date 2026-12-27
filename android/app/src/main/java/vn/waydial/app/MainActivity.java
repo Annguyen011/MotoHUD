@@ -162,7 +162,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private final Button[] vehicles = new Button[3];
     private final LinearLayout[] dials = new LinearLayout[4];
     private android.widget.ImageView photo;
-    private TextView dialDetail;
+    private TextView dialDetail,clockDetail;
     private LinearLayout musicCard;
 
     private final ServiceConnection link = new ServiceConnection() {
@@ -293,6 +293,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
         LinearLayout faces = card(page);
         add(faces, text("Mặt đồng hồ khi chờ", 18, INK, true));
+        clockDetail=add(faces,text("Đồng bộ khi kết nối",14,INK,false));
+        add(faces,button("Đồng bộ giờ điện thoại",true,v->setHudTime(0)));
+        add(faces,button("Đặt giờ thủ công",false,v->{
+            java.util.Calendar now=java.util.Calendar.getInstance();
+            new android.app.TimePickerDialog(this,(picker,h,m)->{
+                java.util.Calendar time=java.util.Calendar.getInstance();
+                long base=time.getTimeInMillis();
+                time.set(java.util.Calendar.HOUR_OF_DAY,h);
+                time.set(java.util.Calendar.MINUTE,m);
+                time.set(java.util.Calendar.SECOND,0);
+                time.set(java.util.Calendar.MILLISECOND,0);
+                setHudTime(time.getTimeInMillis()-base);
+            },now.get(java.util.Calendar.HOUR_OF_DAY),now.get(java.util.Calendar.MINUTE),true).show();
+        }));
         dialDetail = add(faces, text("", 15, MUTED, false));
         String[] styles = {"Số lớn", "Kim cổ điển", "Vòng màu", "Ảnh của tôi"};
         LinearLayout row = null;
@@ -402,6 +416,13 @@ public final class MainActivity extends Activity implements NavigationService.Li
         showPage(true);
         applyPalette();
         bound = bindService(new Intent(this, NavigationService.class), link, Context.BIND_AUTO_CREATE);
+    }
+
+    private void setHudTime(long delta){
+        if(service==null)return;
+        boolean queued=service.bluetooth.syncClock(delta);
+        android.widget.Toast.makeText(this,queued?"Đang gửi cài đặt qua BLE":"Đã lưu trên điện thoại · Chờ kết nối HUD",android.widget.Toast.LENGTH_SHORT).show();
+        changed();
     }
 
     private void applyPalette() {
@@ -558,9 +579,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":" · "+service.previewMeters()+" m"):
             service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
         preview.destination=service.destination;
-        preview.inspecting=service.inspecting;
-        preview.show(service.displayMap(),service.inspecting?null:service.previewFrame(),service.inspecting?null:service.previewShape(),demo);
-        if(service.inspecting) {
+        preview.inspecting=service.showingPin();
+        preview.show(service.displayMap(),service.showingPin()?null:service.previewFrame(),service.showingPin()?null:service.previewShape(),demo);
+        if(service.showingPin()) {
             navTitle.setText("Điểm đến"); speedTitle.setText(""); locationTitle.setText("Xem trước");
         }
         update.setAlpha(update.isEnabled() ? 1f : .45f);
@@ -584,6 +605,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             vehicles[i].setTextColor(chosen ? Color.WHITE : INK);
             vehicles[i].setBackground(face(chosen));
         }
+        clockDetail.setText(service.bluetooth.clockReport());
         int dial = service.bluetooth.dial(), sent = service.bluetooth.picturePercent();
         for (int i = 0; i < dials.length; i++) {
             if (dials[i].getTag() != null && dials[i].isSelected() == (i == dial)) continue;
@@ -614,7 +636,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         } else if (selectedPlace) {
             String note=service.routeStatus;
             if(service.inspecting && !service.awaitingGps()) {
-                note="Tuyến ô tô · Bấm Đi đến đây để bắt đầu";
+                note=ready?service.bluetooth.mapStatus():"Xem trước trên điện thoại · Chưa kết nối HUD";
                 if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth())note="Cần quyền vị trí và thiết bị ở gần";
             }
             if(service.drive!=null && service.previewGuidance() && !service.drive.arrived)
@@ -722,7 +744,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
         view.setContentDescription(name);
         view.setOnClickListener(v -> {
             if (index == WayDialBle.PHOTO && !photoFile().exists()) choosePicture();
-            else if (service != null) service.bluetooth.chooseDial(index);
+            else if (service != null) {
+                service.bluetooth.chooseDial(index);
+                android.widget.Toast.makeText(this,"Đã chọn "+name+" · Xem khi HUD chờ",android.widget.Toast.LENGTH_SHORT).show();
+            }
         });
         return view;
     }
