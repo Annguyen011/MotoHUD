@@ -40,16 +40,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private boolean darkMode;
     private static final int[] COLORS={0xff007578,0xff1954be,0xff7041a4,0xffa23d25};
     private int ACCENT=COLORS[0];
-    private Button driveButton, awakeChip;
-    private LinearLayout readyStrip, recentStrip;
+    private Button driveButton, awakeChip, quickEspFab;
+    private LinearLayout readyStrip, recentStrip, topOverlay, turnBanner, speedFab;
     private android.widget.HorizontalScrollView recentStripScroll;
     private String lastRecentKey = "";
     private android.widget.Switch wakeSwitch;
-    private TextView badgeHud, badgeGps, badgeMap;
+    private TextView badgeHud, badgeGps, badgeMap, bannerMain, bannerSub, bannerNext, speedFabVal;
     private final Button[] colors=new Button[4];
 
     private boolean visible, maintenanceOpen;
-    private LinearLayout home;
+    private FrameLayout home;
     private ScrollView settingsScroll;
     private Button mapTab, deviceTab, demoButton, connectionButton;
     private TextView locationTitle, speedTitle, navTitle, demoLabel;
@@ -136,8 +136,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private boolean expanded;
     private void wide(boolean value){
         expanded=value;
-        show(header,!value);show(navigation,!value);show(tabs,!value);
-        expand.setText(value?"Thu":"Rộng");
+        show(navigation,!value);show(tabs,!value);
+        if(topOverlay!=null)show(topOverlay,!value || (service!=null && service.previewGuidance()));
+        expand.setText(value?"↙":"⛶");
     }
     @Override public void onBackPressed(){
         if(expanded)wide(false);else super.onBackPressed();
@@ -501,54 +502,87 @@ public final class MainActivity extends Activity implements NavigationService.Li
         root.setBackgroundColor(PAGE);
         root.setFitsSystemWindows(true);
         header = new LinearLayout(this);
+        header.setBackgroundColor(CARD);
+        header.setElevation(dp(4));
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18),dp(10),dp(14),dp(10));
         LinearLayout brand=column();
-        brand.addView(text("MotoHUD",26,INK,true));
-        locationTitle=text("Chờ vị trí",13,MUTED,false);
+        brand.addView(text("ESP32-S3 HUD",22,INK,true));
+        locationTitle=text("Cài đặt & điều khiển màn hình",13,MUTED,false);
         brand.addView(locationTitle);
         header.addView(brand,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
         connectionButton=button("Kết nối HUD",false,v->{
             showPage(false);
             if(service!=null && !service.bluetooth.isReady() && !service.bluetooth.busy()) service.bluetooth.retryNow();
         });
-        header.addView(connectionButton,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)));
+        header.addView(connectionButton,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(44)));
         root.addView(header);
 
-        home=column();
-        home.setPadding(dp(12),0,dp(12),dp(8));
-        searchButton=button("Bạn muốn đến đâu?",false,v->{weatherSearch=false;originSearch=false;searchDialog();});
+        // Full-bleed Google Maps-style canvas: map fills 100%, controls & bottom sheet float above.
+        home = new FrameLayout(this);
+        home.setBackgroundColor(darkMode ? 0xff111c1e : 0xffedf2ef);
+        preview=new MapPreview(this);
+        preview.onPin=this::choosePin;
+        preview.routeColor=ACCENT;
+        home.addView(preview,new FrameLayout.LayoutParams(-1,-1));
+
+        // Top floating overlay: search bar + quick ESP pill + status/category chips + emerald turn banner.
+        topOverlay = column();
+        topOverlay.setPadding(dp(12), dp(10), dp(12), 0);
+
+        searchButton=button("Tìm điểm đến trên MotoHUD…",false,v->{weatherSearch=false;originSearch=false;searchDialog();});
         searchButton.setBackground(shapeBorder(CARD, borderInk(), 26));
-        searchButton.setElevation(dp(4));
+        searchButton.setElevation(dp(8));
         searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        searchButton.setPadding(dp(18),0,dp(12),0);
+        searchButton.setPadding(dp(16),0,dp(12),0);
+        searchButton.setTextSize(15);
         searchButton.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0);
         searchButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
-        searchButton.setCompoundDrawablePadding(dp(12));
+        searchButton.setCompoundDrawablePadding(dp(10));
         searchRow=new LinearLayout(this);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchButton.setSingleLine();
-        searchRow.addView(searchButton,new LinearLayout.LayoutParams(0,dp(48),1));
-        originButton=button("Chọn điểm đi",false,v->{
+        searchRow.addView(searchButton,new LinearLayout.LayoutParams(0,dp(50),1));
+        originButton=button("Điểm đi",false,v->{
             if(service==null || !service.inspecting)return;
             weatherSearch=false;
             service.pauseForOriginSearch();
             originSearch=true;
             searchDialog();
         });
-        originButton.setTextSize(14);
+        originButton.setBackground(shapeBorder(CARD, borderInk(), 24));
+        originButton.setElevation(dp(6));
+        originButton.setTextSize(13);
         originButton.setSingleLine();
-        searchRow.addView(originButton,new LinearLayout.LayoutParams(-2,dp(48)));
+        originButton.setPadding(dp(12),0,dp(12),0);
+        LinearLayout.LayoutParams originLp = new LinearLayout.LayoutParams(-2, dp(48));
+        originLp.leftMargin = dp(6);
+        searchRow.addView(originButton, originLp);
         show(originButton,false);
-        home.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
+        quickEspFab = button("⚡ ESP", false, v -> showPage(false));
+        quickEspFab.setBackground(shapeBorder(CARD, borderInk(), 24));
+        quickEspFab.setElevation(dp(8));
+        quickEspFab.setTextSize(13);
+        quickEspFab.setTypeface(Typeface.DEFAULT_BOLD);
+        quickEspFab.setSingleLine();
+        quickEspFab.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams espLp = new LinearLayout.LayoutParams(-2, dp(50));
+        espLp.leftMargin = dp(6);
+        searchRow.addView(quickEspFab, espLp);
+        topOverlay.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
+
+        android.widget.HorizontalScrollView statusScroll = new android.widget.HorizontalScrollView(this);
+        statusScroll.setHorizontalScrollBarEnabled(false);
         readyStrip = new LinearLayout(this);
         readyStrip.setGravity(Gravity.CENTER_VERTICAL);
-        readyStrip.setPadding(dp(2), dp(6), dp(2), 0);
+        readyStrip.setPadding(dp(2), dp(8), dp(2), dp(2));
         badgeHud = text("HUD · Chờ", 11, MUTED, true);
         badgeGps = text("GPS · Chờ", 11, MUTED, true);
         badgeMap = text("Bản đồ · Chờ", 11, MUTED, true);
         for (TextView pill : new TextView[]{badgeHud, badgeGps, badgeMap}) {
-            pill.setBackground(shape(SOFT, 12));
-            pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+            pill.setBackground(shapeBorder(CARD, borderInk(), 16));
+            pill.setElevation(dp(4));
+            pill.setPadding(dp(11), dp(6), dp(11), dp(6));
             pill.setSingleLine();
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
             plp.rightMargin = dp(6);
@@ -564,62 +598,110 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 showPage(false);
             }
         });
-        home.addView(readyStrip, new LinearLayout.LayoutParams(-1, -2));
+        statusScroll.addView(readyStrip);
+        topOverlay.addView(statusScroll, new LinearLayout.LayoutParams(-1, -2));
+
         recentStripScroll = new android.widget.HorizontalScrollView(this);
         recentStripScroll.setHorizontalScrollBarEnabled(false);
         recentStrip = new LinearLayout(this);
-        recentStrip.setPadding(dp(2), dp(6), dp(2), 0);
+        recentStrip.setPadding(dp(2), dp(6), dp(2), dp(2));
         recentStripScroll.addView(recentStrip);
-        show(recentStripScroll, false);
-        home.addView(recentStripScroll, new LinearLayout.LayoutParams(-1, -2));
-        FrameLayout mapFrame=new FrameLayout(this);
-        mapFrame.setBackground(shape(darkMode ? 0xff162324 : 0xffedf2ef,22));
-        mapFrame.setClipToOutline(true);
-        preview=new MapPreview(this);
-        preview.onPin=this::choosePin;
-        preview.routeColor=ACCENT;
-        mapFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));
+        topOverlay.addView(recentStripScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        // Google Maps-style emerald live maneuver banner floating at top during guidance / demo.
+        turnBanner = column();
+        turnBanner.setBackground(shape(0xff0d7a5f, 20));
+        turnBanner.setElevation(dp(10));
+        turnBanner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        bannerMain = text("↑  Đi thẳng", 22, Color.WHITE, true);
+        bannerSub = text("", 14, 0xffd5f5ec, false);
+        bannerSub.setMaxLines(1);
+        bannerSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bannerNext = text("", 13, Color.WHITE, true);
+        bannerNext.setBackground(shape(0xff085945, 10));
+        bannerNext.setPadding(dp(10), dp(5), dp(10), dp(5));
+        turnBanner.addView(bannerMain);
+        turnBanner.addView(bannerSub);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
+        nextLp.topMargin = dp(6);
+        turnBanner.addView(bannerNext, nextLp);
+        show(bannerNext, false);
+        demoLabel = text("MÔ PHỎNG · Không phải GPS thật", 11, Color.WHITE, true);
+        demoLabel.setBackground(shape(0xffb45309, 10));
+        demoLabel.setPadding(dp(8), dp(3), dp(8), dp(3));
+        LinearLayout.LayoutParams demoLp = new LinearLayout.LayoutParams(-2, -2);
+        demoLp.topMargin = dp(6);
+        turnBanner.addView(demoLabel, demoLp);
+        show(demoLabel, false);
+        show(turnBanner, false);
+        topOverlay.addView(turnBanner, new LinearLayout.LayoutParams(-1, -2));
+
+        home.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // Floating circular map controls on the right edge (Google Maps FAB style).
         LinearLayout tools=column();
         Button plus=button("+",false,v->preview.zoomBy(1.3f));
         Button minus=button("−",false,v->preview.zoomBy(1/1.3f));
-        Button gps=button("GPS",false,v->preview.recenter());
-        gps.setTextSize(12);gps.setSingleLine();gps.setPadding(0,0,0,0);
-        fitButton=button("Tuyến",false,v->preview.fitRoute());
-        fitButton.setTextSize(11);fitButton.setSingleLine();fitButton.setPadding(0,0,0,0);
-        expand=button("Rộng",false,v->wide(!expanded));
-        expand.setTextSize(12);expand.setSingleLine();expand.setPadding(0,0,0,0);
+        Button gps=button("◎",false,v->preview.recenter());
+        gps.setTextSize(18);gps.setSingleLine();gps.setPadding(0,0,0,0);
+        fitButton=button("⤢",false,v->preview.fitRoute());
+        fitButton.setTextSize(16);fitButton.setSingleLine();fitButton.setPadding(0,0,0,0);
+        expand=button("⛶",false,v->wide(!expanded));
+        expand.setTextSize(16);expand.setSingleLine();expand.setPadding(0,0,0,0);
         for(Button action:new Button[]{expand,fitButton,plus,minus,gps}) {
-            action.setBackground(shapeBorder(darkMode ? 0xe6182729 : 0xf2ffffff, borderInk(), 16));
-            action.setElevation(dp(3));
-            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(50),dp(46));
-            item.bottomMargin=dp(7); tools.addView(action,item);
+            action.setBackground(shapeBorder(darkMode ? 0xee162324 : 0xf7ffffff, borderInk(), 23));
+            action.setElevation(dp(6));
+            action.setMinHeight(0);
+            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(46),dp(46));
+            item.bottomMargin=dp(8); tools.addView(action,item);
         }
         show(fitButton,false);
-        FrameLayout.LayoutParams toolPos=new FrameLayout.LayoutParams(dp(52),-2,Gravity.END|Gravity.CENTER_VERTICAL);
-        toolPos.rightMargin=dp(10); mapFrame.addView(tools,toolPos);
-        demoLabel=text("MÔ PHỎNG · Không phải GPS thật",14,Color.WHITE,true);
-        demoLabel.setBackground(shape(0xff9b4c13,12));
-        demoLabel.setPadding(dp(12),dp(8),dp(12),dp(8));
-        FrameLayout.LayoutParams badgePos=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
-        badgePos.topMargin=badgePos.leftMargin=dp(12);
-        mapFrame.addView(demoLabel,badgePos);show(demoLabel,false);
-        TextView attribution=text("© OpenFreeMap · © OpenMapTiles · © OpenStreetMap",10,INK,false);
-        attribution.setBackgroundColor(darkMode ? 0xcc0d1516 : 0xeaffffff);
-        attribution.setPadding(dp(6),dp(3),dp(6),dp(3));
-        mapFrame.addView(attribution,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START));
-        LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,0,1);
-        mapSize.topMargin=dp(8); home.addView(mapFrame,mapSize);
+        FrameLayout.LayoutParams toolPos=new FrameLayout.LayoutParams(dp(46),-2,Gravity.END|Gravity.CENTER_VERTICAL);
+        toolPos.rightMargin=dp(12); home.addView(tools,toolPos);
 
-        navigation=card(home);
+        // Bottom stack: floating circular speedometer + attribution + rounded Google Maps bottom sheet.
+        LinearLayout bottomStack = column();
+        LinearLayout hudRow = new LinearLayout(this);
+        hudRow.setGravity(Gravity.BOTTOM);
+        hudRow.setPadding(dp(12), 0, dp(12), dp(8));
+        speedFab = column();
+        speedFab.setGravity(Gravity.CENTER);
+        speedFab.setBackground(shapeBorder(darkMode ? 0xf0162324 : 0xf7ffffff, borderInk(), 31));
+        speedFab.setElevation(dp(6));
+        speedFabVal = text("--", 20, ACCENT, true);
+        speedFabVal.setGravity(Gravity.CENTER);
+        TextView speedUnit = text("km/h", 10, MUTED, true);
+        speedUnit.setGravity(Gravity.CENTER);
+        speedFab.addView(speedFabVal);
+        speedFab.addView(speedUnit);
+        hudRow.addView(speedFab, new LinearLayout.LayoutParams(dp(62), dp(62)));
+        View spacer = new View(this);
+        hudRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        TextView attribution=text("© OpenFreeMap · OSM",10,INK,false);
+        attribution.setBackground(shape(darkMode ? 0xbb0d1516 : 0xccffffff, 8));
+        attribution.setPadding(dp(8),dp(3),dp(8),dp(3));
+        hudRow.addView(attribution,new LinearLayout.LayoutParams(-2,-2));
+        bottomStack.addView(hudRow, new LinearLayout.LayoutParams(-1, -2));
+
+        navigation = column();
+        navigation.setBackground(shapeTop(CARD, 26));
+        navigation.setElevation(dp(12));
+        navigation.setPadding(dp(18), dp(10), dp(18), dp(14));
+        View handle = new View(this);
+        handle.setBackground(shape(borderInk(), 3));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(10);
+        navigation.addView(handle, handleLp);
         LinearLayout glance=new LinearLayout(this);glance.setGravity(Gravity.CENTER_VERTICAL);
-        navTitle=text("Chờ GPS",23,INK,true);
+        navTitle=text("Chờ GPS",19,INK,true);
         glance.addView(navTitle,new LinearLayout.LayoutParams(0,-2,1));
-        speedTitle=text("-- km/h",20,ACCENT,true);
+        speedTitle=text("-- km/h",16,ACCENT,true);
         speedTitle.setBackground(shapeBorder(tintOf(ACCENT, 26), tintOf(ACCENT, 80), 14));
-        speedTitle.setPadding(dp(12), dp(6), dp(12), dp(6));
+        speedTitle.setPadding(dp(10), dp(4), dp(10), dp(4));
         glance.addView(speedTitle);
         navigation.addView(glance);
-        mapTitle=add(navigation,text("Sẵn sàng",15,INK,true));
+        mapTitle=add(navigation,text("Sẵn sàng",14,INK,true));
         mapDetail=add(navigation,text("",13,MUTED,false));
         routeChoicesScroll=new android.widget.HorizontalScrollView(this);
         routeChoicesScroll.setHorizontalScrollBarEnabled(false);
@@ -638,6 +720,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         awakeChip.setSingleLine();
         show(awakeChip,false);
         LinearLayout actions=add(navigation,new LinearLayout(this));
+        bottomStack.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
+        home.addView(bottomStack, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         driveButton=button("Đi đến đây",true,v->{
             if(service!=null && service.awaitingGps()){
                 startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
@@ -897,11 +981,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
         settingsScroll.addView(page);
         content.addView(settingsScroll,new FrameLayout.LayoutParams(-1,-1));
         tabs=new LinearLayout(this);
-        tabs.setPadding(dp(12),dp(4),dp(12),dp(8));
-        mapTab=button("Bản đồ",true,v->showPage(true));
-        deviceTab=button("Cài đặt",false,v->showPage(false));
+        tabs.setBackgroundColor(CARD);
+        tabs.setElevation(dp(10));
+        tabs.setPadding(dp(12),dp(6),dp(12),dp(8));
+        mapTab=button("🗺  Bản đồ",true,v->showPage(true));
+        deviceTab=button("⚡  Cài đặt ESP32",false,v->showPage(false));
         for(Button tab:new Button[]{mapTab,deviceTab}){
-            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(0,dp(48),1);
+            tab.setTextSize(14);
+            tab.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(0,dp(46),1);
             item.leftMargin=dp(4);item.rightMargin=dp(4);
             tabs.addView(tab,item);
         }
@@ -929,6 +1017,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
         speedTitle.setTextColor(ACCENT);
         speedTitle.setBackground(shapeBorder(tintOf(ACCENT, 26), tintOf(ACCENT, 80), 14));
+        if(speedFabVal!=null)speedFabVal.setTextColor(ACCENT);
         progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         searchButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
         preview.routeColor=ACCENT; preview.invalidate();
@@ -961,6 +1050,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
 
     private void showPage(boolean maps) {
+        show(header,!maps);
         show(home,maps); show(settingsScroll,!maps);
         if(service!=null)changed();
         mapTab.setBackground(face(maps)); mapTab.setTextColor(maps?Color.WHITE:INK);
@@ -1054,10 +1144,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean selectedPlace=service.destination!=null;
         boolean basicModeOn=service.bluetooth.basicMode();
         boolean sendingMap=ready && service.sendsMap();
-        show(readyStrip,!demo && !selectedPlace && !expanded);
+        boolean guidingNow=service.previewGuidance();
+        quickEspFab.setText(ready ? ("⚡ " + service.bluetooth.mtu()) : busy ? "⚡ …" : "⚡ ESP");
+        quickEspFab.setTextColor(ready ? GOOD : busy ? WAIT : INK);
+        quickEspFab.setBackground(shapeBorder(ready ? (darkMode ? 0xf2122d26 : 0xf7e6f7f0) : CARD,
+            ready ? tintOf(GOOD, 120) : borderInk(), 24));
+        show(readyStrip,!demo && !selectedPlace && !expanded && !guidingNow);
         badgeHud.setText(ready?"● HUD đã nối":busy?"◐ Đang nối HUD":"○ Chưa nối HUD");
         badgeHud.setTextColor(ready?GOOD:MUTED);
-        badgeHud.setBackground(shapeBorder(ready ? tintOf(GOOD, 26) : SOFT, ready ? tintOf(GOOD, 85) : borderInk(), 14));
+        badgeHud.setBackground(shapeBorder(ready ? (darkMode ? 0xf0132e27 : 0xf7e7f7f0) : (darkMode ? 0xee162324 : 0xf7ffffff),
+            ready ? tintOf(GOOD, 110) : borderInk(), 16));
         int acc = service.fixAccuracyMeters();
         badgeGps.setText(service.hasFix()
             ? (acc > 0 ? "● GPS tốt (±" + acc + "m)" : "● GPS sẵn sàng")
@@ -1065,32 +1161,55 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 ? "◐ Trong nhà (±" + acc + "m)"
                 : "○ Chờ GPS");
         badgeGps.setTextColor(service.hasFix()?GOOD:WAIT);
-        badgeGps.setBackground(shapeBorder(service.hasFix() ? tintOf(GOOD, 26) : tintOf(WAIT, 24),
-            service.hasFix() ? tintOf(GOOD, 85) : tintOf(WAIT, 80), 14));
+        badgeGps.setBackground(shapeBorder(service.hasFix() ? (darkMode ? 0xf0132e27 : 0xf7e7f7f0) : (darkMode ? 0xf02c2214 : 0xf7fff6eb),
+            service.hasFix() ? tintOf(GOOD, 110) : tintOf(WAIT, 110), 16));
         badgeMap.setText(sendingMap?"● Bản đồ ESP32":(ready && basicModeOn)?"○ BLE cơ bản (tắt map)":ready?"○ Bản đồ: Chờ GPS":"○ Chờ bản đồ ESP32");
         badgeMap.setTextColor(sendingMap?GOOD:(ready && basicModeOn)?WAIT:MUTED);
-        badgeMap.setBackground(shapeBorder(sendingMap ? tintOf(GOOD, 26) : (ready && basicModeOn) ? tintOf(WAIT, 26) : SOFT,
-            sendingMap ? tintOf(GOOD, 85) : (ready && basicModeOn) ? tintOf(WAIT, 85) : borderInk(), 14));
+        badgeMap.setBackground(shapeBorder(sendingMap ? (darkMode ? 0xf0132e27 : 0xf7e7f7f0) : (ready && basicModeOn) ? (darkMode ? 0xf02c2214 : 0xf7fff6eb) : (darkMode ? 0xee162324 : 0xf7ffffff),
+            sendingMap ? tintOf(GOOD, 110) : (ready && basicModeOn) ? tintOf(WAIT, 110) : borderInk(), 16));
         loadRecent();
-        boolean showRecent = !demo && !selectedPlace && !expanded && !recent.isEmpty();
+        boolean showRecent = !demo && !selectedPlace && !expanded && !guidingNow;
         show(recentStripScroll, showRecent);
         if (showRecent) {
-            StringBuilder rk = new StringBuilder();
+            StringBuilder rk = new StringBuilder(darkMode ? "D" : "L");
             int count = Math.min(3, recent.size());
             for (int i = 0; i < count; i++) rk.append('|').append(recent.get(i).label);
             String nextKey = rk.toString();
             if (!nextKey.equals(lastRecentKey)) {
                 lastRecentKey = nextKey;
                 recentStrip.removeAllViews();
+                String[][] quickCats = {{"⛽ Xăng","Trạm xăng"},{"☕ Cà phê","Cà phê"},{"🔧 Sửa xe","Sửa xe"},{"🏥 Y tế","Bệnh viện"}};
+                int added = 0;
                 for (int i = 0; i < count; i++) {
                     DriveApi.Destination dest = recent.get(i);
-                    String shortLabel = dest.label.length() > 20 ? dest.label.substring(0, 19) + "…" : dest.label;
+                    String shortLabel = dest.label.length() > 18 ? dest.label.substring(0, 17) + "…" : dest.label;
                     Button chip = button("📍 " + shortLabel, false, v -> choosePin(dest));
+                    chip.setBackground(shapeBorder(darkMode ? 0xee162324 : 0xf7ffffff, borderInk(), 18));
+                    chip.setElevation(dp(4));
+                    chip.setMinHeight(0);
                     chip.setTextSize(12);
                     chip.setSingleLine();
                     chip.setPadding(dp(12), dp(4), dp(12), dp(4));
                     LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(36));
-                    if (i > 0) clp.leftMargin = dp(6);
+                    if (added++ > 0) clp.leftMargin = dp(6);
+                    recentStrip.addView(chip, clp);
+                }
+                for (String[] cat : quickCats) {
+                    final String query = cat[1];
+                    Button chip = button(cat[0], false, v -> {
+                        previousQuery = query;
+                        weatherSearch = false;
+                        originSearch = false;
+                        searchDialog();
+                    });
+                    chip.setBackground(shapeBorder(darkMode ? 0xee162324 : 0xf7ffffff, borderInk(), 18));
+                    chip.setElevation(dp(4));
+                    chip.setMinHeight(0);
+                    chip.setTextSize(12);
+                    chip.setSingleLine();
+                    chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(36));
+                    if (added++ > 0) clp.leftMargin = dp(6);
                     recentStrip.addView(chip, clp);
                 }
             }
@@ -1101,13 +1220,13 @@ public final class MainActivity extends Activity implements NavigationService.Li
             awakeChip.setText(stayAwake ? "☀ Màn hình: Luôn sáng (chạm để đổi)" : "🌙 Màn hình: Tự tắt (chạm để giữ sáng)");
         }
         searchButton.setEnabled(!updating && !demo && (!selectedPlace || service.inspecting));
-        show(searchRow,!demo && (!selectedPlace || service.inspecting));
+        show(searchRow,!demo && !guidingNow && (!selectedPlace || service.inspecting));
         show(originButton,service.inspecting && !updating);
-        originButton.setText(service.manualStart==null?"Chọn điểm đi":"Đổi điểm đi");
-        searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
+        originButton.setText(service.manualStart==null?"Điểm đi":"Đổi điểm đi");
+        searchButton.setText(service.inspecting?"Đổi điểm đến":"Tìm điểm đến trên MotoHUD…");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Chọn dịch vụ":service.gpsExpired?"Thử lại":"Đi đến đây");
+        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Chọn dịch vụ":service.gpsExpired?"Thử lại":"Bắt đầu đi");
         driveButton.setEnabled(!updating);
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
@@ -1122,12 +1241,26 @@ public final class MainActivity extends Activity implements NavigationService.Li
         demoButton.setTextColor(selectedPlace?INK:Color.WHITE);
         demoButton.setEnabled(!updating);
         show(demoLabel,demo);
-        locationTitle.setText(demo?"Tuyến mô phỏng":service.previewArea().isEmpty()?"Chờ vị trí":service.previewArea());
+        locationTitle.setText(demo?"Tuyến mô phỏng":service.previewArea().isEmpty()?"Cài đặt & điều khiển màn hình":service.previewArea());
         int speed=service.previewSpeed();
-        speedTitle.setText(speed<0?"-- km/h":Math.round(speed/10f)+" km/h");
+        String speedNum = speed < 0 ? "--" : String.valueOf(Math.round(speed / 10f));
+        speedTitle.setText(speedNum + " km/h");
+        speedFabVal.setText(speedNum);
+        show(speedFab, !service.inspecting && !expanded);
         String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay đầu","Quay phải"};
         int turn=Math.max(0,Math.min(6,service.previewTurn()));
-        navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+PlaceSearch.distanceLabel(service.previewMeters())):
+        String turnLine = turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+PlaceSearch.distanceLabel(service.previewMeters()));
+        show(turnBanner, guidingNow || demo);
+        if (guidingNow || demo) {
+            bannerMain.setText(turnLine);
+            String streetSub = demo ? "Tuyến mô phỏng ESP32-S3"
+                : !service.previewStreet().isEmpty() ? service.previewStreet()
+                : service.destination != null ? service.destination.label : service.previewArea();
+            bannerSub.setText(streetSub);
+            show(bannerNext, !service.nextHint.isEmpty());
+            if (!service.nextHint.isEmpty()) bannerNext.setText(service.nextHint);
+        }
+        navTitle.setText(guidingNow ? turnLine :
             service.hasFix()?"Đang theo dõi GPS":
             service.hasCoarseFix()?"Vị trí trong nhà (±"+acc+" m)":"Chờ GPS");
         preview.destination=service.destination;
@@ -1492,6 +1625,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private GradientDrawable shapeBorder(int color, int stroke, float radius) {
         GradientDrawable shape = shape(color, radius);
         shape.setStroke(Math.max(1, dp(1)), stroke);
+        return shape;
+    }
+
+    private GradientDrawable shapeTop(int color, float radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        float r = dp(radius);
+        shape.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        shape.setStroke(Math.max(1, dp(1)), borderInk());
         return shape;
     }
 
