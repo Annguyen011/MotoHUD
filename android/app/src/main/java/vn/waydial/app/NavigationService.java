@@ -102,7 +102,7 @@ public final class NavigationService extends Service implements LocationListener
     boolean previewLoading(){return previewLoading;}
     boolean previewEstimated(){return previewEstimated;}
     boolean isRouting(){return routing;}
-    boolean gpsExpired,alternate;
+    boolean gpsExpired,alternate,useValhalla;
     boolean offerMaps(){return waitingForFix || gpsExpired || canRetry() || (drive!=null && !previewGuidance);}
 
     DriveApi.Destination destination;
@@ -206,6 +206,16 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     private boolean needsPreview;
+    boolean canSwitchPreview(){
+        return inspecting && destination!=null && !waitingForFix && !gpsExpired
+            && !needsPreview && !previewLoading && routeOptions.isEmpty();
+    }
+    void switchPreview(){
+        if(!canSwitchPreview())return;
+        useValhalla=!useValhalla;
+        prefetchPreview(destination);
+        changed();
+    }
     DriveApi.Destination manualStart;
     void previewFrom(DriveApi.Destination start) {
         if (!inspecting || destination == null) return;
@@ -229,14 +239,14 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
         final int token = ++previewGen;
-        final boolean backup = alternate;
+        final boolean backup = alternate, independent=useValhalla;
         final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
         previewRouteToken = cancel;
         previewLoading = true;
         previewEstimated = est[0];
         previewStatus = "Đang tìm đường nhanh nhất…";
 
-        final String cacheKey = routeCacheKey(start, target, Double.NaN, backup);
+        final String cacheKey = (independent?"valhalla:":"")+routeCacheKey(start, target, Double.NaN, backup);
         CachedRoute cached = routeCache.get(cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 300_000L && !cached.options.isEmpty()) {
             previewLoading = false;
@@ -259,7 +269,7 @@ public final class NavigationService extends Service implements LocationListener
             java.util.ArrayList<DriveRoute> found = null;
             String err = null;
             try {
-                found = DriveApi.routes(start, target, backup, Double.NaN, cancel);
+                found = independent?DriveApi.valhalla(start,target,cancel):DriveApi.routes(start, target, backup, Double.NaN, cancel);
             } catch (DriveApi.CancelledException ignored) {
                 return;
             } catch (Exception e) {
@@ -296,7 +306,7 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null; destinationMap=null;
-        cancelRequest();gpsExpired=false;alternate=false;manualStart=null;needsPreview=false;
+        cancelRequest();gpsExpired=false;alternate=false;useValhalla=false;manualStart=null;needsPreview=false;
         arrivedSince=-1; endGpsWait(); inspecting=false; navigating=false; routing=false;
         drive=null; lastKnownRoute=null; destination=null;
         routeOptions.clear(); selectedRouteIndex=0;
@@ -419,8 +429,8 @@ public final class NavigationService extends Service implements LocationListener
         // Keep lastKnownRoute faintly visible while recalculating so the phone map never blanks out.
         if (drive != null) lastKnownRoute = drive;
         drive=null; previewShape=null; previewGuidance=false;
-        final boolean backup=alternate;
-        final String cacheKey = routeCacheKey(startFix, goal, bearing, backup);
+        final boolean backup=alternate, independent=useValhalla;
+        final String cacheKey = (independent?"valhalla:":"")+routeCacheKey(startFix, goal, bearing, backup);
         CachedRoute cached = routeCache.get(cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 120_000L && !cached.options.isEmpty()) {
             routing = false;
@@ -441,7 +451,7 @@ public final class NavigationService extends Service implements LocationListener
         }
         final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
         activeRouteToken = cancel;
-        routeStatus=backup?"Đang tính tuyến · OSM DE (tự chuyển OSRM nếu lỗi)":"Đang tính tuyến nhanh · OSRM / OSM DE";
+        routeStatus=independent?"Đang tính tuyến · Valhalla":backup?"Đang tính tuyến · OSM DE (tự chuyển OSRM nếu lỗi)":"Đang tính tuyến nhanh · OSRM / OSM DE";
         changed();
         deadline=()->{
             if(token!=generation || !routing)return;
@@ -454,11 +464,11 @@ public final class NavigationService extends Service implements LocationListener
             java.util.ArrayList<DriveRoute> results=null;
             String reason="Không đọc được tuyến · Chọn điểm trên đường";
             boolean network=false;
-            try { results=DriveApi.routes(startFix,goal,backup,bearing,cancel); }
+            try { results=independent?DriveApi.valhalla(startFix,goal,cancel):DriveApi.routes(startFix,goal,backup,bearing,cancel); }
             catch(DriveApi.CancelledException cancelled){return;}
             catch(DriveApi.RouteError e){reason=e.getMessage();network=e.retryAlternate;}
             catch(java.net.UnknownHostException dns){reason="Không phân giải được tên máy chủ · DNS";network=true;}
-            catch(javax.net.ssl.SSLException tls){reason="Lỗi chứng chỉ TLS · Kiểm tra ngày giờ điện thoại";}
+            catch(javax.net.ssl.SSLException tls){reason=DriveApi.describeNetworkError(tls);}
             catch(java.net.SocketTimeoutException slow){reason="Máy chủ phản hồi chậm · Thử lại";network=true;}
             catch(java.io.IOException e){reason="Lỗi kết nối · Thử lại";network=true;}
             catch(Exception invalid){/* Never log coordinates. */}
@@ -535,7 +545,7 @@ public final class NavigationService extends Service implements LocationListener
         } else arrivedSince=-1;
         previewFrame=place;
         DriveRoute labelRoute = shownRoute();
-        previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(alternate?"OSM DE":"OSRM"));
+        previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
         if(!hasFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place);
         if(previewGuidance)bluetooth.destination(null,0,null);

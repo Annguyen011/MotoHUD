@@ -133,6 +133,12 @@ public final class DriveRouteTest {
         check(rich.snapWarning().contains("120 m"));
         NavEngine.Fix f=new NavEngine.Fix(0,0,8,10,1,0,2000);
         check(f.kmh(3000)==36 && !f.usable(8000));
+        javax.net.ssl.SSLHandshakeException tls=new javax.net.ssl.SSLHandshakeException("private URL");
+        check(RouteTls.explain(tls).contains("phiên bảo mật"));
+        tls.initCause(new java.security.cert.CertificateExpiredException());
+        check(RouteTls.explain(tls).contains("hết hạn"));
+        check(RouteTls.explain(new javax.net.ssl.SSLPeerUnverifiedException("private URL")).contains("danh tính"));
+        check(RouteTls.explain(new java.io.IOException())==null);
         System.out.println("Standalone route + BLE guidance tests passed");
     }
 }

@@ -1,3 +1,9 @@
+## Android 0.15.0 – TLS and alternative routing
+
+- Android 8–13 uses the system CA store plus six public Mozilla CA roots from Debian ca-certificates (ISRG X1/X2, GTS R1/R4 and Sectigo public server E46/R46) only for the three exact HTTPS route hosts. Android 14+ retains system trust. Review root removals when updating. Certificate, hostname and date checks stay enabled. No private keys or user CAs. The old generic TLS message did not establish a clock error.
+- On failed preview choose **Thử Valhalla**, or after a failed trip start choose **Chọn dịch vụ**, then **Dùng Valhalla**. This explicitly opts the current trip into the FOSSGIS Valhalla demo API (auto profile, OSRM output, GeoJSON steps). Origin and goal go to valhalla1.openstreetmap.de during preview, navigation and recalculation. Cancelling the trip resets selection. The two engines may share infrastructure and public services have no uptime guarantee.
+- Test on the device with Wi-Fi and mobile data separately. Report only the short TLS error and provider. No phone, board, live trip or signed APK was tested in this environment.
+
 ## MotoHUD Android 0.14.0 – GPS acquisition and route start
 
 - After selecting a destination, use **Chọn điểm đi** to search for a starting point and preview a driving route without GPS. Choosing this action pauses pending auto-start. **Đi đến đây** always uses the current phone position. A manually chosen point never substitutes for a GPS sample on the HUD.

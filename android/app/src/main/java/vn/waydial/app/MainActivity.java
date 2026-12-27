@@ -582,13 +582,13 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 return;
             }
             if(service==null || !service.canRetry()){startSelected();return;}
-            final boolean next=!service.alternate;
-            String host=next?"routing.openstreetmap.de":"router.project-osrm.org";
-            new AlertDialog.Builder(this).setTitle("Tính lại đường đi")
-                .setMessage("Thử lại sẽ tự chuyển giữa OSRM và routing.openstreetmap.de nếu một máy chủ lỗi. Đổi ưu tiên sẽ gửi vị trí và điểm đến tới "+host+" trước.")
-                .setPositiveButton("Đổi máy chủ",(d,w)->{
-                    if(service!=null && service.canRetry()){service.alternate=next;startSelected();}
-                }).setNeutralButton("Thử lại",(d,w)->startSelected()).setNegativeButton("Đóng",null).show();
+            new AlertDialog.Builder(this).setTitle("Chọn dịch vụ chỉ đường")
+                .setMessage("Valhalla tính tuyến ô tô bằng hệ thống khác. Nếu chọn, vị trí và điểm đến sẽ được gửi tới valhalla1.openstreetmap.de cho chuyến này, kể cả khi tính lại tuyến.")
+                .setPositiveButton("Dùng Valhalla",(d,w)->{
+                    if(service!=null && service.canRetry()){service.useValhalla=true;startSelected();}
+                }).setNeutralButton("Thử OSRM",(d,w)->{
+                    if(service!=null && service.canRetry()){service.useValhalla=false;service.alternate=!service.alternate;startSelected();}
+                }).setNegativeButton("Đóng",null).show();
         });
         driveButton.setSingleLine(); driveButton.setPadding(dp(4),0,dp(4),0);
         driveButton.setTypeface(Typeface.DEFAULT_BOLD);
@@ -982,7 +982,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Thử lại tuyến":service.gpsExpired?"Thử lại":"Đi đến đây");
+        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Chọn dịch vụ":service.gpsExpired?"Thử lại":"Đi đến đây");
         driveButton.setEnabled(!updating);
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
@@ -1134,7 +1134,18 @@ public final class MainActivity extends Activity implements NavigationService.Li
             final DriveApi.Destination end=service.destination;
             boolean fallback=service.offerMaps();
             if(service.previewGuidance() && ready)note+="\n"+service.bluetooth.mapStatus();
-            map(end.label,INK,note,fallback?"Mở Google Maps ngoài app":null,v->{
+            if(service.canSwitchPreview()){
+                boolean switchToValhalla=!service.useValhalla;
+                map(end.label,INK,note,switchToValhalla?"Thử Valhalla":"Thử OSRM",v->{
+                    if(service==null || service.destination!=end || !service.canSwitchPreview())return;
+                    if(!switchToValhalla){service.switchPreview();return;}
+                    new AlertDialog.Builder(this).setTitle("Xem tuyến với Valhalla")
+                        .setMessage("Gửi điểm đi và điểm đến cho valhalla1.openstreetmap.de để xem trước và tính tuyến ô tô trong chuyến này?")
+                        .setPositiveButton("Đồng ý",(d,w)->{
+                            if(service!=null && service.destination==end && !service.useValhalla)service.switchPreview();
+                        }).setNegativeButton("Đóng",null).show();
+                });
+            } else map(end.label,INK,note,fallback?"Mở Google Maps ngoài app":null,v->{
                 Uri uri=Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+end.lat+","+end.lon);
                 try{startActivity(new Intent(Intent.ACTION_VIEW,uri));service.cancelDrive();}
                 catch(android.content.ActivityNotFoundException missingApp){

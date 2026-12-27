@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLException;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -21,7 +21,7 @@ import org.json.JSONObject;
  * routing (OSRM with automatic failover to routing.openstreetmap.de).
  */
 final class DriveApi {
-    private static final String USER_AGENT = "MotoHUD/0.14 (github.com/Annguyen011/MotoHUD)";
+    private static final String USER_AGENT = "MotoHUD/0.15 (github.com/Annguyen011/MotoHUD)";
     private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ROUTE_BYTES = 6 * 1024 * 1024;
     private static final Object NOMINATIM_LOCK = new Object();
@@ -132,6 +132,8 @@ final class DriveApi {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept", "application/json");
+            if ("valhalla1.openstreetmap.de".equals(url.getHost()))
+                conn.setRequestProperty("X-Client-Id","github.com/Annguyen011/MotoHUD");
             int status = conn.getResponseCode();
             if (status == 429) throw new RouteError("Máy chủ giới hạn lượt tìm · Chờ rồi thử lại (429)", false, true);
             if (status != 200 && !(allowBadRequest && status == 400)) {
@@ -157,7 +159,8 @@ final class DriveApi {
     static String describeNetworkError(Throwable error) {
         if (error instanceof SearchError || error instanceof RouteError) return error.getMessage();
         if (error instanceof UnknownHostException) return "Không phân giải được tên máy chủ · DNS";
-        if (error instanceof SSLException) return "Lỗi chứng chỉ TLS · Kiểm tra ngày giờ điện thoại";
+        String tls=RouteTls.explain(error);
+        if(tls!=null)return tls;
         if (error instanceof SocketTimeoutException) return "Máy chủ phản hồi chậm · Quá thời gian";
         if (error instanceof IOException) return "Lỗi mạng · Kiểm tra kết nối";
         return "Không thể tải dữ liệu · Thử lại";
@@ -343,6 +346,7 @@ final class DriveApi {
                                         double bearingDeg, CancelToken token) throws IOException {
         boolean[] order = {preferAlternate, !preferAlternate};
         IOException lastError = null;
+        String firstFailure=null;
         for (boolean alt : order) {
             if (token != null && token.isCancelled()) throw new CancelledException();
             boolean useBearing = alt == preferAlternate && Double.isFinite(bearingDeg);
@@ -367,9 +371,25 @@ final class DriveApi {
             } catch (IOException io) {
                 lastError = io;
             }
+            if (alt==preferAlternate) firstFailure=(alt?"OSM DE":"OSRM")+" · "+describeNetworkError(lastError);
         }
-        if (lastError instanceof RouteError) throw lastError;
-        throw new RouteError(describeNetworkError(lastError));
+        if (lastError instanceof RouteError && !((RouteError)lastError).retryAlternate) throw lastError;
+        throw new RouteError((firstFailure==null?"":firstFailure+"\n")+
+            (preferAlternate?"OSRM":"OSM DE")+" · "+describeNetworkError(lastError));
+    }
+
+    static ArrayList<DriveRoute> valhalla(NavEngine.Point from, Destination to, CancelToken token) throws IOException {
+        String request=String.format(Locale.US,
+            "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f},{\"lat\":%.6f,\"lon\":%.6f}],"+
+            "\"costing\":\"auto\",\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
+            from.lat,from.lon,to.lat,to.lon);
+        String url="https://valhalla1.openstreetmap.de/route?json="+java.net.URLEncoder.encode(request,"UTF-8");
+        try {
+            return parseRoutes(readBody(url,4500,8500,MAX_ROUTE_BYTES,true,token),from,to,"Valhalla",Double.NaN);
+        } catch(CancelledException stop) { throw stop; }
+        catch(IOException error) {
+            throw new RouteError("Valhalla · "+describeNetworkError(error),false,false);
+        }
     }
 
     private static ArrayList<DriveRoute> fetchRoutes(NavEngine.Point from, Destination to, boolean alternate,
@@ -377,6 +397,11 @@ final class DriveApi {
         String label = alternate ? "OSM DE" : "OSRM";
         String body = readBody(DriveRoute.address(from, to, alternate, bearingDeg, true),
             2800, 4500, MAX_ROUTE_BYTES, true, token);
+        return parseRoutes(body,from,to,label,bearingDeg);
+    }
+
+    static ArrayList<DriveRoute> parseRoutes(String body, NavEngine.Point from, Destination to,
+                                             String label, double bearingDeg) throws IOException {
         JSONObject json;
         try {
             json = new JSONObject(body);
