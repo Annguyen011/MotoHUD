@@ -169,7 +169,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         erase.setOnClickListener(v->{recent.clear();hits.evictAll();previousQuery="";input.setText("");local.run();});
         local.run();
         dialog.setOnDismissListener(d->{searchId++;if(pendingSearch!=null)pendingSearch.cancel(true);});
-        go.setOnClickListener(v->{
+        go.setOnClickListener(searchView->{
             String query=input.getText().toString().trim();
             if(query.isEmpty()){input.setError("Nhập điểm đến");return;}
             if(pendingSearch!=null)pendingSearch.cancel(true);
@@ -202,7 +202,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                         final NavEngine.Point origin=service.previewFrame().origin;
                         sort.setSelected(false);sort.setText("Gần nhất trong kết quả");
                         show(sort,true);
-                        sort.setOnClickListener(v->{
+                        sort.setOnClickListener(sortView->{
                             boolean near=!sort.isSelected();sort.setSelected(near);
                             sort.setText(near?"Trở lại thứ tự ban đầu":"Gần nhất trong kết quả");
                             ArrayList<DriveApi.Destination> ordered=new ArrayList<>(results);

@@ -279,3 +279,10 @@ background GPS and HUD behavior require device verification.
 - With the HUD on the bench check left/right swipe, swipe up, tap brighter/dimmer, swipe down, then try a center tap. Do not adjust the HUD while riding. Run Demo, compare consecutive corners and stop to see the clock. Record sent * 1000 / window_ms from LCD147 alive while moving. A 25 ms target includes render and transfer, and is not a guaranteed frame rate.
 - Search sends a query only on explicit submit. Recent picks (6) and cached results (12 queries) are in memory for the activity. Xóa gần đây clears both. Category buttons prefill the query. Nearest sorts returned candidates locally by straight-line distance, not road distance. Test a slow query followed by a faster query, and rapid destination swaps during map loading.
 - Keep-screen-on is opt-in and applies to an active route in the foreground. Check an Android 9 phone with large fonts and the keyboard open. Online routing remains the OSRM driving profile.
+
+### Android search build fix after 630d02a
+
+The search and nested sort click listeners need distinct Java parameter names.
+After pulling this Android-only fix, run scripts/install-oppo.sh again. If the
+0.5.0 release build completed on this checkout, reuse firmware/.build/last-elf
+with the explicit esp-upload command. No firmware or partition changes.

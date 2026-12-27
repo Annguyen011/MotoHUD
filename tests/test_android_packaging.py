@@ -38,6 +38,15 @@ class AndroidPackagingTests(unittest.TestCase):
                         expected = "vn.waydial.app" + expected
                     self.assertEqual(after.get(ANDROID + "name"), expected)
                     self.assertEqual(after.get(ANDROID + "exported"), before.get(ANDROID + "exported"))
+    def test_nested_search_click_parameters(self):
+        # Host tests don't compile the Android UI. Java forbids shadowing the
+        # enclosing search click parameter in its nested sort listener.
+        import re
+        source = (ROOT / "android/app/src/main/java/vn/waydial/app/MainActivity.java").read_text()
+        body = source.split("private void searchDialog()", 1)[1].split("input.setOnEditorActionListener", 1)[0]
+        params = dict(re.findall(r"\b(go|sort)\.setOnClickListener\(\s*(\w+)\s*->", body))
+        self.assertNotEqual(params["go"], params["sort"])
+
     def test_reject_invalid_apk(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / "bad.apk"
