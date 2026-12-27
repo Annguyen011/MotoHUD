@@ -109,7 +109,8 @@ impl Portrait {
             return;
         }
         if state.view == View::Clock {
-            self.centered(Face::Small,"MOTOHUD",86,30,160,ACTIVE);
+            self.centered(Face::Small,concat!("HUD ",env!("CARGO_PKG_VERSION")),86,23,160,ACTIVE);
+            self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
             self.centered(Face::Small,if state.connected {"Đã kết nối"} else {"Chờ kết nối"},86,276,164,MUTED);
             if state.faces.now.is_none() {
                 self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
@@ -242,6 +243,17 @@ impl Portrait {
         let room=121-text::width(Face::Small,&distance)-5;
         let name=text::fit(Face::Small,&alert.label,room.max(10));
         self.centered(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
+    }
+
+    pub fn touch_feedback(&mut self,status:u32) {
+        match status {
+            1|2=>{
+                self.plate(16,286,155,311,8,BLACK);
+                self.label(if status==1 {"TOUCH I2C"}else{"TOUCH XY"},299,&FONT_8X13_BOLD,AMBER);
+            }
+            3=>self.plate(56,1,115,5,2,ACTIVE),
+            _=>{}
+        }
     }
 
     fn destination_card(&mut self, pin:&(u8,Option<u8>,String), map:Option<&MapTexture>){
@@ -416,7 +428,7 @@ impl Portrait {
 /// Parse the existing board's AXS5106L register 0x01 report. Coordinates
 /// are normalized to the original 240 logical grid for its gesture engine.
 pub fn axs_point(report:&[u8;14])->Option<(i32,i32)>{
-    if report[1]&15==0 {return None}
+    if report[1]&15!=1 || report[2]>>6==1 {return None}
     let rx=i32::from(report[2]&15)*256+i32::from(report[3]);
     let ry=i32::from(report[4]&15)*256+i32::from(report[5]);
     if rx>=i32::from(WIDTH)||ry>=i32::from(HEIGHT){return None}
@@ -567,6 +579,14 @@ mod tests {
         assert!(axs_point(&r).is_none());
         r[1]=1;r[3]=171;r[4]=1;r[5]=63;
         assert_eq!(axs_point(&r),Some((239,0)));
+        r[2]=0x40;assert!(axs_point(&r).is_none());
+        r[2]=0x80;r[3]=86;r[4]=0;r[5]=159;
+        let (x,y)=axs_point(&r).unwrap();
+        assert!(crate::touch::center_tap(x,y,None,0));
+        let mut taps=crate::touch::Swipes::default();
+        taps.sample(0,touch_sample(x,y,true));
+        taps.sample(80,touch_sample(x,y,false));
+        assert_eq!(taps.tapped(80),Some((x,y)));
         r[3]=172;assert!(axs_point(&r).is_none());
         assert_eq!(touch_sample(23,45,false),[0,0x40,23,0,45]);
     }

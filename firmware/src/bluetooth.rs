@@ -49,6 +49,8 @@ pub struct Link {
     lit_at: Option<u64>,
     quick_at: Option<u64>,
     touch_view: Option<View>,
+    idle_touch: bool,
+    demo_touch: bool,
     passkey: Option<u32>,
     navigation: Receiver,
     incoming_map: Assembler,
@@ -196,6 +198,8 @@ impl Link {
         let view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
         // Touch task only needs the visible mode, never a second render snapshot.
         self.touch_view=destination.is_none().then_some(view);
+        self.idle_touch=View::Map.for_display(navigation)==View::Clock;
+        self.demo_touch=demo;
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             dial: self.dial,
@@ -432,7 +436,9 @@ impl Swiper {
             state.lit_at = None;
             return;
         }
-        let view = state.view.swiped(swipe);
+        let Some(visible)=state.touch_view else {return;};
+        let view=visible.visible_swipe(swipe,state.idle_touch,state.demo_touch);
+        log::info!("AXS5106L {swipe:?} -> {view:?}");
         state.show(view);
         drop(state);
         // The radio never waits for this thread, so waiting for room is harmless.

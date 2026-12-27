@@ -56,6 +56,17 @@ impl View {
 
     /// The next view when swiping left, the one before when swiping right, round and round.
     /// Up and down are for the brightness.
+    pub fn visible_swipe(self,swipe:Swipe,idle:bool,demo:bool)->Self {
+        let mut next=self.swiped(swipe);
+        for _ in 0..Self::COUNT {
+            if idle && matches!(next,Self::Clock|Self::Music|Self::Weather) {return next;}
+            if demo && matches!(next,Self::Map|Self::Turn|Self::Bike) {return next;}
+            if !idle && !demo {return next;}
+            next=next.swiped(swipe);
+        }
+        self
+    }
+
     pub fn swiped(self, swipe: Swipe) -> Self {
         let step = match swipe {
             Swipe::Left => 1,
@@ -225,6 +236,14 @@ mod tests {
         for view in [View::Map, View::Bike, View::Turn] { assert_eq!(view.during_demo(),view); }
         for view in [View::Clock,View::Music,View::Weather] {assert_eq!(view.during_demo(),View::Map);}
         assert_eq!(View::from_wire(255),None);
+    }
+
+    #[test]
+    fn skips_hidden_views() {
+        assert_eq!(View::Clock.visible_swipe(Swipe::Right,true,false),View::Music);
+        assert_eq!(View::Music.visible_swipe(Swipe::Left,true,false),View::Clock);
+        assert_eq!(View::Bike.visible_swipe(Swipe::Left,false,true),View::Map);
+        assert_eq!(View::Map.visible_swipe(Swipe::Right,false,true),View::Bike);
     }
 
     #[test]

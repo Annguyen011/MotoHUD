@@ -39,6 +39,10 @@ mod device {
 
     // Waveshare-compatible ESP32-S3-Touch-LCD-1.47 (JD9853/AXS5106L).
     const TOUCH: u8 = 0x63;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    // One-way feedback from the touch task. Never block the LCD on I2C.
+    static TOUCH_EVENTS: AtomicU32 = AtomicU32::new(0);
+    static TOUCH_FAULT: AtomicU32 = AtomicU32::new(0);
 
     pub fn run() -> Result<()> {
         sys::link_patches();
@@ -95,6 +99,14 @@ mod device {
         FreeRtos::delay_ms(200);
         touch_reset.set_high()?;
         FreeRtos::delay_ms(300);
+        // Same idle level on TP_INT as the original LCD147 board port.
+        let _touch_int=PinDriver::input(pins.gpio48).map(|mut input| {
+            if let Err(err)=input.set_pull(esp_idf_svc::hal::gpio::Pull::Up) {
+                log::warn!("AXS5106L INT pull-up unavailable: {err}");
+            }
+            input
+        });
+        log::info!("LCD147 v{} touch SDA42 SCL41 INT48 RST47",env!("CARGO_PKG_VERSION"));
         match I2cDriver::new(
             peripherals.i2c0,
             pins.gpio42,
@@ -107,7 +119,10 @@ mod device {
                     .stack_size(6144)
                     .spawn(move || watch_touch(i2c, swiper))?;
             }
-            Err(err) => log::warn!("Touch I2C unavailable: {err}"),
+            Err(err) => {
+                TOUCH_FAULT.store(1,Ordering::Relaxed);
+                log::warn!("Touch I2C unavailable: {err}");
+            }
         }
         let mut heartbeat_at=bluetooth::millis();
         let mut cached_scene = None;
@@ -117,6 +132,9 @@ mod device {
         let mut render_ms = 0u64;
         let mut spi_ms = 0u64;
         let mut last_state = None;
+        let mut seen=0;
+        let mut feedback_until=0;
+        let mut last_feedback=0;
         let mut last_frame = None;
         let mut last_map_id = None;
         let mut frames = scene::Frames::default();
@@ -153,7 +171,13 @@ mod device {
                 })
                 .map(|nav| screen::scene_index(nav, if nav.has(SPEED) && nav.speed_tenths > 5 { now } else { 0 }));
             let map_id = map.as_ref().map(|map| map.id());
-            if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id {
+            let count=TOUCH_EVENTS.load(Ordering::Relaxed);
+            if count!=seen { seen=count; feedback_until=now+420; }
+            let feedback=if state.passkey.is_some() || state.update!=Update::Idle {0}
+                else if now<feedback_until {3}
+                else {TOUCH_FAULT.load(Ordering::Relaxed)};
+            if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback!=last_feedback {
+                last_feedback=feedback;
                 let native = matches!(state.view, View::Map | View::Bike | View::Turn)
                     && state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
                 let scene = native && frame.is_some_and(|index| {
@@ -167,6 +191,7 @@ mod device {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref());
                 }
                 portrait.compose(&canvas, &state, map.as_deref(), scene);
+                portrait.touch_feedback(feedback);
                 let can_cache = native && state.view != View::Bike;
                 let dirty = if can_cache {
                     portrait::dirty_rows(&mut canvas.pixels, &portrait.pixels, cache_valid)
@@ -206,34 +231,68 @@ mod device {
         let mut active = false;
         let mut last = (0, 0);
         let mut errors = 0u32;
+        let mut split=true;
+        let mut connected=false;
+        let mut invalid=false;
         loop {
             FreeRtos::delay_ms(20);
             let mut packet = [0u8; 14];
             let now = bluetooth::millis();
-            match i2c.write_read(TOUCH, &[0x01], &mut packet, timeout) {
+            // The original panel driver explicitly sent STOP before requestFrom.
+            // Switch to repeated START on boards refusing separate transactions.
+            let result=if split {
+                i2c.write(TOUCH,&[0x01],timeout)
+                    .and_then(|_|i2c.read(TOUCH,&mut packet,timeout))
+            } else { i2c.write_read(TOUCH,&[0x01],&mut packet,timeout) };
+            match result {
                 Ok(()) => {
+                    if !connected {
+                        log::info!("AXS5106L 0x63 OK split={split}");
+                        connected=true;
+                    }
                     errors = 0;
                     if let Some((x,y)) = portrait::axs_point(&packet) {
+                        TOUCH_FAULT.store(0,Ordering::Relaxed);
+                        invalid=false;
+                        if !active {
+                            TOUCH_EVENTS.fetch_add(1,Ordering::Relaxed);
+                            log::info!("AXS5106L down x={x} y={y}");
+                        }
                         active = true;
                         last = (x,y);
                         if let Some(swipe) = swipes.sample(now, portrait::touch_sample(x,y,true)) {
                             swiper.swipe(swipe);
                         }
+                    } else if packet[1]&15!=0 && packet[2]>>6!=1 {
+                        if !invalid { log::warn!("AXS5106L invalid report {:?}",&packet[..6]); }
+                        invalid=true;
+                        TOUCH_FAULT.store(2,Ordering::Relaxed);
+                        active=false;
+                        swipes=Swipes::default();
                     } else if active {
                         active = false;
                         if let Some(swipe) = swipes.sample(now, portrait::touch_sample(last.0,last.1,false)) {
                             swiper.swipe(swipe);
                         }
                     }
+                    if !invalid { TOUCH_FAULT.store(0,Ordering::Relaxed); }
                 }
-                Err(_) => {
-                    errors += 1;
-                    if errors == 50 { log::warn!("AXS5106L no response at 0x63; use app controls"); }
-                    if errors >= 50 { FreeRtos::delay_ms(200); }
-                    active = false;
+                Err(err) => {
+                    errors=errors.saturating_add(1);
+                    if errors==1 || errors==10 {log::warn!("AXS5106L I2C split={split} error={err:?}");}
+                    if errors%3==0 {split=!split;}
+                    if errors>=6 {
+                        connected=false;
+                        TOUCH_FAULT.store(1,Ordering::Relaxed);
+                        FreeRtos::delay_ms(150);
+                    }
+                    // A bus failure is never a finger release.
+                    active=false;
+                    swipes=Swipes::default();
                 }
             }
             if let Some((x,y)) = swipes.tapped(now) {
+                log::info!("AXS5106L tap x={x} y={y}");
                 swiper.tap(x,y);
             }
         }

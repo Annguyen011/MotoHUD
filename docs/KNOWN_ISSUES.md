@@ -286,3 +286,19 @@ The search and nested sort click listeners need distinct Java parameter names.
 After pulling this Android-only fix, run scripts/install-oppo.sh again. If the
 0.5.0 release build completed on this checkout, reuse firmware/.build/last-elf
 with the explicit esp-upload command. No firmware or partition changes.
+
+### LCD147 0.5.1 touch check
+
+Clock header shows HUD 0.5.1. Disconnect the phone if desired. A valid
+single contact flashes a short green bar at the top for 420 ms. Tap and
+release in the middle of the clock to change dial. Swipe up through the
+center for brightness, tap above/below center, swipe down to close.
+While parked, horizontal gestures cycle clock, weather and music. During
+Demo they cycle map, turn and bike. The destination preview locks view
+changes. Pairing and firmware updates take priority.
+
+The polling task tries STOP between register selection and read, switching
+to repeated START after consecutive errors. TOUCH I2C means failed bus
+transactions. TOUCH XY means the controller reported an invalid contact
+or multiple fingers. Inspect AXS5106L lines with the no-reset monitor.
+Panel orientation and bus behavior still require physical verification.
