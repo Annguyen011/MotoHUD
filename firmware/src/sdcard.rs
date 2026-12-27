@@ -6,16 +6,12 @@
 use crate::bluetooth::Swiper;
 use embedded_graphics::pixelcolor::Rgb565;
 use esp_idf_svc::{
-    fs::fatfs::Fatfs,
     hal::{
         delay::FreeRtos,
-        gpio::{AnyIOPin, Gpio13, Gpio14, Gpio15, Gpio16, Gpio17, Gpio18},
-        sd::{
-            mmc::{SdMmcHostConfiguration, SdMmcHostDriver, SDMMC1},
-            SdCardConfiguration, SdCardDriver,
-        },
+        gpio::{Gpio13, Gpio14, Gpio15, Gpio16, Gpio17, Gpio18},
+        sd::mmc::SDMMC1,
     },
-    io::vfs::MountedFatfs,
+    sys,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -25,6 +21,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 use waydial_firmware::trip::{
     compress_shot_bmp_to_zlib_rgb565, decode_wallpaper, encode_bmp_172x320, format_csv_line,
@@ -40,6 +37,9 @@ const FACES_DIR: &str = "/sdcard/motohud/faces";
 const BOOT_LOG: &str = "/sdcard/motohud/boot.log";
 const README_PATH: &str = "/sdcard/motohud/README.txt";
 
+/// Holds exclusive ownership of SDMMC1 and TF slot GPIO pins (13..=18)
+/// for the lifetime of the SD worker while ESP-IDF's native C SDMMC driver runs.
+#[allow(dead_code)]
 pub struct SdPins {
     pub slot: SDMMC1<'static>,
     pub cmd: Gpio15<'static>,
@@ -114,11 +114,20 @@ pub fn start(pins: SdPins, ble: Swiper) -> anyhow::Result<SdHandle> {
     Ok(SdHandle { tx, shared })
 }
 
+const MOUNT_BASE_CSTR: &[u8] = b"/sdcard\0";
 const PROBE_PATH: &str = "/sdcard/motohud/.probe";
 const DMA_CHUNK: usize = 4096;
 
+// Exact ESP-IDF v5.5.3 SDMMC bitflags (defined as BIT(n) C macros in sd_protocol_types.h / sdmmc_host.h).
+const SDMMC_HOST_FLAG_1BIT: u32 = 1 << 0;
+const SDMMC_HOST_FLAG_4BIT: u32 = 1 << 1;
+const SDMMC_HOST_FLAG_8BIT: u32 = 1 << 2;
+const SDMMC_HOST_FLAG_DDR: u32 = 1 << 4;
+const SDMMC_HOST_FLAG_DEINIT_ARG: u32 = 1 << 5;
+const SDMMC_SLOT_FLAG_INTERNAL_PULLUP: u32 = 1 << 0;
+
 /// 4 KB buffer guaranteed to reside in ESP32-S3 internal DMA-capable SRAM.
-/// Prevents passing external Octal PSRAM pointers (> 4 KB) directly to SDMMC DMA.
+/// Keeps multi-block SDMMC reads/writes on the fast DMA path without PSRAM bouncing.
 struct DmaBuf {
     ptr: *mut u8,
     len: usize,
@@ -127,9 +136,9 @@ struct DmaBuf {
 impl DmaBuf {
     fn new(len: usize) -> Self {
         let ptr = unsafe {
-            esp_idf_svc::sys::heap_caps_malloc(
+            sys::heap_caps_malloc(
                 len,
-                (esp_idf_svc::sys::MALLOC_CAP_DMA | esp_idf_svc::sys::MALLOC_CAP_INTERNAL) as u32,
+                (sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL) as u32,
             ) as *mut u8
         };
         assert!(!ptr.is_null(), "SD internal DMA buffer allocation failed");
@@ -144,7 +153,31 @@ impl DmaBuf {
 impl Drop for DmaBuf {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
-            unsafe { esp_idf_svc::sys::heap_caps_free(self.ptr.cast()) };
+            unsafe { sys::heap_caps_free(self.ptr.cast()) };
+        }
+    }
+}
+
+/// RAII handle for a FAT32 SD card mounted via ESP-IDF's `esp_vfs_fat_sdmmc_mount`.
+///
+/// We intentionally bypass `esp_idf_svc::fs::fatfs::Fatfs` + `MountedFatfs` because
+/// `esp-idf-svc 0.54.2` has a bug in `Fatfs::drive_path_from(0)` that passes `[0, 0]` (`""`)
+/// instead of `"0:"` to VFS FatFs and ignores the `f_mount` return code.
+struct MountedSd {
+    card: *mut sys::sdmmc_card_t,
+    capacity_mb: u32,
+}
+
+impl Drop for MountedSd {
+    fn drop(&mut self) {
+        if !self.card.is_null() {
+            unsafe {
+                let _ = sys::esp_vfs_fat_sdcard_unmount(
+                    MOUNT_BASE_CSTR.as_ptr().cast(),
+                    self.card,
+                );
+            }
+            self.card = core::ptr::null_mut();
         }
     }
 }
@@ -161,6 +194,20 @@ fn dma_write_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<
     }
     file.flush()?;
     file.sync_all()?;
+    Ok(())
+}
+
+fn dma_append_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = Path::new(path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let buf = dma.as_mut_slice();
+    for chunk in data.chunks(buf.len()) {
+        buf[..chunk.len()].copy_from_slice(chunk);
+        file.write_all(&buf[..chunk.len()])?;
+    }
+    file.flush()?;
     Ok(())
 }
 
@@ -202,142 +249,145 @@ fn errno_byte(err: &std::io::Error) -> u8 {
     err.raw_os_error().unwrap_or(0).clamp(0, 255) as u8
 }
 
-fn mount_card(
-    pins: SdPins,
-    dma: &mut DmaBuf,
-) -> Option<(
-    MountedFatfs<Fatfs<SdCardDriver<SdMmcHostDriver<'static>>>>,
-    u32,
-)> {
-    // Keep ownership of pins so we can safely drop and retry 4-bit -> 1-bit without formatting.
-    let mut pins_opt = Some(pins);
-    for attempt in 0..4u8 {
-        let host_cfg = SdMmcHostConfiguration::new(); // internal pull-ups enabled
-        let mut card_cfg = SdCardConfiguration::new();
-        // Conservative clocks ensure rock-solid multi-block writes across all SD cards.
-        card_cfg.speed_khz = match attempt {
-            0 => 10_000,
-            1 => 5_000,
-            2 => 10_000,
-            _ => 5_000,
+fn build_host_config(width: u8, max_freq_khz: i32) -> sys::sdmmc_host_t {
+    let flags = if width == 4 {
+        SDMMC_HOST_FLAG_8BIT
+            | SDMMC_HOST_FLAG_4BIT
+            | SDMMC_HOST_FLAG_1BIT
+            | SDMMC_HOST_FLAG_DDR
+            | SDMMC_HOST_FLAG_DEINIT_ARG
+    } else {
+        SDMMC_HOST_FLAG_1BIT | SDMMC_HOST_FLAG_DEINIT_ARG
+    };
+    sys::sdmmc_host_t {
+        flags,
+        slot: sys::SDMMC_HOST_SLOT_1 as i32,
+        max_freq_khz,
+        io_voltage: 3.3,
+        driver_strength: sys::sdmmc_driver_strength_t_SDMMC_DRIVER_STRENGTH_B,
+        current_limit: sys::sdmmc_current_limit_t_SDMMC_CURRENT_LIMIT_200MA,
+        init: Some(sys::sdmmc_host_init),
+        set_bus_width: Some(sys::sdmmc_host_set_bus_width),
+        get_bus_width: Some(sys::sdmmc_host_get_slot_width),
+        set_bus_ddr_mode: Some(sys::sdmmc_host_set_bus_ddr_mode),
+        set_card_clk: Some(sys::sdmmc_host_set_card_clk),
+        set_cclk_always_on: Some(sys::sdmmc_host_set_cclk_always_on),
+        do_transaction: Some(sys::sdmmc_host_do_transaction),
+        __bindgen_anon_1: sys::sdmmc_host_t__bindgen_ty_1 {
+            deinit_p: Some(sys::sdmmc_host_deinit_slot),
+        },
+        io_int_enable: Some(sys::sdmmc_host_io_int_enable),
+        io_int_wait: Some(sys::sdmmc_host_io_int_wait),
+        command_timeout_ms: 0,
+        get_real_freq: Some(sys::sdmmc_host_get_real_freq),
+        input_delay_phase: sys::sdmmc_delay_phase_t_SDMMC_DELAY_PHASE_0,
+        set_input_delay: Some(sys::sdmmc_host_set_input_delay),
+        dma_aligned_buffer: core::ptr::null_mut(),
+        pwr_ctrl_handle: core::ptr::null_mut(),
+        get_dma_info: None,
+        check_buffer_alignment: Some(sys::sdmmc_host_check_buffer_alignment),
+        is_slot_set_to_uhs1: Some(sys::sdmmc_host_is_slot_set_to_uhs1),
+    }
+}
+
+fn build_slot_config(width: u8) -> sys::sdmmc_slot_config_t {
+    let nc = sys::gpio_num_t_GPIO_NUM_NC;
+    sys::sdmmc_slot_config_t {
+        clk: 16,
+        cmd: 15,
+        d0: 17,
+        d1: if width == 4 { 18 } else { nc },
+        d2: if width == 4 { 13 } else { nc },
+        d3: if width == 4 { 14 } else { nc },
+        d4: nc,
+        d5: nc,
+        d6: nc,
+        d7: nc,
+        __bindgen_anon_1: sys::sdmmc_slot_config_t__bindgen_ty_1 { cd: nc },
+        __bindgen_anon_2: sys::sdmmc_slot_config_t__bindgen_ty_2 { wp: nc },
+        width,
+        flags: SDMMC_SLOT_FLAG_INTERNAL_PULLUP,
+    }
+}
+
+fn mount_card(dma: &mut DmaBuf) -> Option<MountedSd> {
+    let mount_cfg = sys::esp_vfs_fat_mount_config_t {
+        format_if_mount_failed: false, // Never format the user's MicroSD card.
+        max_files: 6,
+        allocation_unit_size: 0,
+        disk_status_check_enable: false,
+        use_one_fat: false,
+    };
+
+    const ATTEMPTS: [(u8, i32); 4] = [
+        (4, 20_000),
+        (4, 10_000),
+        (1, 20_000),
+        (1, 10_000),
+    ];
+
+    for (idx, &(width, freq_khz)) in ATTEMPTS.iter().enumerate() {
+        let host = build_host_config(width, freq_khz);
+        let slot = build_slot_config(width);
+        let mut card: *mut sys::sdmmc_card_t = core::ptr::null_mut();
+
+        let err = unsafe {
+            sys::esp_vfs_fat_sdmmc_mount(
+                MOUNT_BASE_CSTR.as_ptr().cast(),
+                &host,
+                (&slot as *const sys::sdmmc_slot_config_t).cast(),
+                &mount_cfg,
+                &mut card,
+            )
         };
 
-        // On first 2 attempts try 4-bit SDMMC; on attempts 2-3 fall back to 1-bit SDMMC.
-        let host_res = if attempt < 2 {
-            let p = unsafe {
-                // Re-acquire pins only after previous failed driver was dropped.
-                if let Some(owned) = pins_opt.take() {
-                    SdMmcHostDriver::new_4bits(
-                        owned.slot,
-                        owned.cmd,
-                        owned.clk,
-                        owned.d0,
-                        owned.d1,
-                        owned.d2,
-                        owned.d3,
-                        None::<AnyIOPin<'static>>,
-                        None::<AnyIOPin<'static>>,
-                        &host_cfg,
-                    )
-                } else {
-                    SdMmcHostDriver::new_4bits(
-                        SDMMC1::steal(),
-                        Gpio15::steal(),
-                        Gpio16::steal(),
-                        Gpio17::steal(),
-                        Gpio18::steal(),
-                        Gpio13::steal(),
-                        Gpio14::steal(),
-                        None::<AnyIOPin<'static>>,
-                        None::<AnyIOPin<'static>>,
-                        &host_cfg,
-                    )
-                }
-            };
-            p
-        } else {
-            unsafe {
-                SdMmcHostDriver::new_1bit(
-                    SDMMC1::steal(),
-                    Gpio15::steal(),
-                    Gpio16::steal(),
-                    Gpio17::steal(),
-                    None::<AnyIOPin<'static>>,
-                    None::<AnyIOPin<'static>>,
-                    &host_cfg,
-                )
-            }
-        };
+        if err != sys::ESP_OK || card.is_null() {
+            log::warn!(
+                "esp_vfs_fat_sdmmc_mount attempt {}/4 ({}-bit {} kHz) failed: err=0x{:x}",
+                idx + 1,
+                width,
+                freq_khz,
+                err
+            );
+            FreeRtos::delay_ms(200);
+            continue;
+        }
 
-        let host = match host_res {
-            Ok(h) => h,
-            Err(e) => {
-                log::warn!("SDMMC host attempt {} failed: {e:?}", attempt + 1);
-                FreeRtos::delay_ms(200);
-                continue;
-            }
-        };
-
-        let card = match SdCardDriver::new_mmc(host, &card_cfg) {
-            Ok(c) => c,
-            Err(e) => {
-                log::warn!("SD card init attempt {} failed: {e:?}", attempt + 1);
-                FreeRtos::delay_ms(200);
-                continue;
-            }
-        };
-
-        let capacity_mb = {
-            let raw = card.card();
-            let bytes = (raw.csd.capacity.max(0) as u64) * (raw.csd.sector_size.max(0) as u64);
+        let capacity_mb = unsafe {
+            let csd = &(*card).csd;
+            let bytes = (csd.capacity.max(0) as u64) * (csd.sector_size.max(0) as u64);
             (bytes / (1024 * 1024)).min(u32::MAX as u64) as u32
         };
+        let mounted = MountedSd { card, capacity_mb };
 
-        let fatfs = match Fatfs::new_sdcard(0, card) {
-            Ok(f) => f,
-            Err(e) => {
-                log::warn!("Fatfs register failed: {e:?}");
-                FreeRtos::delay_ms(200);
-                continue;
+        match probe_write(dma) {
+            Ok(()) => {
+                log::info!(
+                    "SD card mounted & write-verified at /sdcard ({} MB, {}-bit, {} kHz)",
+                    capacity_mb,
+                    width,
+                    freq_khz
+                );
+                return Some(mounted);
             }
-        };
-
-        match MountedFatfs::mount(fatfs, "/sdcard", 6) {
-            Ok(mounted) => {
-                let width = if attempt < 2 { 4 } else { 1 };
-                match probe_write(dma) {
-                    Ok(()) => {
-                        log::info!(
-                            "SD card mounted & write-verified at /sdcard ({} MB, {}-bit, {} kHz)",
-                            capacity_mb,
-                            width,
-                            card_cfg.speed_khz
-                        );
-                        return Some((mounted, capacity_mb));
-                    }
-                    Err(e) => {
-                        log::warn!(
-                            "SD write probe failed on {}-bit {} kHz: {e} (os_err={:?})",
-                            width,
-                            card_cfg.speed_khz,
-                            e.raw_os_error()
-                        );
-                        if attempt < 3 {
-                            drop(mounted);
-                            FreeRtos::delay_ms(200);
-                            continue;
-                        }
-                        log::warn!("Keeping SD mounted read-only after final probe failure");
-                        return Some((mounted, capacity_mb));
-                    }
+            Err(e) => {
+                log::warn!(
+                    "SD write probe failed on {}-bit {} kHz: {e} (os_err={:?})",
+                    width,
+                    freq_khz,
+                    e.raw_os_error()
+                );
+                if idx + 1 < ATTEMPTS.len() {
+                    drop(mounted);
+                    FreeRtos::delay_ms(200);
+                    continue;
                 }
-            }
-            Err(e) => {
-                log::warn!("VFS FAT mount attempt {} failed: {e:?}", attempt + 1);
-                FreeRtos::delay_ms(200);
+                log::warn!("Keeping SD mounted read-only after final probe failure");
+                return Some(mounted);
             }
         }
     }
+
     log::info!("No FAT32 SD card mounted on LCD147 TF slot");
     None
 }
@@ -406,15 +456,14 @@ fn save_stats(dma: &mut DmaBuf, stats: &TripStats) {
     }
 }
 
-fn append_boot_log(sd_mb: u32, trips: u32, odo_m: u64) {
+fn append_boot_log(dma: &mut DmaBuf, sd_mb: u32, trips: u32, odo_m: u64) {
     if let Ok(meta) = fs::metadata(BOOT_LOG) {
         if meta.len() > 65_536 {
             let _ = fs::remove_file(BOOT_LOG);
         }
     }
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(BOOT_LOG) {
-        let _ = writeln!(f, "boot sd_mb={sd_mb} trips={trips} odo_m={odo_m}");
-    }
+    let line = format!("boot sd_mb={sd_mb} trips={trips} odo_m={odo_m}\n");
+    let _ = dma_append_file(dma, BOOT_LOG, line.as_bytes());
 }
 
 fn scan_shots() -> Vec<String> {
@@ -454,26 +503,27 @@ fn build_ble_list_json(sd_ready: bool, sd_total_mb: u32, face_count: u16, tracke
     .into_bytes()
 }
 
-fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, ble: Swiper) {
+fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, ble: Swiper) {
     // Give display & BLE 350 ms head-start on power rails before probing SDMMC.
     FreeRtos::delay_ms(350);
 
     let mut dma = DmaBuf::new(DMA_CHUNK);
-    let mounted = mount_card(pins, &mut dma);
-    let sd_ready = mounted.is_some();
-    let sd_total_mb = mounted.as_ref().map_or(0, |(_, mb)| *mb);
+    let mut mounted = mount_card(&mut dma);
+    let mut last_mount_try = Instant::now();
+    let mut sd_ready = mounted.is_some();
+    let mut sd_total_mb = mounted.as_ref().map_or(0, |m| m.capacity_mb);
 
     let mut tracker = if sd_ready {
         ensure_dirs(&mut dma);
         let stats = load_stats(&mut dma);
-        append_boot_log(sd_total_mb, stats.trips_count, stats.odometer_m);
+        append_boot_log(&mut dma, sd_total_mb, stats.trips_count, stats.odometer_m);
         TripTracker::new(stats)
     } else {
         TripTracker::default()
     };
 
-    let face_files = if sd_ready { scan_faces() } else { Vec::new() };
-    let face_count = face_files.len().min(u16::MAX as usize) as u16;
+    let mut face_files = if sd_ready { scan_faces() } else { Vec::new() };
+    let mut face_count = face_files.len().min(u16::MAX as usize) as u16;
     let mut active_face: u16 = 0; // 0 = built-in dials, 1..=face_count = SD wallpaper
     let mut shot_flash_until: u64 = 0;
     let mut current_csv: Option<PathBuf> = None;
@@ -481,11 +531,43 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
     let mut csv_lines = 0usize;
     let mut last_shot_cache: Option<(String, Vec<u8>)> = None;
 
-    let publish = |tracker: &TripTracker, active_face: u16, flash_until: u64| {
+    let publish = |sd_ready: bool,
+                   sd_total_mb: u32,
+                   face_count: u16,
+                   tracker: &TripTracker,
+                   active_face: u16,
+                   flash_until: u64| {
         shared.lock().unwrap().info =
             tracker.snapshot(sd_ready, sd_total_mb, face_count, active_face, flash_until);
     };
-    publish(&tracker, active_face, shot_flash_until);
+    publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
+
+    let try_remount = |mounted: &mut Option<MountedSd>,
+                       last_try: &mut Instant,
+                       dma: &mut DmaBuf,
+                       sd_ready: &mut bool,
+                       sd_total_mb: &mut u32,
+                       tracker: &mut TripTracker,
+                       face_files: &mut Vec<PathBuf>,
+                       face_count: &mut u16| {
+        if mounted.is_some() || last_try.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        *last_try = Instant::now();
+        if let Some(m) = mount_card(dma) {
+            *sd_total_mb = m.capacity_mb;
+            *mounted = Some(m);
+            *sd_ready = true;
+            ensure_dirs(dma);
+            if tracker.stats.trips_count == 0 && tracker.stats.odometer_m == 0 {
+                let stats = load_stats(dma);
+                append_boot_log(dma, *sd_total_mb, stats.trips_count, stats.odometer_m);
+                *tracker = TripTracker::new(stats);
+            }
+            *face_files = scan_faces();
+            *face_count = face_files.len().min(u16::MAX as usize) as u16;
+        }
+    };
 
     for cmd in rx {
         match cmd {
@@ -507,9 +589,10 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                             "{TRIPS_DIR}/ride_{:06}.csv",
                             tracker.stats.trips_count
                         ));
-                        let _ = fs::write(
-                            &path,
-                            "elapsed_s,clock,speed_kmh,limit_kmh,turn,dist_m,trip_m,street\n",
+                        let _ = dma_write_file(
+                            &mut dma,
+                            &path.to_string_lossy(),
+                            b"elapsed_s,clock,speed_kmh,limit_kmh,turn,dist_m,trip_m,street\n",
                         );
                         current_csv = Some(path);
                         csv_buf.clear();
@@ -531,11 +614,11 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                             ));
                             csv_lines += 1;
                             if csv_lines >= 5 || csv_buf.len() >= 384 {
-                                if let Ok(mut f) =
-                                    OpenOptions::new().create(true).append(true).open(path)
-                                {
-                                    let _ = f.write_all(csv_buf.as_bytes());
-                                }
+                                let _ = dma_append_file(
+                                    &mut dma,
+                                    &path.to_string_lossy(),
+                                    csv_buf.as_bytes(),
+                                );
                                 csv_buf.clear();
                                 csv_lines = 0;
                             }
@@ -544,11 +627,11 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                     if act.save_stats {
                         if !csv_buf.is_empty() {
                             if let Some(path) = &current_csv {
-                                if let Ok(mut f) =
-                                    OpenOptions::new().create(true).append(true).open(path)
-                                {
-                                    let _ = f.write_all(csv_buf.as_bytes());
-                                }
+                                let _ = dma_append_file(
+                                    &mut dma,
+                                    &path.to_string_lossy(),
+                                    csv_buf.as_bytes(),
+                                );
                             }
                             csv_buf.clear();
                             csv_lines = 0;
@@ -556,9 +639,19 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                         save_stats(&mut dma, &tracker.stats);
                     }
                 }
-                publish(&tracker, active_face, shot_flash_until);
+                publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
             }
             SdCmd::SaveScreenshot { now_ms, pixels, notify_ble } => {
+                try_remount(
+                    &mut mounted,
+                    &mut last_mount_try,
+                    &mut dma,
+                    &mut sd_ready,
+                    &mut sd_total_mb,
+                    &mut tracker,
+                    &mut face_files,
+                    &mut face_count,
+                );
                 let mut saved = false;
                 let mut last_err_no = 0u8;
                 if sd_ready && pixels.len() >= PORTRAIT_PIXELS {
@@ -596,7 +689,7 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                         }
                     }
                 }
-                publish(&tracker, active_face, shot_flash_until);
+                publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
                 if notify_ble {
                     if !sd_ready {
                         ble.send_sd_notice_err(1, 0);
@@ -609,9 +702,30 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                 }
             }
             SdCmd::ListForBle => {
+                try_remount(
+                    &mut mounted,
+                    &mut last_mount_try,
+                    &mut dma,
+                    &mut sd_ready,
+                    &mut sd_total_mb,
+                    &mut tracker,
+                    &mut face_files,
+                    &mut face_count,
+                );
+                publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
                 ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
             }
             SdCmd::DownloadShot(name) => {
+                try_remount(
+                    &mut mounted,
+                    &mut last_mount_try,
+                    &mut dma,
+                    &mut sd_ready,
+                    &mut sd_total_mb,
+                    &mut tracker,
+                    &mut face_files,
+                    &mut face_count,
+                );
                 if !sd_ready {
                     ble.send_sd_notice_err(1, 0);
                     continue;
@@ -667,16 +781,26 @@ fn worker_loop(pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, bl
                 if sd_ready {
                     save_stats(&mut dma, &tracker.stats);
                 }
-                publish(&tracker, active_face, shot_flash_until);
+                publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
             }
             SdCmd::ResetTrip => {
                 tracker.reset_trip();
                 current_csv = None;
                 csv_buf.clear();
                 csv_lines = 0;
-                publish(&tracker, active_face, shot_flash_until);
+                publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
             }
             SdCmd::CycleFace => {
+                try_remount(
+                    &mut mounted,
+                    &mut last_mount_try,
+                    &mut dma,
+                    &mut sd_ready,
+                    &mut sd_total_mb,
+                    &mut tracker,
+                    &mut face_files,
+                    &mut face_count,
+                );
                 if face_count == 0 {
                     active_face = 0;
                     let mut g = shared.lock().unwrap();
