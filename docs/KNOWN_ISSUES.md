@@ -1,9 +1,10 @@
 ## Background native routing, ESP32 map sync & GuideInfo
 
 - MotoHUD keeps routing, GPS tracking, and OpenFreeMap patch streaming entirely inside the app's foreground `NavigationService` (Google Maps handoff and notification-bridge code removed).
-- `NavigationService` now holds `PARTIAL_WAKE_LOCK` during active navigation, GPS wait, and connected moving map sessions, triggers immediate `tick` updates on GPS arrival, and runs at a `500 ms` active tick interval (`DRIVE_TICK_MS`) when the HUD is connected so map patches, pose updates (`NavPacket.withPose`), and route recalculations stay synchronized in the background even when the screen is off.
+- `NavigationService` now holds `PARTIAL_WAKE_LOCK` during active navigation, GPS wait, and connected moving map sessions, triggers immediate `tick` updates on GPS arrival, and runs at a `250 ms` active tick interval (`DRIVE_TICK_MS`) when the HUD is connected so map patches, pose updates (`NavPacket.withPose`), and route recalculations stay synchronized in the background even when the screen is off.
 - `MainActivity` surfaces an ESP32 map readiness badge (`Bản đồ ESP32` / `BLE cơ bản`) and a 1-tap **"Bật bản đồ ESP32"** action when `basicMode()` is active, plus the battery-optimization exemption prompt on Android 8–15 (including Android 9 / API 28).
 - Extras type `10` (`GuideInfo`, `source = 2` for native MotoHUD routes) continues to send detail turn (`1..20`), scrolling Vietnamese street name, and ETA footer to LCD147 over `9e4d000b`.
+- Portrait LCD147 map rendering (`draw_portrait_map`) trims passed route segments behind the rider chevron, and ESP32 seeds its standalone clock on boot from `max(NVS saved clock_s, build local epoch UTC+7)` so date/time works immediately without BLE (ESP32-S3 has no coin-cell RTC, so a cold power loss resumes from the last saved/build time until BLE syncs exact time).
 - Host tests verify `NavPacket.guideInfo`, firmware `Message::Guide` decoding, and `Portrait` continuous street scrolling + ETA footer. Live on-road background behavior on Android 9 (OPPO) and ESP32 LCD147 map rendering still require physical device testing.
 
 ## Android 0.17 and LCD147 destination marquee

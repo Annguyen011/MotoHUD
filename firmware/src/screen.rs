@@ -802,7 +802,9 @@ fn draw_map_surface(
         (8.0, blue, ROUTE_PASSED),
     ] {
         // Ridden part first, so the route ahead sits on top where they meet.
+        // On portrait LCD147 (!schematic), trim the passed segment behind the rider chevron.
         for behind in [true, false] {
+            if !schematic && behind { continue; }
             for &(a, b, is_behind) in segments.iter().filter(|s| s.2 == behind) {
                 let color = if is_behind { passed } else { ahead };
                 map.capsule(

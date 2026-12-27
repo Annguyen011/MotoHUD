@@ -1,6 +1,15 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command, time::{SystemTime, UNIX_EPOCH}};
 
 fn main() {
+    let tz_offset: u64 = env::var("WAYDIAL_TZ_OFFSET_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7 * 3600);
+    let build_local_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs().saturating_add(tz_offset))
+        .unwrap_or(0);
+    println!("cargo:rustc-env=WAYDIAL_BUILD_LOCAL_EPOCH={build_local_epoch}");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("espidf") {
         return;
     }

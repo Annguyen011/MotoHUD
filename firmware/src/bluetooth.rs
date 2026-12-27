@@ -78,6 +78,8 @@ enum HudInput {
     Dial(Dial),
     /// Brightness, already in use; to be saved.
     Light(u8),
+    /// Phone-synced local clock seconds, saved occasionally so cold boots keep date/time.
+    Clock(u32),
     /// A tap for WayDial to act on.
     Button(u8),
     MapReady(u32,u8,bool),
@@ -227,7 +229,7 @@ impl Link {
             panel: now<self.panel_until && self.passkey.is_none() && self.ota.update()==Update::Idle,
             phone: if now<self.panel_until {self.phone.clone()} else {None},
             dial: self.dial,
-            now: self.clock.filter(|_| view == View::Clock)
+            now: self.clock
                 .map(|(seconds, at)| seconds.wrapping_add((now.saturating_sub(at) / 1000) as u32)),
             weather: self.weather.as_ref()
                 .filter(|(_, at)| matches!(view, View::Clock | View::Weather) && now.saturating_sub(*at) < WEATHER_TTL)
@@ -306,6 +308,19 @@ fn stored(key: &CStr) -> Option<u8> {
 fn store(key: &CStr, value: u8) -> Result<(), sys::EspError> {
     with_storage(|nvs| unsafe {
         sys::esp!(sys::nvs_set_u8(nvs, key.as_ptr(), value))?;
+        sys::esp!(sys::nvs_commit(nvs))
+    })
+}
+
+fn stored_u32(key: &CStr) -> Option<u32> {
+    let mut value = 0u32;
+    with_storage(|nvs| sys::esp!(unsafe { sys::nvs_get_u32(nvs, key.as_ptr(), &mut value) })).ok()?;
+    Some(value)
+}
+
+fn store_u32(key: &CStr, value: u32) -> Result<(), sys::EspError> {
+    with_storage(|nvs| unsafe {
+        sys::esp!(sys::nvs_set_u32(nvs, key.as_ptr(), value))?;
         sys::esp!(sys::nvs_commit(nvs))
     })
 }
@@ -565,8 +580,13 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     let mut settings = Settings::new(stored_view());
     let mut saved_vehicle = stored(c"vehicle").and_then(Vehicle::from_wire).unwrap_or_default();
     let mut saved_dial = stored(c"dial").and_then(Dial::from_wire).unwrap_or_default();
+    let build_clock: u32 = option_env!("WAYDIAL_BUILD_LOCAL_EPOCH")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let mut saved_clock = stored_u32(c"clock_s").unwrap_or(0);
+    let initial_clock = saved_clock.max(build_clock);
     let picture = saved_picture().map(Arc::new);
-    log::info!("Watch face {saved_dial:?}, own picture {}", picture.is_some());
+    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}", picture.is_some());
     {
         let mut state = link.lock().unwrap();
         state.view = settings.view;
@@ -574,6 +594,9 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.dial = saved_dial;
         state.light = stored_light();
         state.picture = picture;
+        if initial_clock > 0 {
+            state.clock = Some((initial_clock, millis()));
+        }
     }
     // Keep parsing, allocation, flash writes and longer replies off the NimBLE host stack. Detect a
     // dropped chunk even if the bounded queue was full when it arrived.
@@ -827,7 +850,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             return;
         }
         match Message::decode(args.recv_data()) {
-            Some(Message::Time(seconds)) => state.clock = Some((seconds, now)),
+            Some(Message::Time(seconds)) => {
+                state.clock = Some((seconds, now));
+                let _ = chosen.try_send(HudInput::Clock(seconds));
+            }
             Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
             Some(Message::Guide(info)) => state.guide=info.map(|g|(Arc::new(g),now)),
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
@@ -952,6 +978,14 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::Light(level) => {
                     let saved = store(c"light", level);
                     log::info!("Brightness {level} chosen, saved {saved:?}");
+                    continue;
+                }
+                HudInput::Clock(seconds) => {
+                    if seconds > 0 && seconds.abs_diff(saved_clock) >= 60 {
+                        if store_u32(c"clock_s", seconds).is_ok() {
+                            saved_clock = seconds;
+                        }
+                    }
                     continue;
                 }
                 HudInput::MapReady(epoch,id,ok) => {

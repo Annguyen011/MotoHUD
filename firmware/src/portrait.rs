@@ -110,7 +110,12 @@ impl Portrait {
             self.centered(Face::Small,"Mạng điện thoại",86,163,162,MUTED);
             self.centered(Face::Small,net,86,188,168,WHITE);
             let pin=state.faces.phone_battery.map(|b|format!("Pin {b}%")).unwrap_or_else(||"Pin --".into());
-            self.centered(Face::Medium,&pin,86,231,162,ACTIVE);
+            let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
+            self.centered(Face::Medium,&format!("{pin} · Sáng {pct}%"),86,225,164,ACTIVE);
+            let t = crate::faces::Time::new(state.faces.now);
+            if t.known {
+                self.centered(Face::Small,&format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month),86,256,164,WHITE);
+            }
             self.centered(Face::Small,"Vuốt lên để đóng",86,292,164,MUTED);
             return;
         }
@@ -121,6 +126,15 @@ impl Portrait {
             } else if !nav.has(GUIDANCE) && !nav.has(DEMO) && (!nav.has(SPEED)||nav.speed_tenths<40)
                 && (state.view==View::Turn || nav.pose.is_none()) {
                 self.pixels.fill(BG);
+                let t = crate::faces::Time::new(state.faces.now);
+                let top_status = if t.known {
+                    format!("{:02}:{:02} · {}", t.hour, t.minute, if state.connected { "BLE" } else { "Tự chạy" })
+                } else if state.connected {
+                    "BLE đã nối".into()
+                } else {
+                    "Chờ kết nối".into()
+                };
+                self.centered(Face::Small,&top_status,86,22,164,if state.connected {ACTIVE} else {MUTED});
                 self.centered(Face::Small,"ĐÃ CHỌN",86,63,160,ACTIVE);
                 self.centered(Face::Medium,state.view.label(),86,115,164,WHITE);
                 self.centered(Face::Small,"Chọn đích trên app",86,170,166,CYAN);
@@ -151,21 +165,36 @@ impl Portrait {
                 self.pixels[(usize::from(TOP)+y)*w+x]=blend(b,a,(sy%256) as u32);
             }
         }
-        if state.update != Update::Idle || state.passkey.is_some() || state.lighting {
-            self.label("MOTOHUD",28,&FONT_10X20,WHITE);
-            self.label("LCD147",288,&FONT_8X13_BOLD,MUTED);
+        if state.lighting {
+            let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
+            self.centered(Face::Medium, "Độ sáng", 86, 22, 164, ACTIVE);
+            self.centered(Face::Medium, &format!("{pct}%"), 86, 48, 164, WHITE);
+            self.centered(Face::Small, "Chạm trên / dưới", 86, 272, 164, CYAN);
+            self.centered(Face::Small, "Vuốt xuống để đóng", 86, 298, 164, MUTED);
+            return;
+        }
+        if state.passkey.is_some() {
+            self.centered(Face::Medium, "Ghép đôi BLE", 86, 28, 164, ACTIVE);
+            self.centered(Face::Small, "Nhập mã trên điện thoại", 86, 288, 164, CYAN);
+            return;
+        }
+        if state.update != Update::Idle {
+            self.centered(Face::Medium, "Cập nhật OTA", 86, 28, 164, AMBER);
+            self.centered(Face::Small, "Không tắt nguồn ESP32", 86, 288, 164, WHITE);
             return;
         }
         if state.view == View::Clock {
             self.centered(Face::Small,"Chạm đáy · Tiện ích",86,23,166,ACTIVE);
             self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
             let link=state.faces.phone_battery.map(|b|format!("Pin ĐT {b}% · BLE"))
-                .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Chờ kết nối".to_owned()});
-            self.centered(Face::Small,&link,86,270,164,MUTED);
+                .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Độc lập · Chờ BLE".to_owned()});
+            self.centered(Face::Small,&link,86,270,164,if state.connected {ACTIVE} else {MUTED});
             if state.faces.now.is_none() {
                 self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
             } else if let Some(w)=&state.faces.weather {
                 self.centered(Face::Small,&format!("{}°C · Mưa {}%",w.temperature,w.rain),86,297,166,ACTIVE);
+            } else if !state.connected {
+                self.centered(Face::Small,"Vuốt lên: Độ sáng",86,298,166,CYAN);
             }
             return;
         }
