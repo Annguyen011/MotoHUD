@@ -102,7 +102,7 @@ final class MapPreview extends View {
                 double unit = MapPatch.pixelsPerTile(place.origin.lat);
                 dxBias = (MapPatch.tileX(frame.origin.lon) - MapPatch.tileX(place.origin.lon)) * unit + k * dxBias;
                 dyBias = (MapPatch.tileY(frame.origin.lat) - MapPatch.tileY(place.origin.lat)) * unit + k * dyBias;
-                blendMs = demo ? 120 : (int) Math.max(100, Math.min(360, (now - movedAt) * .55));
+                blendMs = demo ? 185 : (int) Math.max(180, Math.min(720, (now - movedAt) * .90));
             } else {
                 yawBias = dxBias = dyBias = 0;
             }
