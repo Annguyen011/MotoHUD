@@ -48,6 +48,9 @@ pub struct Link {
     light: u8,
     /// When the brightness panel was last touched, while it is open.
     lit_at: Option<u64>,
+    manual_light_until: u64,
+    rain_lock: bool,
+    auto_bright: bool,
     quick_at: Option<u64>,
     phone_battery: Option<u8>,
     phone: Option<Arc<(u8,String)>>,
@@ -80,6 +83,8 @@ enum HudInput {
     Light(u8),
     /// Phone-synced local clock seconds, saved occasionally so cold boots keep date/time.
     Clock(u32),
+    /// Rain lock & auto day/night brightness flags, persisted to NVS.
+    Prefs(bool, bool),
     /// A tap for WayDial to act on.
     Button(u8),
     MapReady(u32,u8,bool),
@@ -249,6 +254,20 @@ impl Link {
                 Some(pin)=>pin.1==Some(map.id()),
                 None=>pose.is_some_and(|pose| pose.id == map.id()),
             });
+        let effective_light = if self.auto_bright && !self.lighting(now) && now >= self.manual_light_until {
+            let t = waydial_firmware::faces::Time::new(faces.now);
+            if t.known {
+                match t.hour {
+                    6..=17 => light::LEVELS,
+                    5 | 18..=19 => 3.min(light::LEVELS),
+                    _ => 1,
+                }
+            } else {
+                self.light
+            }
+        } else {
+            self.light
+        };
         (
             DisplayState {
                 destination,
@@ -264,8 +283,10 @@ impl Link {
                 vehicle: self.vehicle,
                 faces,
                 picked: self.picked_at.is_some_and(|at| now.saturating_sub(at) < 1500),
-                light: self.light,
+                light: effective_light,
                 lighting: self.lighting(now),
+                rain_lock: self.rain_lock,
+                auto_bright: self.auto_bright,
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
             },
             self.ota.reboot_due(now),
@@ -463,7 +484,7 @@ pub struct Swiper {
 impl Swiper {
     pub fn swipe(&self, swipe: Swipe) {
         let mut state = self.link.lock().unwrap();
-        if state.passkey.is_some() || state.ota.update() != Update::Idle {
+        if state.rain_lock || state.passkey.is_some() || state.ota.update() != Update::Idle {
             return;
         }
         let now = millis();
@@ -502,11 +523,13 @@ impl Swiper {
 
     pub fn tap(&self, x: i32, y: i32) {
         let mut state = self.link.lock().unwrap();
+        if state.rain_lock { return; }
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
         if free && now<state.panel_until {state.panel_until=0;return;}
         if free && state.lighting(now) {
             state.lit_at = Some(now);
+            state.manual_light_until = now + 1_800_000;
             let level = light::tapped(state.light, y);
             let changed = std::mem::replace(&mut state.light, level) != level;
             drop(state);
@@ -594,14 +617,18 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         .unwrap_or(0);
     let mut saved_clock = stored_u32(c"clock_s").unwrap_or(0);
     let initial_clock = saved_clock.max(build_clock);
+    let saved_rain = stored(c"rain").is_some_and(|v| v != 0);
+    let saved_abrt = stored(c"abrt").map_or(true, |v| v != 0);
     let picture = saved_picture().map(Arc::new);
-    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}", picture.is_some());
+    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}, rain_lock={saved_rain}, auto_bright={saved_abrt}", picture.is_some());
     {
         let mut state = link.lock().unwrap();
         state.view = settings.view;
         state.vehicle = saved_vehicle;
         state.dial = saved_dial;
         state.light = stored_light();
+        state.rain_lock = saved_rain;
+        state.auto_bright = saved_abrt;
         state.picture = picture;
         if initial_clock > 0 {
             state.clock = Some((initial_clock, millis()));
@@ -869,6 +896,12 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             }
             Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
             Some(Message::Guide(info)) => state.guide=info.map(|g|(Arc::new(g),now)),
+            Some(Message::Prefs { rain_lock, auto_bright }) => {
+                state.rain_lock = rain_lock;
+                state.auto_bright = auto_bright;
+                if auto_bright { state.manual_light_until = 0; }
+                let _ = chosen.try_send(HudInput::Prefs(rain_lock, auto_bright));
+            }
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
             Some(Message::Battery(level)) => state.phone_battery=Some(level),
             Some(Message::ClearWeather) => state.weather=None,
@@ -999,6 +1032,12 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                             saved_clock = seconds;
                         }
                     }
+                    continue;
+                }
+                HudInput::Prefs(rain_lock, auto_bright) => {
+                    let _ = store(c"rain", u8::from(rain_lock));
+                    let _ = store(c"abrt", u8::from(auto_bright));
+                    log::info!("HUD prefs saved rain_lock={rain_lock} auto_bright={auto_bright}");
                     continue;
                 }
                 HudInput::MapReady(epoch,id,ok) => {

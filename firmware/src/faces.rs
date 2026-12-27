@@ -388,7 +388,7 @@ pub struct Time {
     pub known: bool,
     pub hour: u32,
     pub minute: u32,
-    second: u32,
+    pub second: u32,
     pub day: u32,
     pub month: u32,
     weekday: usize,
@@ -415,37 +415,37 @@ impl Time {
         }
     }
 
-    fn date(&self) -> String {
+    pub fn date(&self) -> String {
         const DAYS: [&str; 7] = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
-        if self.known { format!("{}, {}/{}", DAYS[self.weekday], self.day, self.month) } else { "Mở WayDial để lấy giờ".into() }
+        if self.known { format!("{}, {}/{}", DAYS[self.weekday], self.day, self.month) } else { "Mở MotoHUD để lấy giờ".into() }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Hour {
-    hour: u8,
+    pub hour: u8,
     sky: Sky,
-    temperature: i8,
+    pub temperature: i8,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Weather {
     sky: Sky,
     pub(crate) temperature: i8,
-    low: i8,
-    high: i8,
+    pub(crate) low: i8,
+    pub(crate) high: i8,
     pub(crate) rain: u8,
-    hours: [Hour; 3],
+    pub(crate) hours: [Hour; 3],
     pub(crate) place: String,
-    name: String,
+    pub(crate) name: String,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Song {
     pub playing: bool,
-    repeat: bool,
+    pub(crate) repeat: bool,
     seeks: bool,
-    volume: u8,
+    pub(crate) volume: u8,
     /// Seconds.
     pub position: u32,
     pub duration: u32,
@@ -518,6 +518,8 @@ pub enum Message<'a> {
     View(View),
     Destination(Option<(u8,Option<u8>,String)>),
     Guide(Option<GuideInfo>),
+    /// MotoHUD LCD147 preferences: bit 0 = rain_lock, bit 1 = auto_bright.
+    Prefs { rain_lock: bool, auto_bright: bool },
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -597,6 +599,10 @@ impl<'a> Message<'a> {
                 if street.chars().any(char::is_control) || eta.chars().any(char::is_control) { return None; }
                 Self::Guide(Some(GuideInfo { source, detail_turn, street, eta }))
             }
+            11 if data.len() == 1 => Self::Prefs {
+                rain_lock: (data[0] & 1) != 0,
+                auto_bright: (data[0] & 2) != 0,
+            },
             6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,
         })
@@ -731,6 +737,9 @@ mod tests {
         assert_eq!(Message::decode(&[7,1,1,255,b'A']),Some(Message::Destination(Some((1,Some(255),"A".into())))));
         for bad in [&[7,1][..], &[7,1,1,0,0xff], &[7,6,0,0,b'A']] {assert_eq!(Message::decode(bad),None);}
         assert_eq!(Message::decode(&[10,0]),Some(Message::Guide(None)));
+        assert_eq!(Message::decode(&[11, 3]), Some(Message::Prefs { rain_lock: true, auto_bright: true }));
+        assert_eq!(Message::decode(&[11, 2]), Some(Message::Prefs { rain_lock: false, auto_bright: true }));
+        assert_eq!(Message::decode(&[11]), None);
         let mut g = vec![10,1,4];
         let st = "Trần Đại Nghĩa".as_bytes();
         let eta = "12p · 4,8km".as_bytes();

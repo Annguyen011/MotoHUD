@@ -51,6 +51,28 @@ public final class NavigationService extends Service implements LocationListener
     final WazeLink waze = new WazeLink(this);
     WayDialBle bluetooth;
     Extras extras;
+    VoiceCoach voice;
+    boolean motorcycleMode = true, avoidHighways = true;
+    boolean voiceEnabled() { return voice != null && voice.isEnabled(); }
+    void setVoiceEnabled(boolean on) {
+        getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("voice", on).apply();
+        if (voice != null) voice.setEnabled(on);
+        changed();
+    }
+    void setMotorcycleMode(boolean on) {
+        motorcycleMode = on;
+        getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("moto_mode", on).apply();
+        routeCache.evictAll();
+        if (inspecting && destination != null) prefetchPreview(destination);
+        changed();
+    }
+    void setAvoidHighways(boolean on) {
+        avoidHighways = on;
+        getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("avoid_hwy", on).apply();
+        routeCache.evictAll();
+        if (inspecting && destination != null) prefetchPreview(destination);
+        changed();
+    }
     void refreshWeather(){extras.refresh(lastPlace());}
     void weatherFor(DriveApi.Destination target){extras.select(target,lastPlace());}
     void showUtility(int view){
@@ -239,14 +261,14 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
         final int token = ++previewGen;
-        final boolean backup = alternate, independent=useValhalla;
+        final boolean backup = alternate, independent=useValhalla, moto=motorcycleMode, noHwy=avoidHighways;
         final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
         previewRouteToken = cancel;
         previewLoading = true;
         previewEstimated = est[0];
-        previewStatus = "Đang tìm đường nhanh nhất…";
+        previewStatus = moto ? "Đang tìm đường xe máy…" : "Đang tìm đường ô tô…";
 
-        final String cacheKey = (independent?"valhalla:":"")+routeCacheKey(start, target, Double.NaN, backup);
+        final String cacheKey = (moto?"moto:":independent?"valhalla:":"car:")+(noHwy?"nohwy:":"")+routeCacheKey(start, target, Double.NaN, backup);
         CachedRoute cached = routeCache.get(cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 300_000L && !cached.options.isEmpty()) {
             previewLoading = false;
@@ -269,7 +291,11 @@ public final class NavigationService extends Service implements LocationListener
             java.util.ArrayList<DriveRoute> found = null;
             String err = null;
             try {
-                found = independent?DriveApi.valhalla(start,target,cancel):DriveApi.routes(start, target, backup, Double.NaN, cancel);
+                found = moto
+                    ? DriveApi.motorcycleRoutes(start, target, noHwy, backup, Double.NaN, cancel)
+                    : (independent
+                        ? DriveApi.valhalla(start, target, false, noHwy, cancel)
+                        : DriveApi.routes(start, target, backup, Double.NaN, cancel));
             } catch (DriveApi.CancelledException ignored) {
                 return;
             } catch (Exception e) {
@@ -312,6 +338,7 @@ public final class NavigationService extends Service implements LocationListener
         routeOptions.clear(); selectedRouteIndex=0;
         routeStatus=""; previewStatus=""; previewInstruction=""; nextHint=""; remainingSec=0; previewEstimated=false;
         misses=0; lastMiss=-1; missAnchor=null; retryAt=0; lastNoticeKey="";
+        if (voice != null) voice.reset();
         previewShape=null; previewGuidance=false;
         if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.guideInfo(0,0,"","");bluetooth.clearScreen();}
         if(running)getSystemService(NotificationManager.class).notify(NOTICE,notification());
@@ -402,6 +429,7 @@ public final class NavigationService extends Service implements LocationListener
                     cancelPreviewRequest();
                     drive = chosen;
                     lastKnownRoute = chosen;
+                    map.prefetchRoute(drive.road);
                     misses = 0; missAnchor = null;
                     publishedFix = publishedAt = -1; sentTurn = -1;
                     routeStatus = chosen.instruction;
@@ -432,8 +460,8 @@ public final class NavigationService extends Service implements LocationListener
         // Keep lastKnownRoute faintly visible while recalculating so the phone map never blanks out.
         if (drive != null) lastKnownRoute = drive;
         drive=null; previewShape=null; previewGuidance=false;
-        final boolean backup=alternate, independent=useValhalla;
-        final String cacheKey = (independent?"valhalla:":"")+routeCacheKey(startFix, goal, bearing, backup);
+        final boolean backup=alternate, independent=useValhalla, moto=motorcycleMode, noHwy=avoidHighways;
+        final String cacheKey = (moto?"moto:":independent?"valhalla:":"car:")+(noHwy?"nohwy:":"")+routeCacheKey(startFix, goal, bearing, backup);
         CachedRoute cached = routeCache.get(cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 120_000L && !cached.options.isEmpty()) {
             routing = false;
@@ -444,6 +472,7 @@ public final class NavigationService extends Service implements LocationListener
             drive.along = 0;
             drive.arrived = false;
             lastKnownRoute = drive;
+            map.prefetchRoute(drive.road);
             misses = 0; missAnchor = null;
             retryAt = SystemClock.elapsedRealtime() + 8000;
             routeStatus = "Đang xác định vị trí";
@@ -454,7 +483,7 @@ public final class NavigationService extends Service implements LocationListener
         }
         final DriveApi.CancelToken cancel = new DriveApi.CancelToken();
         activeRouteToken = cancel;
-        routeStatus=independent?"Đang tính tuyến · Valhalla":backup?"Đang tính tuyến · OSM DE (tự chuyển OSRM nếu lỗi)":"Đang tính tuyến nhanh · OSRM / OSM DE";
+        routeStatus=moto?(noHwy?"Đang tính tuyến xe máy (tránh cao tốc)…":"Đang tính tuyến xe máy…"):independent?"Đang tính tuyến · Valhalla":backup?"Đang tính tuyến · OSM DE":"Đang tính tuyến nhanh · OSRM / OSM DE";
         changed();
         deadline=()->{
             if(token!=generation || !routing)return;
@@ -467,7 +496,13 @@ public final class NavigationService extends Service implements LocationListener
             java.util.ArrayList<DriveRoute> results=null;
             String reason="Không đọc được tuyến · Chọn điểm trên đường";
             boolean network=false;
-            try { results=independent?DriveApi.valhalla(startFix,goal,cancel):DriveApi.routes(startFix,goal,backup,bearing,cancel); }
+            try {
+                results = moto
+                    ? DriveApi.motorcycleRoutes(startFix, goal, noHwy, backup, bearing, cancel)
+                    : (independent
+                        ? DriveApi.valhalla(startFix, goal, false, noHwy, cancel)
+                        : DriveApi.routes(startFix, goal, backup, bearing, cancel));
+            }
             catch(DriveApi.CancelledException cancelled){return;}
             catch(DriveApi.RouteError e){reason=e.getMessage();network=e.retryAlternate;}
             catch(java.net.UnknownHostException dns){reason="Không phân giải được tên máy chủ · DNS";network=true;}
@@ -490,6 +525,7 @@ public final class NavigationService extends Service implements LocationListener
                     selectedRouteIndex=0;
                     drive=found.get(0);
                     lastKnownRoute=drive;
+                    map.prefetchRoute(drive.road);
                     previewStatus=PlaceSearch.durationLabel(drive.durationSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters)+" · "+drive.serverLabel;
                 } else {
                     drive=null;
@@ -527,7 +563,10 @@ public final class NavigationService extends Service implements LocationListener
                     }
                 }
                 int needed = (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
-                if(strictOk && misses>=needed && now>=retryAt) requestRoute();
+                if(strictOk && misses>=needed && now>=retryAt) {
+                    if (voice != null) voice.sayRerouting();
+                    requestRoute();
+                }
             } else {
                 misses=0; missAnchor=null;
                 place=drive.road.frame(drive.along);
@@ -543,6 +582,7 @@ public final class NavigationService extends Service implements LocationListener
                 previewDetailTurn=turnDetailFromWire(drive.turn);
                 previewStreet=drive.street.isEmpty()?drive.instruction:drive.street;
                 previewEta=drive.arrived?"":(PlaceSearch.durationLabel(drive.remainingSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters-drive.along));
+                if (voice != null) voice.announce(drive.turn, drive.meters, drive.instruction, drive.street, drive.arrived);
             }
         } else if (routing) {
             routeStatus="Đang tính lại tuyến…";
@@ -554,9 +594,9 @@ public final class NavigationService extends Service implements LocationListener
         } else arrivedSince=-1;
         previewFrame=place;
         DriveRoute labelRoute = shownRoute();
-        previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
+        previewArea=(motorcycleMode?"Xe máy · ":"Ô tô · ")+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
         if(!hasCoarseFix()){previewFrame=null;place=null;}
-        if(place!=null && bluetooth.showsMap()) map.update(place);
+        if(place!=null && bluetooth.showsMap()) map.update(place, speed >= 0 ? speed / 36.0 : 0);
         if(previewGuidance){
             bluetooth.destination(null,0,null);
             bluetooth.guideInfo(2,previewDetailTurn,previewStreet,previewEta);
@@ -669,6 +709,10 @@ public final class NavigationService extends Service implements LocationListener
             follow();
             changed();
         });
+        android.content.SharedPreferences appPrefs = getSharedPreferences("appearance", MODE_PRIVATE);
+        motorcycleMode = appPrefs.getBoolean("moto_mode", true);
+        avoidHighways = appPrefs.getBoolean("avoid_hwy", true);
+        voice = new VoiceCoach(this, appPrefs.getBoolean("voice", true));
         extras = new Extras(this, bluetooth, this::changed);
         map = new MapSource(this, patch -> {
             liveMap = patch;
@@ -920,7 +964,7 @@ public final class NavigationService extends Service implements LocationListener
             previewInstruction="";
             bluetooth.guideInfo(0,0,"","");
         }
-        if (place != null && bluetooth.showsMap()) map.update(place);
+        if (place != null && bluetooth.showsMap()) map.update(place, validSpeed ? speed / 3.6 : 0);
         previewFrame = place;
         previewShape = shape;
         previewTurn = dialTurn(wazeTurn, meters);
@@ -988,6 +1032,7 @@ public final class NavigationService extends Service implements LocationListener
         generation++;cancelPreviewRequest();cancelRequest(); router.shutdownNow(); previewRouter.shutdownNow();
         if(destinationSource!=null) destinationSource.close();
         extras.destroy();
+        if (voice != null) voice.shutdown();
         map.close();
         bluetooth.close();
         super.onDestroy();

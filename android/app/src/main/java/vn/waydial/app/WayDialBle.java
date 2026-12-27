@@ -63,6 +63,8 @@ final class WayDialBle {
     private static final String SCREEN_ADDRESS = "screen_address";
     private static final String SCREEN_NAME = "screen_name";
     private static final String BASIC_MODE = "basic_ble_mode";
+    private static final String RAIN_LOCK_KEY = "rain_lock";
+    private static final String AUTO_BRIGHT_KEY = "auto_bright";
     private static final long DIRECT_CONNECT_MS = 7000;
     private static final long AUTO_CONNECT_MS = 30000;
     private static final long DISCOVERY_MS = 6500;
@@ -480,6 +482,25 @@ final class WayDialBle {
     boolean showsMap() { return isReady() && !basicMode() && !bulkSuspended && mapCharacteristic != null && negotiatedMtu >= 100; }
 
     boolean basicMode() { return preferences.getBoolean(BASIC_MODE, false); }
+    boolean rainLock() { return preferences.getBoolean(RAIN_LOCK_KEY, false); }
+    boolean autoBright() { return preferences.getBoolean(AUTO_BRIGHT_KEY, true); }
+
+    void setRainLock(boolean enabled) {
+        preferences.edit().putBoolean(RAIN_LOCK_KEY, enabled).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setAutoBright(boolean enabled) {
+        preferences.edit().putBoolean(AUTO_BRIGHT_KEY, enabled).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void sendHudPrefs() {
+        byte flags = (byte) ((rainLock() ? 1 : 0) | (autoBright() ? 2 : 0));
+        sendExtra(new byte[]{11, flags});
+    }
 
     void setBasicMode(boolean enabled) {
         if (upgrade != null) return;
@@ -1249,6 +1270,7 @@ final class WayDialBle {
                     }
                     if (first && upgrade == null) {
                         Log.i(TAG, "First authenticated navigation write acknowledged");
+                        sendHudPrefs();
                         if (negotiatedMtu <= 23 && !postAuthMtuTried && (routeShape || mapCharacteristic != null)) {
                             postAuthMtuTried = true;
                             try {

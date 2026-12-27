@@ -30,12 +30,15 @@ final class MapSource {
     private static final String TILE_INDEX = "https://tiles.openfreemap.org/planet";
     private static final double MOVE_METERS = 80;
     private static final long RETRY_MS = 5000;
-    private static final int TILES_IN_MEMORY = 12, TILES_ON_DISK = 48, MAX_TILE_BYTES = 4 * 1024 * 1024;
+    private static final int TILES_IN_MEMORY = 16, TILES_ON_DISK = 256, MAX_TILE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_PREFETCH_TILES = 28;
 
     private final File folder;
     private final Consumer<MapPatch> ready;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService prefetcher = Executors.newSingleThreadExecutor();
+    private volatile int prefetchGen;
     /** Worker only. */
     private final Map<String, MapTile> tiles = new LinkedHashMap<String, MapTile>(8, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, MapTile> eldest) { return size() > TILES_IN_MEMORY; }
@@ -59,13 +62,25 @@ final class MapSource {
     }
 
     void update(NavEngine.Frame frame) {
-        centerOn(frame.ahead(MapPatch.LEAD_METERS));
+        update(frame, 0);
+    }
+
+    /** Speed-adaptive patch placement: looks further ahead at higher riding speeds. */
+    void update(NavEngine.Frame frame, double speedMs) {
+        double lead = MapPatch.LEAD_METERS + (Double.isFinite(speedMs) && speedMs > 8.0
+            ? Math.min(70.0, (speedMs - 8.0) * 7.0) : 0.0);
+        double minMove = Double.isFinite(speedMs) && speedMs >= 14.0 ? 60.0 : MOVE_METERS;
+        centerOn(frame.ahead(lead), minMove);
     }
 
     void centerOn(NavEngine.Point wanted) {
+        centerOn(wanted, MOVE_METERS);
+    }
+
+    private void centerOn(NavEngine.Point wanted, double minMove) {
         long now = SystemClock.elapsedRealtime();
         if (drawing || now - failedAt < RETRY_MS) return;
-        if (center != null && NavEngine.distance(center, wanted) < MOVE_METERS) return;
+        if (center != null && NavEngine.distance(center, wanted) < minMove) return;
         drawing = true;
         int id = nextId();
         worker.submit(() -> {
@@ -85,7 +100,40 @@ final class MapSource {
         });
     }
 
-    void close() { worker.shutdownNow(); }
+    /** Warms disk cache along the active route corridor so brief 4G dropouts keep the HUD map full. */
+    void prefetchRoute(NavEngine.Route route) {
+        if (route == null || route.meters <= 0) return;
+        final int token = ++prefetchGen;
+        java.util.LinkedHashSet<Long> coords = new java.util.LinkedHashSet<>();
+        double step = 450.0;
+        for (double d = 0; d <= route.meters && coords.size() < MAX_PREFETCH_TILES; d += step) {
+            NavEngine.Point p = route.at(d);
+            int tx = (int) Math.floor(MapPatch.tileX(p.lon));
+            int ty = (int) Math.floor(MapPatch.tileY(p.lat));
+            coords.add((((long) tx) << 32) | (ty & 0xffffffffL));
+        }
+        NavEngine.Point end = route.at(route.meters);
+        if (coords.size() < MAX_PREFETCH_TILES) {
+            int tx = (int) Math.floor(MapPatch.tileX(end.lon));
+            int ty = (int) Math.floor(MapPatch.tileY(end.lat));
+            coords.add((((long) tx) << 32) | (ty & 0xffffffffL));
+        }
+        prefetcher.submit(() -> {
+            for (long key : coords) {
+                if (token != prefetchGen || Thread.currentThread().isInterrupted()) return;
+                int tx = (int) (key >> 32);
+                int ty = (int) key;
+                try { tile(tx, ty); }
+                catch (IOException | JSONException | RuntimeException ignored) { return; }
+            }
+        });
+    }
+
+    void close() {
+        prefetchGen++;
+        prefetcher.shutdownNow();
+        worker.shutdownNow();
+    }
 
     MapTile tile(int x, int y) throws IOException, JSONException {
         String name = x + "_" + y + ".pbf";

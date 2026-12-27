@@ -178,6 +178,9 @@ pub struct DisplayState {
     /// Brightness level of the backlight, and whether its panel is open.
     pub light: u8,
     pub lighting: bool,
+    /// Touch locked against raindrop ghost touches, and day/night auto-brightness enabled.
+    pub rain_lock: bool,
+    pub auto_bright: bool,
     /// Metres ridden since the last packet at its speed, in decimetres, so the map scrolls
     /// smoothly between packets instead of jumping about once a second.
     pub travelled_dm: u16,

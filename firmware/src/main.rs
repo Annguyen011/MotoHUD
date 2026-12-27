@@ -185,23 +185,27 @@ mod device {
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
-                let native = matches!(state.view, View::Map | View::Bike | View::Turn)
-                    && state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
-                let scene = native && frame.is_some_and(|index| {
+                let free = state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
+                let native_face = free && (
+                    matches!(state.view, View::Map | View::Bike | View::Turn)
+                    || (state.view == View::Clock && state.faces.dial == waydial_firmware::faces::Dial::Digital && state.faces.now.is_some())
+                    || (!state.navigation.is_some_and(|n| n.has(GUIDANCE)) && matches!(state.view, View::Weather | View::Music))
+                );
+                let scene = free && state.view == View::Bike && frame.is_some_and(|index| {
                     let key = (state.vehicle, index);
                     if cached_scene == Some(key) { return true; }
                     cached_scene = frames.paint(state.vehicle,index,&mut canvas).then_some(key);
                     cached_scene.is_some()
                 });
                 if !scene { cached_scene = None; }
-                if !native {
+                if !native_face && state.faces.launcher.is_none() && !(state.faces.panel && free) {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref(), now);
                 }
                 portrait.compose(&canvas, &state, map.as_deref(), scene, now);
                 portrait.touch_feedback(feedback);
-                let can_cache = (native && state.view != View::Bike)
+                let can_cache = (native_face && state.view != View::Bike)
                     || state.faces.launcher.is_some()
-                    || (state.faces.panel && state.passkey.is_none() && state.update == Update::Idle);
+                    || (state.faces.panel && free);
                 let dirty = if can_cache {
                     portrait::dirty_rows(&mut canvas.pixels, &portrait.pixels, cache_valid)
                 } else {

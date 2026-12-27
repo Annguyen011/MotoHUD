@@ -5,7 +5,8 @@
 - `MainActivity` surfaces an ESP32 map readiness badge (`Bản đồ ESP32` / `BLE cơ bản`) and a 1-tap **"Bật bản đồ ESP32"** action when `basicMode()` is active, plus the battery-optimization exemption prompt on Android 8–15 (including Android 9 / API 28).
 - Extras type `10` (`GuideInfo`, `source = 2` for native MotoHUD routes) continues to send detail turn (`1..20`), scrolling Vietnamese street name, and ETA footer to LCD147 over `9e4d000b`.
 - Portrait LCD147 map rendering (`draw_portrait_map`) trims passed route segments behind the rider chevron, and ESP32 seeds its standalone clock on boot from `max(NVS saved clock_s, build local epoch UTC+7)` so date/time works immediately without BLE (ESP32-S3 has no coin-cell RTC, so a cold power loss resumes from the last saved/build time until BLE syncs exact time).
-- Host tests verify `NavPacket.guideInfo`, firmware `Message::Guide` decoding, and `Portrait` continuous street scrolling + ETA footer. Live on-road background behavior on Android 9 (OPPO) and ESP32 LCD147 map rendering still require physical device testing.
+- Added motorcycle routing (Valhalla `motorcycle` costing with avoid-highways/tolls option and automatic OSRM/OSM DE fallback), route corridor tile prefetching (up to 256 cached disk tiles) + speed-adaptive map lead, Vietnamese `TextToSpeech` voice guidance (`VoiceCoach`), Extras type `11` (`Prefs`: Rain Lock touch lock + Auto Day/Night Brightness persisted in NVS), and native 1:1 `172×320` renderers for Digital Clock, Weather, and Music.
+- Host tests verify `NavPacket.guideInfo`, firmware `Message::Guide` & `Message::Prefs` decoding, and `Portrait` continuous street scrolling + ETA footer. Live on-road motorcycle routing, Vietnamese TTS audio routing over Bluetooth intercoms, Rain Lock, Auto Brightness, and ESP32 LCD147 map rendering still require physical device testing.
 
 ## Android 0.17 and LCD147 destination marquee
 

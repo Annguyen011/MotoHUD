@@ -40,11 +40,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private boolean darkMode;
     private static final int[] COLORS={0xff007578,0xff1954be,0xff7041a4,0xffa23d25};
     private int ACCENT=COLORS[0];
-    private Button driveButton, awakeChip, quickEspFab;
+    private Button driveButton, awakeChip, quickEspFab, voiceMuteBtn;
     private LinearLayout readyStrip, recentStrip, topOverlay, turnBanner, speedFab;
     private android.widget.HorizontalScrollView recentStripScroll;
     private String lastRecentKey = "";
-    private android.widget.Switch wakeSwitch;
+    private android.widget.Switch wakeSwitch, motoSwitch, avoidHwySwitch, voiceSwitch, rainLockSwitch, autoBrightSwitch;
     private TextView badgeHud, badgeGps, badgeMap, bannerMain, bannerSub, bannerNext, speedFabVal;
     private final Button[] colors=new Button[4];
 
@@ -632,16 +632,33 @@ public final class MainActivity extends Activity implements NavigationService.Li
         turnBanner = column();
         turnBanner.setBackground(shape(0xff0d7a5f, 20));
         turnBanner.setElevation(dp(10));
-        turnBanner.setPadding(dp(16), dp(14), dp(16), dp(14));
-        bannerMain = text("↑  Đi thẳng", 22, Color.WHITE, true);
+        turnBanner.setPadding(dp(16), dp(14), dp(14), dp(14));
+        LinearLayout bannerRow = new LinearLayout(this);
+        bannerRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bannerTextCol = column();
+        bannerMain = text("↑  Đi thẳng", 21, Color.WHITE, true);
         bannerSub = text("", 14, 0xffd5f5ec, false);
         bannerSub.setMaxLines(1);
         bannerSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bannerTextCol.addView(bannerMain);
+        bannerTextCol.addView(bannerSub);
+        bannerRow.addView(bannerTextCol, new LinearLayout.LayoutParams(0, -2, 1));
+        voiceMuteBtn = button("🔊", false, v -> {
+            if (service == null) return;
+            service.setVoiceEnabled(!service.voiceEnabled());
+        });
+        voiceMuteBtn.setBackground(shape(0xff085945, 20));
+        voiceMuteBtn.setTextColor(Color.WHITE);
+        voiceMuteBtn.setTextSize(17);
+        voiceMuteBtn.setPadding(0, 0, 0, 0);
+        voiceMuteBtn.setMinHeight(0);
+        LinearLayout.LayoutParams vmLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        vmLp.leftMargin = dp(8);
+        bannerRow.addView(voiceMuteBtn, vmLp);
+        turnBanner.addView(bannerRow, new LinearLayout.LayoutParams(-1, -2));
         bannerNext = text("", 13, Color.WHITE, true);
         bannerNext.setBackground(shape(0xff085945, 10));
         bannerNext.setPadding(dp(10), dp(5), dp(10), dp(5));
-        turnBanner.addView(bannerMain);
-        turnBanner.addView(bannerSub);
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(-2, -2);
         nextLp.topMargin = dp(6);
         turnBanner.addView(bannerNext, nextLp);
@@ -781,7 +798,46 @@ public final class MainActivity extends Activity implements NavigationService.Li
         android.content.SharedPreferences options=getSharedPreferences("appearance",MODE_PRIVATE);
         stayAwake=options.getBoolean("awake",false);
         LinearLayout trip=card(page);
-        add(trip,text("Khi dẫn đường",19,INK,true));
+        add(trip,text("Dẫn đường & ESP32 thông minh",18,INK,true));
+        motoSwitch = new android.widget.Switch(this);
+        motoSwitch.setText("Chế độ xe máy (Valhalla)");
+        motoSwitch.setTextSize(15); motoSwitch.setTextColor(INK); motoSwitch.setMinHeight(dp(46));
+        motoSwitch.setChecked(options.getBoolean("moto_mode", true));
+        motoSwitch.setOnCheckedChangeListener((v, on) -> {
+            if (service != null && service.motorcycleMode != on) service.setMotorcycleMode(on);
+        });
+        add(trip, motoSwitch);
+        avoidHwySwitch = new android.widget.Switch(this);
+        avoidHwySwitch.setText("Tránh đường cao tốc / thu phí");
+        avoidHwySwitch.setTextSize(15); avoidHwySwitch.setTextColor(INK); avoidHwySwitch.setMinHeight(dp(46));
+        avoidHwySwitch.setChecked(options.getBoolean("avoid_hwy", true));
+        avoidHwySwitch.setOnCheckedChangeListener((v, on) -> {
+            if (service != null && service.avoidHighways != on) service.setAvoidHighways(on);
+        });
+        add(trip, avoidHwySwitch);
+        voiceSwitch = new android.widget.Switch(this);
+        voiceSwitch.setText("Giọng nói nhắc rẽ tiếng Việt");
+        voiceSwitch.setTextSize(15); voiceSwitch.setTextColor(INK); voiceSwitch.setMinHeight(dp(46));
+        voiceSwitch.setChecked(options.getBoolean("voice", true));
+        voiceSwitch.setOnCheckedChangeListener((v, on) -> {
+            if (service != null && service.voiceEnabled() != on) service.setVoiceEnabled(on);
+        });
+        add(trip, voiceSwitch);
+        rainLockSwitch = new android.widget.Switch(this);
+        rainLockSwitch.setText("Khóa cảm ứng đi mưa (ESP32)");
+        rainLockSwitch.setTextSize(15); rainLockSwitch.setTextColor(INK); rainLockSwitch.setMinHeight(dp(46));
+        rainLockSwitch.setOnCheckedChangeListener((v, on) -> {
+            if (service != null && service.bluetooth.rainLock() != on) service.bluetooth.setRainLock(on);
+        });
+        add(trip, rainLockSwitch);
+        autoBrightSwitch = new android.widget.Switch(this);
+        autoBrightSwitch.setText("Tự động sáng Ngày / Đêm (ESP32)");
+        autoBrightSwitch.setTextSize(15); autoBrightSwitch.setTextColor(INK); autoBrightSwitch.setMinHeight(dp(46));
+        autoBrightSwitch.setChecked(true);
+        autoBrightSwitch.setOnCheckedChangeListener((v, on) -> {
+            if (service != null && service.bluetooth.autoBright() != on) service.bluetooth.setAutoBright(on);
+        });
+        add(trip, autoBrightSwitch);
         wakeSwitch=new android.widget.Switch(this);
         wakeSwitch.setText("Giữ sáng điện thoại");wakeSwitch.setTextSize(16);wakeSwitch.setTextColor(INK);
         wakeSwitch.setMinHeight(dp(48));wakeSwitch.setChecked(stayAwake);
@@ -1322,6 +1378,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 : !service.previewStreet().isEmpty() ? service.previewStreet()
                 : service.destination != null ? service.destination.label : service.previewArea();
             bannerSub.setText(streetSub);
+            voiceMuteBtn.setText(service.voiceEnabled() ? "🔊" : "🔇");
+            show(voiceMuteBtn, !demo);
             show(bannerNext, !service.nextHint.isEmpty());
             if (!service.nextHint.isEmpty()) bannerNext.setText(service.nextHint);
         }
@@ -1376,6 +1434,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
             }
         }
         if(drawerOpen){
+            if (motoSwitch != null && motoSwitch.isChecked() != service.motorcycleMode) motoSwitch.setChecked(service.motorcycleMode);
+            if (avoidHwySwitch != null && avoidHwySwitch.isChecked() != service.avoidHighways) avoidHwySwitch.setChecked(service.avoidHighways);
+            if (voiceSwitch != null && voiceSwitch.isChecked() != service.voiceEnabled()) voiceSwitch.setChecked(service.voiceEnabled());
+            if (rainLockSwitch != null && rainLockSwitch.isChecked() != service.bluetooth.rainLock()) rainLockSwitch.setChecked(service.bluetooth.rainLock());
+            if (autoBrightSwitch != null && autoBrightSwitch.isChecked() != service.bluetooth.autoBright()) autoBrightSwitch.setChecked(service.bluetooth.autoBright());
             update.setAlpha(update.isEnabled() ? 1f : .45f);
             show(connect, !ready && !updating && hasBluetooth());
             connect.setEnabled(!busy);

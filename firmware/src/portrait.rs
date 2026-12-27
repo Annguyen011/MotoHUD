@@ -171,6 +171,21 @@ impl Portrait {
             }
             return;
         }
+        if state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
+            let nav = state.navigation.unwrap_or_default();
+            if state.view == View::Clock && state.faces.dial == crate::faces::Dial::Digital && state.faces.now.is_some() {
+                self.native_digital_clock(state);
+                return;
+            }
+            if !nav.has(GUIDANCE) && state.view == View::Weather {
+                self.native_weather(state);
+                return;
+            }
+            if !nav.has(GUIDANCE) && state.view == View::Music {
+                self.native_music(state);
+                return;
+            }
+        }
         self.pixels.fill(BG);
         // Interpolate without any second source image allocation. Each output
         // coordinate maps exactly into a square; no stretched roads or icons.
@@ -189,7 +204,8 @@ impl Portrait {
         }
         if state.lighting {
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.centered(Face::Medium, "Độ sáng", 86, 20, 164, ACTIVE);
+            let title = if state.auto_bright { "Độ sáng · Tự động" } else { "Độ sáng" };
+            self.centered(Face::Medium, title, 86, 20, 164, ACTIVE);
             self.centered(Face::Medium, &format!("{pct}%"), 86, 44, 164, WHITE);
             self.plate(16, 58, 156, 65, 3, DIAL);
             let fill_w = (140 * pct as usize / 100).max(6);
@@ -334,10 +350,156 @@ impl Portrait {
         }
     }
 
+    fn native_digital_clock(&mut self, state: &DisplayState) {
+        self.pixels.fill(BG);
+        let t = crate::faces::Time::new(state.faces.now);
+        // Top status pill
+        self.card_framed(8, 8, 164, 46, 12, DIAL, if state.rain_lock { AMBER } else if state.connected { ACTIVE } else { RIM });
+        let top = if state.rain_lock {
+            "KHÓA MƯA · BLE".into()
+        } else if let Some(b) = state.faces.phone_battery {
+            format!("● BLE · Pin {b}%")
+        } else if state.connected {
+            "● BLE đã kết nối".into()
+        } else {
+            "Chạy giờ độc lập".into()
+        };
+        self.centered(Face::Small, &top, 86, 27, 148, if state.rain_lock { AMBER } else if state.connected { ACTIVE } else { MUTED });
+
+        // Native 1:1 crisp giant clock card
+        self.card_framed(8, 56, 164, 212, 18, DIAL, RIM);
+        let hh = format!("{:02}", t.hour);
+        let mm = format!("{:02}", t.minute);
+        self.centered(Face::Giant, &hh, 52, 108, 72, WHITE);
+        self.centered(Face::Giant, ":", 86, 104, 16, ACTIVE);
+        self.centered(Face::Giant, &mm, 120, 108, 72, CYAN);
+
+        // Live 60-second progress bar
+        self.plate(20, 146, 152, 151, 2, BG);
+        let sec_w = (132 * (t.second as usize + 1) / 60).clamp(4, 132);
+        self.plate(20, 146, 20 + sec_w, 151, 2, CYAN);
+
+        let date_str = t.date();
+        self.centered_scrolled(Face::Small, &date_str, 86, 172, 144, WHITE);
+        if let Some(w) = &state.faces.weather {
+            self.centered(Face::Small, &format!("{}°C · Mưa {}%", w.temperature, w.rain), 86, 196, 144, ACTIVE);
+        } else {
+            self.centered(Face::Small, if state.auto_bright { "Tự sáng Ngày/Đêm" } else { "Chạm giữa: Đổi mặt" }, 86, 196, 144, MUTED);
+        }
+
+        // Bottom smart hint card
+        self.card_framed(12, 226, 160, 266, 12, DIAL, RIM);
+        self.centered(Face::Small, "Vuốt trái/phải · Đổi app", 86, 246, 142, WHITE);
+        self.card_framed(16, 274, 156, 312, 12, GREEN, ACTIVE);
+        self.centered(Face::Small, "Chạm đáy · Menu", 86, 293, 134, WHITE);
+    }
+
+    fn native_weather(&mut self, state: &DisplayState) {
+        self.pixels.fill(BG);
+        let t = crate::faces::Time::new(state.faces.now);
+        let top = if state.rain_lock {
+            "KHÓA MƯA".into()
+        } else if t.known {
+            format!("{:02}:{:02} · Thời tiết", t.hour, t.minute)
+        } else {
+            "Thời tiết".into()
+        };
+        self.centered(Face::Small, &top, 86, 16, 160, if state.rain_lock { AMBER } else { ACTIVE });
+
+        if let Some(w) = &state.faces.weather {
+            self.card_framed(8, 30, 164, 174, 16, DIAL, RIM);
+            self.centered_scrolled(Face::Small, &w.place, 86, 48, 146, CYAN);
+            self.centered(Face::Giant, &format!("{}°", w.temperature), 86, 94, 146, WHITE);
+            self.centered_scrolled(Face::Small, &w.name, 86, 134, 146, WHITE);
+            self.centered(Face::Small, &format!("{}°–{}° · Mưa {}%", w.low, w.high, w.rain), 86, 156, 146, if w.rain >= 50 { AMBER } else { ACTIVE });
+
+            // 3-column native hourly forecast cards
+            for (i, h) in w.hours.iter().enumerate() {
+                let x = 6 + i * 54;
+                self.card_framed(x, 184, x + 50, 266, 11, DIAL, RIM);
+                self.centered(Face::Small, &format!("{}h", h.hour), x as i32 + 25, 204, 46, MUTED);
+                self.centered(Face::Medium, &format!("{}°", h.temperature), x as i32 + 25, 240, 46, WHITE);
+            }
+        } else {
+            self.card_framed(8, 48, 164, 240, 16, DIAL, RIM);
+            self.centered(Face::Medium, "Chưa có dữ liệu", 86, 116, 148, WHITE);
+            self.centered(Face::Small, "Bật GPS hoặc chọn nơi", 86, 150, 148, AMBER);
+            self.centered(Face::Small, "trong app MotoHUD", 86, 174, 148, MUTED);
+        }
+
+        self.card_framed(12, 276, 160, 312, 12, DIAL, RIM);
+        self.centered(Face::Small, if state.connected { "Chạm giữa · Cập nhật" } else { "Kết nối MotoHUD" }, 86, 294, 144, CYAN);
+    }
+
+    fn native_music(&mut self, state: &DisplayState) {
+        self.pixels.fill(BG);
+        let t = crate::faces::Time::new(state.faces.now);
+        let top = if state.rain_lock {
+            "KHÓA MƯA · Nhạc".into()
+        } else if t.known {
+            format!("{:02}:{:02} · Nhạc", t.hour, t.minute)
+        } else {
+            "Trình phát nhạc".into()
+        };
+        self.centered(Face::Small, &top, 86, 16, 160, if state.rain_lock { AMBER } else { ACTIVE });
+
+        if let Some(song) = &state.faces.song {
+            // Song title + artist card
+            self.card_framed(8, 30, 164, 126, 14, DIAL, RIM);
+            self.centered_scrolled(Face::Medium, &song.title, 86, 54, 146, WHITE);
+            self.centered_scrolled(Face::Small, &song.artist, 86, 80, 146, ACTIVE);
+            // Repeat pill aligned with button code 6 (logical y=45 -> screen_y ~ 106)
+            let rep_label = if song.repeat { "Lặp: Bật (1)" } else { "Lặp: Tắt" };
+            self.card_framed(36, 94, 136, 118, 9, if song.repeat { GREEN } else { BG }, if song.repeat { ACTIVE } else { RIM });
+            self.centered(Face::Small, rep_label, 86, 106, 94, WHITE);
+
+            // Progress bar & time
+            let pos = state.faces.position;
+            let dur = song.duration.max(1);
+            self.plate(12, 134, 160, 140, 3, DIAL);
+            let bar_w = ((148 * pos.min(dur) as usize) / dur as usize).max(4);
+            self.plate(12, 134, 12 + bar_w, 140, 3, CYAN);
+            self.centered(Face::Small, &format!("{}:{:02} / {}:{:02}", pos / 60, pos % 60, song.duration / 60, song.duration % 60), 86, 152, 154, MUTED);
+
+            // Tactile glove-sized transport buttons aligned 1:1 with faces::button(x, y):
+            // Prev (x=50->36, y=147->179), Play/Pause (x=120->86, y=147->179), Next (x=189->136, y=147->179)
+            self.card_framed(8, 164, 58, 204, 12, DIAL, RIM);
+            self.centered(Face::Medium, "<<", 33, 184, 46, WHITE);
+            self.card_framed(62, 160, 110, 208, 14, GREEN, ACTIVE);
+            self.centered(Face::Medium, if song.playing { "||" } else { ">" }, 86, 184, 44, WHITE);
+            self.card_framed(114, 164, 164, 204, 12, DIAL, RIM);
+            self.centered(Face::Medium, ">>", 139, 184, 46, WHITE);
+
+            // Volume buttons aligned with faces::button(66, 198 -> x=47, y=216) & (173, 198 -> x=124, y=216)
+            self.card_framed(12, 214, 80, 250, 11, DIAL, RIM);
+            self.centered(Face::Small, "Âm -", 46, 232, 62, CYAN);
+            self.card_framed(92, 214, 160, 250, 11, DIAL, RIM);
+            self.centered(Face::Small, "Âm +", 126, 232, 62, CYAN);
+
+            self.centered(Face::Small, &format!("Âm lượng {}%", song.volume), 86, 272, 154, MUTED);
+            self.centered(Face::Small, "Chạm đáy · Menu", 86, 298, 154, CYAN);
+        } else {
+            self.card_framed(8, 48, 164, 240, 16, DIAL, RIM);
+            self.centered(Face::Medium, "Chưa phát nhạc", 86, 114, 148, WHITE);
+            self.centered(Face::Small, "Cấp quyền thông báo", 86, 148, 148, AMBER);
+            self.centered(Face::Small, "rồi phát một bài", 86, 172, 148, MUTED);
+            self.card_framed(16, 274, 156, 312, 12, DIAL, RIM);
+            self.centered(Face::Small, "Chạm đáy · Menu", 86, 293, 134, CYAN);
+        }
+    }
+
     fn status(&mut self, state: &DisplayState, nav: Navigation) {
         self.band(0, 19, BLACK);
         if nav.has(DEMO) {
             self.centered(Face::Small, "DEMO · KHÔNG GPS", 86, 9, 164, AMBER);
+            return;
+        }
+        if state.rain_lock {
+            let clock = crate::faces::Time::new(state.faces.now);
+            let txt = if clock.known {
+                format!("{:02}:{:02} · KHÓA MƯA", clock.hour, clock.minute)
+            } else { "KHÓA MƯA · BLE".into() };
+            self.centered(Face::Small, &txt, 86, 9, 164, AMBER);
             return;
         }
         let clock = crate::faces::Time::new(state.faces.now);

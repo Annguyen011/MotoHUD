@@ -390,16 +390,44 @@ final class DriveApi {
     }
 
     static ArrayList<DriveRoute> valhalla(NavEngine.Point from, Destination to, CancelToken token) throws IOException {
+        return valhalla(from, to, false, false, token);
+    }
+
+    static ArrayList<DriveRoute> valhalla(NavEngine.Point from, Destination to,
+                                          boolean motorcycle, boolean avoidHighways,
+                                          CancelToken token) throws IOException {
+        String costing = motorcycle ? "motorcycle" : "auto";
+        String options = motorcycle
+            ? (avoidHighways
+                ? ",\"costing_options\":{\"motorcycle\":{\"use_highways\":0.05,\"use_tolls\":0.05,\"use_trails\":0.0}}"
+                : ",\"costing_options\":{\"motorcycle\":{\"use_highways\":0.6,\"use_tolls\":0.5}}")
+            : (avoidHighways
+                ? ",\"costing_options\":{\"auto\":{\"use_highways\":0.1,\"use_tolls\":0.1}}"
+                : "");
         String request=String.format(Locale.US,
             "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f},{\"lat\":%.6f,\"lon\":%.6f}],"+
-            "\"costing\":\"auto\",\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
-            from.lat,from.lon,to.lat,to.lon);
+            "\"costing\":\"%s\"%s,\"alternates\":2,\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
+            from.lat,from.lon,to.lat,to.lon,costing,options);
         String url="https://valhalla1.openstreetmap.de/route?json="+java.net.URLEncoder.encode(request,"UTF-8");
+        String label = motorcycle ? (avoidHighways ? "Xe máy · tránh cao tốc" : "Xe máy · Valhalla") : "Valhalla";
         try {
-            return parseRoutes(readBody(url,4500,8500,MAX_ROUTE_BYTES,true,token),from,to,"Valhalla",Double.NaN);
+            return parseRoutes(readBody(url,4000,7500,MAX_ROUTE_BYTES,true,token),from,to,label,Double.NaN);
         } catch(CancelledException stop) { throw stop; }
         catch(IOException error) {
-            throw new RouteError("Valhalla · "+describeNetworkError(error),false,false);
+            throw new RouteError("Valhalla · "+describeNetworkError(error),false,true);
+        }
+    }
+
+    /** Motorcycle-first routing: Valhalla motorcycle profile with automatic OSRM/OSM DE fallback. */
+    static ArrayList<DriveRoute> motorcycleRoutes(NavEngine.Point from, Destination to,
+                                                  boolean avoidHighways, boolean preferAlternate,
+                                                  double bearingDeg, CancelToken token) throws IOException {
+        try {
+            return valhalla(from, to, true, avoidHighways, token);
+        } catch (CancelledException stop) {
+            throw stop;
+        } catch (IOException ignored) {
+            return routes(from, to, preferAlternate, bearingDeg, token);
         }
     }
 
