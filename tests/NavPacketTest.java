@@ -1,0 +1,66 @@
+package vn.waydial.app;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+public final class NavPacketTest {
+    static void require(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args){
+        byte[] base=NavPacket.encode(5,9,true,2,261,540,60,0);
+        ByteBuffer b=ByteBuffer.wrap(base).order(ByteOrder.LITTLE_ENDIAN);
+        require(base.length==20 && (base[1]&255)==131 && base[2]==2 && base[3]==60);
+        require(b.getInt(12)==261 && b.getShort(16)==540);
+        byte[] demo=NavPacket.demo(base);
+        require((demo[1]&255)==139 && (base[1]&255)==131);
+        require(NavPacket.withShape(demo,new short[]{0,0,40,100})[1]==demo[1]);
+        byte[] shape=NavPacket.withShape(base,new short[]{0,0,40,100});
+        require(shape.length==29 && shape[20]==2);
+        require(NavPacket.withSign(base,1,100,23)==base);
+        require(NavPacket.withSign(base,1,100,247).length==25);
+        short[] road={0,-50,0,-10,0,30,40,30};
+        require(NavPacket.fitRoute(base,road,23)==base);
+        byte[] small=NavPacket.fitRoute(base,road,32);
+        require(small.length==29 && small[20]==2 && small[23]==-10 && small[27]==30);
+        require(NavPacket.fitRoute(base,road,100).length==37);
+        String dest="Đường Nguyễn Huệ, Quận 1";
+        String campus="VKU · 470 Trần Đại Nghĩa · Đại học Công nghệ Thông tin và Truyền thông Việt Hàn";
+        byte[] full=NavPacket.destination(campus,1,-1,247);
+        require(full.length>64 && campus.equals(new String(full,4,full.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        for(int mtu:new int[]{23,64,100,247,517}){
+            String longName=campus+campus+campus;
+            byte[] capped=NavPacket.destination(longName,1,-1,mtu);
+            require(capped.length<=Math.min(244,mtu-3));
+            require(longName.startsWith(new String(capped,4,capped.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        byte[] pin=NavPacket.destination(dest,1,255,23);
+        require(pin.length<=20 && pin[0]==7 && pin[1]==1 && pin[2]==1 && (pin[3]&255)==255);
+        require(dest.startsWith(new String(pin,4,pin.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        require(NavPacket.destination(null,0,-1,23).length==2);
+        require(NavPacket.destination(dest,2,-1,100)[2]==0);
+        byte[] noGps=NavPacket.encode(1,2,false,0,0,-1,0,0);
+        require(noGps[1]==0);
+        float[][] curve=DemoTrack.rounded();
+        require(curve.length==29 && curve[0][1]==368 && curve[28][0]==352);
+        for(int i=1;i<=3;i++){
+            int at=DemoTrack.cornerIndex(i);
+            require(Math.abs(curve[at][0]-DemoTrack.COURSE[i][0])<4);
+            require(Math.abs(curve[at][1]-DemoTrack.COURSE[i][1])<4);
+        }
+        require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);
+        require(DemoTrack.along(-5,476)==0);
+        require(DemoTrack.SPEED_LIMIT==50 && DemoTrack.cameraDistance(0)==300);
+        require(DemoTrack.cameraDistance(50.25)==250 && DemoTrack.cameraDistance(299.5)==1);
+        require(DemoTrack.cameraDistance(300)==0 && DemoTrack.cameraDistance(476)==0);
+        require(DemoTrack.along(1000,476)==9);
+        require(DemoTrack.along(99999,476)==476);
+        require(!DemoTrack.done(1000,476) && DemoTrack.done(99999,476));
+        byte[] gClear=NavPacket.guideInfo(0,0,"","",23);
+        require(gClear.length==2 && gClear[0]==10 && gClear[1]==0);
+        byte[] gInfo=NavPacket.guideInfo(1,4,"Trần Đại Nghĩa","12p · 4,8km",200);
+        require(gInfo[0]==10 && gInfo[1]==1 && gInfo[2]==4);
+        int sLen=gInfo[3]&255;
+        int eLen=gInfo[4+sLen]&255;
+        require(gInfo.length==5+sLen+eLen);
+        require(new String(gInfo,4,sLen,java.nio.charset.StandardCharsets.UTF_8).equals("Trần Đại Nghĩa"));
+        require(new String(gInfo,5+sLen,eLen,java.nio.charset.StandardCharsets.UTF_8).equals("12p · 4,8km"));
+        System.out.println("WayDial upstream navigation wire tests PASS");
+    }
+}

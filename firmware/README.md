@@ -1,243 +1,114 @@
-# ESP32-S3 Car Navigation Display
+> **LCD147:** Đây là tài liệu gốc WayDial; lệnh/chân màn tròn không phải cấu hình port. Xem [README của bản port](../README.md).
 
-ESP32-S3 offline car navigation display. Renders OSM map tiles (from SD, WiFi
-fallback), follows the car via BLE from your phone (route + position + next-turn
-nav), and can route itself offline across the whole of Vietnam using a compact
-road graph loaded from SD.
+# WayDial firmware · Rust
 
-Board: **2.8" IPS ESP32-S3 + ILI9341** (ES3C28P / ES3N28P).
+Dùng board khác loại ESP32-S3 màn tròn 1,28 inch? Xem [BOARD-KHAC.md](BOARD-KHAC.md).
 
-## Demos
+## Các giao diện
 
-**Offline A\* routing on device**
-<video src="videos/ble-navigation.mp4" controls muted width="480" poster="videos/ble-navigation-poster.png"></video>
+| Giao diện | Nội dung |
+| --- | --- |
+| **Bản đồ** (mặc định) | Bản đồ toàn màn, đường xanh, tốc độ, giới hạn và cảnh báo. Khi chưa có bản đồ thì hiện giao diện Chỉ đường. |
+| **Chỉ đường** | Biển giới hạn và cảnh báo cỡ lớn, hướng rẽ thu gọn phía trên, tốc độ phía dưới. Chỉ cần Waze Mod. |
+| **Xe 3D** | Cảnh xe máy, ô tô hoặc taxi với bản đồ nghiêng phía trên. Chọn xe trong app WayDial. |
+| **Đồng hồ** | Bốn mặt: số lớn, kim cổ điển, vòng màu, ảnh của người dùng. Chọn trong app WayDial. |
+| **Thời tiết** | Nhiệt độ, khả năng mưa và ba mốc giờ tới. |
+| **Nhạc** | Bài đang phát, với nút lùi, phát/dừng, sang bài, âm lượng và lặp một bài. |
 
-[![Play BLE navigation demo](videos/ble-navigation-poster.png)](videos/ble-navigation.mp4)
+Ở ba giao diện cuối, camera, giới hạn tốc độ và biển cấm trong vòng 500 m che toàn màn hình; các biển khác hiện nhỏ ở mép dưới.
 
-- YouTube: https://youtube.com/shorts/bZp_f6lPf84
-**BLE navigation (drive simulation)**
+Khi WayDial trên điện thoại ngừng gửi, màn tròn hiện "Mở WayDial".
 
-<video src="videos/astar-routing.mp4" controls muted width="480" poster="videos/astar-routing-poster.png"></video>
+Vuốt trái hoặc phải trên màn tròn để đổi, hoặc chọn trong Waze Mod → Cài đặt Mod → Thiết bị → **Giao diện**. Board lưu lựa chọn trong NVS và báo lại cho Waze Mod. Cảm ứng CST816 dùng I2C ở chân 8 và 9, reset chân 0, ngắt chân 11. Mã nằm trong `src/views.rs`, `src/settings.rs` và `src/touch.rs`. Chữ tiếng Việt lấy từ `assets/font.dat`, tạo bằng [render-font.cs](render-font.cs) trên Windows.
 
-[![Play A* routing demo](videos/astar-routing-poster.png)](videos/astar-routing.mp4)
+Vuốt từ dưới lên để mở màn **độ sáng**: chạm nửa trên để sáng hơn, nửa dưới để tối đi, năm mức từ 20% đến 100%. Màn này che cả biển báo nên tự đóng sau 4 giây; vuốt xuống để đóng ngay. Board lưu mức sáng trong NVS. Đèn nền ở chân 42 được điều chế độ rộng xung 5 kHz; các mức nằm trong `src/light.rs`.
 
-- YouTube: https://youtube.com/shorts/pddq8PctX3E
+## Waze Mod gửi trực tiếp
 
-## Hardware
+Bản WayDialHUD dùng [HLP/1 qua BLE](https://wazemod.io.vn/tai-lieu/esp32/giao-thuc-hlp-v1) trên ESP32-S3 GC9A01. Trong Waze Mod, mở **Cài đặt Mod → Thiết bị → HUD Link**, chọn BLE và màn hình WayDial S3. Bản đồ và đường xanh do app WayDial chạy ngầm gửi thêm. Nếu chỉ cần hướng rẽ, tốc độ và cảnh báo thì không cần WayDial. Dữ liệu do Waze Mod cung cấp phụ thuộc tình trạng hoạt động và dữ liệu bản đồ của ứng dụng.
 
-- ESP32-S3, 240 MHz, **16 MB flash, 8 MB octal PSRAM**
-- ILI9341 320×240 landscape over SPI2 @ **80 MHz** (MOSI=11, MISO=13, CLK=12,
-  CS=10, DC=46, RST=18, BL=45); backlight is PWM-dimmable (settings slider,
-  default 50%)
-- FT6336 capacitive touch on I2C (SDA=16, SCL=15) — tap / drag pan,
-  **long-press 5 s = deep sleep**, touch wakes it
-- Native USB-Serial/JTAG (Type-C)
-- MicroSD: offline map tiles + offline routing graph
-- Powered over USB (e.g. car 12 V→USB adapter)
+UUID dịch vụ HLP là `8a7e0001-4d6e-4c48-9a9d-484c504c0001`. Bản tin trạng thái có hiệu lực 3 giây. Khi WayDial cũng đang gửi, bản đồ và đường vẽ lấy từ WayDial, còn hướng rẽ, tốc độ, giới hạn và cảnh báo lấy từ Waze Mod. Firmware phản hồi ping, ghép các mảnh theo LF, loại dòng dài hơn 512 byte và giữ riêng kênh OTA đã xác thực. Android có thể lưu tên cũ của màn hình. Mã dịch vụ GATT đã tăng lên phiên bản 3 nên lần đầu có thể cần kết nối lại.
 
-## Architecture
+Firmware khai báo và đọc đủ các nhóm dữ liệu lái xe của HLP/1: tốc độ, giới hạn, hướng rẽ hiện tại và kế tiếp, lối ra vòng xuyến, làn đường, tên đường, giờ đến, quãng đường còn lại, vùng cấm vượt và tối đa bốn cảnh báo. Phần chi tiết nằm trong `DisplayState::waze` (kiểu `hlp::Waze`) cho mã giao diện dùng. Làn đường và giờ đến chưa được vẽ. Firmware gửi lại khai báo khi Waze Mod khởi động lại hoặc bắt tay bằng bộ trường mặc định.
 
-```
-                    ┌─────────────── ESP32-S3 ───────────────┐
- Phone / web sim    │                                       │
- (navbridge /       │  ble_nav ◄── BLE GATT ── route/pos/   │  SD card
-  web_ble_nav) ─BLE─►            nav/eta/clock/weather/cam  │   z11–15 tiles
-                    │        │                              │   routing.rng
- GPS (U-Blox) ─UART─►  gps_ublox ──BLE broadcast (optional) │
-                    │        │                              │
-                    │  map_view: 448² PSRAM "world",        │
-                    │    heading-up rotation, smooth follow │
-                    │  ui_controls: HUD (banner, speed,     │
-                    │    time/ETA, weather, camera alert)   │
-                    │  routing: offline A* over RNG2 window │
-                    └──────────────────┬───────────────────┘
-                                       ▼
-                               ILI9341 320×240 @ 80 MHz
-```
+Biển giới hạn tốc độ, camera và biển cấm hiện to; biển nguy hiểm, chỉ dẫn và cảnh báo phụ hiện nhỏ. Biển của Waze Mod và WayDial được gộp, biển trùng chỉ hiện một lần. Hình biển lấy từ [Wikimedia Commons](signs/README.md), làm sẵn ở cỡ 101 px và thu nhỏ theo từng giao diện. Tệp assets/hud-signs.dat được kèm sẵn. Nếu cần thay hình, chạy hai lệnh ở đầu render-signs.cs trên Windows. HUD vẽ xe kể cả khi chỉ có tốc độ và cảnh báo. HLP chỉ cung cấp hướng và khoảng cách thao tác. Đường vẽ trên cảnh 3D là hình minh họa khi thiếu hình học tuyến.
 
-- **Map**: slippy tiles z11–15 from SD (24-slot × 128 KB PSRAM cache, prefetch
-  ahead of the car); z16 + out-of-area tiles fall back to WiFi when connected.
-- **Navigation**: the phone streams route windows (≤256 pts), position,
-  next-turn + next-next maneuver, clock, ETA, weather and speed-camera alerts
-  over BLE. The board interpolates/extrapolates fixes so the map scrolls
-  continuously and turns heading-up.
-- **Offline routing**: `routing.rng` (whole-Vietnam RNG2 spatial index) is
-  window-loaded around the current view on ROUTE press; tap start → tap stop →
-  A* path in ~270 ms for a ~10 km route. Gated on the **OFFLINE RTE** setting.
-- **Render**: ~28 fps cap (35 ms frame), ~11 ms rotate + ~19 ms DMA push.
 
-## Build & flash (ESP-IDF 5.5.5)
 
-```bash
-# one-time: source the IDF environment (paths on this machine)
-export IDF_TOOLS_PATH=/Users/tungdl/Documents/Eink/.espressif
-export IDF_PYTHON_ENV_PATH=/Users/tungdl/Documents/Eink/.venv
-source /Users/tungdl/Documents/Eink/esp-idf/export.sh
+## Chế độ WayDial
 
-cd ESP32_OSM_NAV/build && ninja all
-ESPTOOL_PORT=/dev/cu.usbmodem101 ninja flash
+Firmware viết bằng Rust cho ESP32-S3 với màn hình tròn GC9A01 240 × 240. Nó nhận bản đồ và đường xanh từ WayDial Android qua Bluetooth LE. Ở giao diện Xe 3D, ô rẽ và tốc độ nằm bên phải, biển báo bên trái, cảnh báo vượt tốc ở góc dưới. Màn hình về trạng thái chờ khi mất liên kết hoặc sau 3,5 giây thiếu gói mới.
+
+Mã firmware của WayDial nằm trong `src/`. ESP-IDF và NimBLE cung cấp các driver hệ thống bên dưới. Giao thức 20 byte, UUID GATT và phân vùng OTA tương thích với bản WayDial trước để điện thoại tiếp tục gửi chỉ dẫn và OTA qua Bluetooth.
+
+## Biển báo từ WayDial
+
+Đặc tính GATT `9e4d0008-4c6b-4f74-901a-e9bb870d2fc2` báo hiệu khả năng nhận chi tiết biển. Khi có cờ camera hoặc nguy hiểm và đủ MTU, điện thoại có thể thêm 5 byte sau gói cơ sở, hình tuyến hoặc hình tuyến kèm vị trí. Hai byte đầu là `57 53` (hex), tiếp theo là mã biển và khoảng cách mét dạng `u16` little-endian. Khoảng cách 0 nghĩa là chưa biết. Trường khoảng cách rẽ giữ nguyên.
+
+Các mã gồm 0 chưa rõ loại, 1 người đi bộ qua đường, 2 cấm đỗ, 3 cấm dừng và đỗ, 4 cấm rẽ trái, 5 cấm rẽ phải và 6 camera. Điện thoại chỉ gửi phần mở rộng nếu ESP32 công bố hỗ trợ. Khi thiếu phần này, màn hình vẫn có thể hiện giới hạn và cờ cảnh báo chung.
+
+## Build cho ESP32-S3
+
+Cài Rust bằng [rustup](https://rustup.rs/), rồi thiết lập bộ công cụ Xtensa cho ESP32-S3.
+
+```sh
+cargo install espup ldproxy espflash --locked
+espup install --targets esp32s3
+. "$HOME/export-esp.sh"
+./firmware/build-ble.sh
 ```
 
-Notes: kill any serial logger (`pkill -f "Python -u -"`) before flashing — a
-stale logger holds the USB port and the flash fails. The board's USB-Serial/JTAG
-is flaky; retry the flash if it fails transiently. `car_nav.bin` is ~1.8 MB
-(88% of the app partition free).
+Script dùng ESP-IDF 5.5.3 và các phiên bản crate trong `Cargo.lock`. Lần build đầu tải SDK Espressif. Đặt `WAYDIAL_ESP_ENV` nếu tệp môi trường của espup nằm ở nơi khác. `WAYDIAL_RUST_BUILD_DIR` có thể chỉ định một thư mục build có đường dẫn không chứa dấu cách.
 
-## SD card contents
+Kết quả gồm `firmware/WayDialBLE.app.bin` và `firmware/WayDialBLE.mnav`. Board WayDial đã có OTA có thể chọn gói `.mnav` từ app Android. Với board mới, dùng `firmware/WayDialBLE.full.bin`: file này gồm cả bootloader và bảng phân vùng trong [partitions.csv](partitions.csv), ghi từ địa chỉ `0x0`. Ghi cả file sẽ xóa thông tin ghép nối. Cấu hình board dùng flash 16 MB, DIO và PSRAM OPI.
 
-```
-/sdcard/<z>/<x>/<y>.png|jpg    offline map tiles (standard slippy z/x/y layout)
-/sdcard/routing.rng            whole-Vietnam routing graph (120 MB RNG2)
-/sdcard/config.txt             offline_route=0/1 (UI setting)
+Chạy kiểm thử phần đọc gói BLE, hết hạn chỉ dẫn, xác minh OTA và giải mã ảnh Three.js bằng toolchain Rust trên máy phát triển.
+
+```sh
+cd firmware
+cargo +stable test --locked --target "$(rustc -vV | sed -n 's/^host: //p')" --lib
 ```
 
-## Offline map tiles (SD)
+## Giao thức BLE
 
-> **Want a big map (e.g. all of Vietnam) or your own tile server?** See
-> [`scripts/README.md`](scripts/README.md) — it covers running a local
-> `overv/openstreetmap-tile-server` in WSL2 and downloading large areas
-> (whole-Vietnam z15 ≈ 962k tiles) without tripping OSM's bulk-download
-> protection. The quick path for a small area around Bến Thành is below.
+Service `9e4d0001-4c6b-4f74-901a-e9bb870d2fc2`. Characteristic chỉ đường `9e4d0002-4c6b-4f74-901a-e9bb870d2fc2` ghi có phản hồi. Board yêu cầu mã ghép nối và liên kết đã xác thực. Mọi trường nhiều byte ở dạng little-endian.
 
-The firmware reads tiles from `/sdcard/<z>/<x>/<y>.png` (falls back to `.jpg`).
-For the default Bến Thành view you want **z11–z15** (the app's offline range);
-z16 and far areas fall back to WiFi when connected. Card must be **FAT32**.
+| Byte | Nội dung |
+| --- | --- |
+| 0 | Phiên bản 1 |
+| 1 | Bit 0 chỉ dẫn, bit 1 tốc độ, bit 2 cảnh báo, bit 3 mô phỏng, bit 4 chỉ dẫn do điện thoại tự cung cấp, bit 5 camera, bit 6 biển nguy hiểm, bit 7 có tốc độ giới hạn |
+| 2 | 0 đi thẳng, 1 trái, 2 phải, 3 vòng xuyến, 4 đến nơi, 5 quay đầu trái, 6 quay đầu phải |
+| 3 | Tốc độ giới hạn 10–150 km/h khi có bit 7, ngược lại bằng 0 |
+| 4–7 | Mã phiên |
+| 8–11 | Số thứ tự gói |
+| 12–15 | Mét đến thao tác, bằng 0 khi đến nơi hoặc thiếu chỉ dẫn |
+| 16–17 | Tốc độ theo 0,1 km/h, bằng 0 khi thiếu tốc độ |
+| 18–19 | Mức vượt ngưỡng theo km/h, bằng 0 khi thiếu cảnh báo |
 
-**1. Estimate how much you need (optional)**
+Characteristic tính năng `9e4d0005-4c6b-4f74-901a-e9bb870d2fc2` chỉ đọc, trả về một byte. Bit 0 cho biết board nhận byte 3 và bit 5–7. App chỉ gửi các trường này khi thấy characteristic đó. Firmware cũ không có nó và sẽ bỏ cả gói nếu nhận các trường này.
 
-```bash
-python3 scripts/estimate_area.py --bbox 106.36,10.35,106.92,11.12 --min-zoom 11 --max-zoom 15
-```
+Characteristic `9e4d0006-4c6b-4f74-901a-e9bb870d2fc2` (chỉ đọc) cho biết board nhận **hình dạng tuyến** (bit 1 của byte tính năng). Khi thấy nó, app gửi thêm sau 20 byte của gói: 1 byte số điểm (2–16), rồi từng cặp `i16` little-endian (sang phải, về phía trước) tính bằng nửa mét, trong hệ toạ độ của người lái với hướng tuyến hướng thẳng lên. Màn 3D dùng các điểm này để vẽ bản đồ nghiêng phía trên cảnh xe. Khi không có hình dạng thì board tự vẽ đường thẳng tới chỗ rẽ. Gói dài hơn 20 byte cần MTU lớn, app xin MTU 517 một lần khi kết nối và dùng lại khi cập nhật firmware.
 
-**2. Download tiles**
+Characteristic `9e4d0007-4c6b-4f74-901a-e9bb870d2fc2` (ghi, cần liên kết đã xác thực) nhận **mảnh bản đồ** (bit 2 của byte tính năng). Mỗi lần ghi gồm `[mã mảnh, thứ tự, tổng số phần, dữ liệu…]`, dài tối đa 480 byte. Ghép lại được dữ liệu zlib của ảnh 448 × 448, hướng bắc lên trên, 1 m mỗi điểm, 4 bit mỗi điểm: 0 đất, 1 cây xanh, 2 nước, 3 nhà, 4 ngõ, 5 đường nhỏ, 6 đường vừa, 7 đường lớn, 8 viền đường, 9 viền nhà, 10 khu dân cư, 11 lưới mặt đất. Board giải nén mảnh trên một luồng riêng. Sau khi gửi đủ mảnh 0,6 giây, app gắn thêm 7 byte sau hình dạng tuyến: mã mảnh, vị trí x và y trong ảnh (`i16`, 1/64 điểm) và hướng (`u16`, 1/65536 vòng). Board giữ hai mảnh mới nhất và vẽ nền lưới khi không có mảnh khớp. Dữ liệu bản đồ: OpenFreeMap © OpenMapTiles, từ OpenStreetMap. Khi không có tuyến, app gửi số điểm bằng 0 rồi tới vị trí trên mảnh, nên bản đồ vẫn hiện khi chạy tự do.
 
-```bash
-python3 scripts/download_offline_tiles.py \
-  --center-lat 10.7718 --center-lon 106.6982 \
-  --min-zoom 11 --max-zoom 15 --radius-km 5 \
-  --out tiles_hcmc --threads 6
-```
+Ba characteristic sau cũng cần liên kết đã xác thực:
 
-- Produces `tiles_hcmc/<z>/<x>/<y>.png` from `tile.openstreetmap.org`.
-- Keep `--radius-km` small and `--threads` low: OSM's tile policy is for light,
-  personal use. The script sends a descriptive User-Agent and refuses to save
-  OSM's "access blocked" placeholder. Alternatives are noted in its header
-  (e.g. Carto Voyager: `https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png`).
+- `9e4d000a-…` (ghi): loại xe, 1 byte: 0 xe máy, 1 ô tô, 2 taxi. Board lưu lại.
+- `9e4d000b-…` (ghi): dữ liệu cho màn đồng hồ, thời tiết và nhạc. Byte đầu là loại: 1 giờ địa phương (`u32` giây), 2 thời tiết, 3 bài hát (chỉ một byte 3 khi không có nhạc), 4 mặt đồng hồ (0 số lớn, 1 kim, 2 vòng màu, 3 ảnh), 5 một phần ảnh (`u16` thứ tự, `u16` tổng số phần, dữ liệu zlib của 240 × 240 RGB565). Cấu trúc đầy đủ nằm ở `Message::decode` trong `src/faces.rs`.
+- `9e4d000c-…` (notify): nút vừa chạm ở màn nhạc: 1 lùi, 2 phát/dừng, 3 sang, 4 nhỏ, 5 to, 6 lặp.
 
-**3. Shrink to JPEG (optional — ~3× smaller, more tiles per card)**
+Ảnh mặt đồng hồ nằm ở 128 KB đầu của phân vùng `ffat`, vốn không dùng cho việc khác. Board không có đồng hồ chạy pin, nên sau khi mất nguồn phải nhận giờ từ điện thoại.
 
-```bash
-python3 scripts/convert_png_to_jpg.py --dir tiles_hcmc --quality 80
-```
+Khi thêm, bớt hoặc đổi thứ tự characteristic, hãy tăng `GATT_REVISION` trong `src/bluetooth.rs`. Board báo cho điện thoại đã ghép nối đúng một lần, và kết nối có thể ngắt một lần sau khoảng 30 giây ngay sau lần cập nhật đó.
 
-Writes `z/x/y.jpg` beside each PNG and deletes the PNG by default. The firmware
-tries `.png` first, then `.jpg`, so either works.
+## OTA
 
-**4. Get them onto the SD card**
+Kênh điều khiển có UUID `9e4d0003-4c6b-4f74-901a-e9bb870d2fc2`. Kênh dữ liệu có UUID `9e4d0004-4c6b-4f74-901a-e9bb870d2fc2`. Cả hai yêu cầu liên kết Bluetooth đã xác thực.
 
-- **Card reader (recommended)** — copy the `z/` folders onto the SD root:
-  ```
-  /sdcard/11/<x>/<y>.png
-  /sdcard/12/<x>/<y>.png
-  ...
-  ```
-- **Over USB (no card removal)** — with the board in SD reader mode
-  (`src/sd_upload.c`):
-  ```bash
-  python3 scripts/upload_tiles_serial.py --port /dev/cu.usbmodem101 --dir tiles_hcmc
-  ```
-  ⚠️ The board's native USB-Serial/JTAG drops bytes on bursts — if tiles come
-  back missing/corrupt, use the card reader instead.
+Gói `.mnav` gồm định danh `MNV1`, kích thước ảnh ứng dụng, SHA-256 và chữ ký ECDSA P-256. Board kiểm tra chữ ký, ghi vào phân vùng OTA còn trống rồi kiểm tra toàn bộ ảnh. App gửi lệnh chọn phân vùng mới sau khi xác minh xong. Ngắt kết nối giữa chừng hủy phiên ghi. Khả năng quay lui khi khởi động phụ thuộc cấu hình bootloader.
 
-**5. Verify**
+Khóa ký riêng nằm ngoài Git tại `firmware/.ota/ota-signing.pem`. Dùng đúng khóa đã cấp cho board hiện tại. Có thể chỉ định nó bằng biến `WAYDIAL_OTA_SIGNING_KEY`. Một checkout chưa có khóa sẽ tạo khóa cho board mới. Khi build trực tiếp bằng Cargo, có thể dùng biến `WAYDIAL_OTA_PUBLIC_KEY` để cung cấp khóa công khai dạng DER hoặc điểm SEC1 không nén.
 
-```bash
-find tiles_hcmc -name '*.png' | wc -l     # count tiles you downloaded
-# on the board: zoom/pan the area — tiles should pop in from SD with no WiFi
-```
+## Khung hình 3D
 
-**Embedded fallback (no SD, no WiFi):** a tiny set of z16 Bến Thành tiles can be
-baked into the firmware as JPEG via `scripts/fetch_tiles_embed.py` →
-`scripts/gen_embedded_tiles.py` → `src/map_tiles.h` (decoded by tjpgd). It's
-only ~4 tiles — a boot fallback, not a replacement for SD coverage.
-
-## BLE protocol (phone → board)
-
-GATT: service `5a7e1000-…`, characteristic `5a7e1001-…` (WRITE/NOTIFY).
-Binary frames preferred, XML accepted as fallback:
-
-```
-frame: [0xAA 0x55] type len_lo len_hi payload
- 0x01 route : zoom(u8) count(u16) lat0/lon0(i32×1e7) + deltas(i16×1e5)
- 0x02 pos   : lat(i32×1e7) lon(i32×1e7) spd(u8) hdg(u16) sl(u8)
- 0x03 nav   : dist(u16) modId(u8) slen(u8) street
- 0x04 eta   : h(u8) m(u8) alen(u8) arrive
- 0x05 clock : h(u8) m(u8)
- 0x08 nav2  : next-next maneuver (same as 0x03)
- 0x09 camera: dist(u16) type(u8)   (dist=0 clears)
- 0x07 weather: tempC(s8) hum(u8) code(u8) slen(u8) text
-```
-
-Web simulator + packet docs: see [`web_ble_nav/`](web_ble_nav/README.md).
-
-## Power consumption
-
-This is a **continuous navigation display** — it redraws the map ~28×/s while
-driving, so it draws current the whole trip. The numbers below are **estimates
-from datasheet/typical values** — verify with a USB power meter on your own
-board. All figures at 5 V (board input).
-
-### Active (driving, backlight at default 50%)
-
-| Component | Current | Notes |
-|-----------|--------:|-------|
-| ESP32-S3 @ 240 MHz (CPU + PSRAM + SPI + BLE RX) | ~140 mA | dual-core, octal PSRAM, radio connected (RX-dominant) |
-| ILI9341 panel (refresh) | ~10 mA | VCI/VDDI draw; SLEEP IN drops it to ~µA |
-| Backlight @ 50% (128/255) | ~30 mA | **dominant draw** — full ≈ 60–80 mA, 0 = off |
-| SD reads (avg, tiles cached in PSRAM) | ~15 mA | bursty on new-tile loads |
-| 5 V→3.3 V LDO + misc | ~5 mA | regulator + LED + quiescent |
-| **Total** | **~200 mA** | **≈ 1.0 W** |
-
-A car USB port (≥0.5 A) runs it at ~40 % of its rating — no concern while
-driving.
-
-### Deep sleep (long-press 5 s, or auto)
-
-| Component | Current |
-|-----------|--------:|
-| ESP32-S3 deep sleep (RTC + touch wake on GPIO17) | ~10 µA |
-| ILI9341 SLEEP IN + backlight off | ~100 µA |
-| LDO quiescent + leakage | ~10 µA |
-| **Total** | **~0.12 mA** |
-
-### Battery duty-cycle example (corrected)
-
-Say you drive **2 h/day** and sleep the other **22 h**:
-
-| Mode | Current | Time | Energy |
-|------|--------:|-----:|-------:|
-| Active | 200 mA | 2 h | 400 mAh |
-| Deep sleep | 0.12 mA | 22 h | 2.6 mAh |
-| **Daily total** | | | **≈ 403 mAh** |
-
-- **5000 mAh USB power bank** (3.7 V): ~5000/403 ≈ **12 days** of 2 h/day driving.
-- **2×AA 2500 mAh NiMH** (boosted to 5 V): ~2500/403 ≈ **6 days** of 2 h/day,
-  minus boost/LDO losses.
-
-> The old README's "150 days on 2×AA" came from a **watch-style** design that
-> slept 30 s between brief WiFi fetches and lit the display only ~30 min/day
-> (and its JPEG row was also 100× off). That design no longer exists — this
-> board drives a live map continuously, so the number that matters is the
-> **~200 mA active draw**, i.e. power it from the car and treat the display as
-> the main cost. To stretch a battery: lower the brightness slider (backlight is
-> >50 % of draw) and use deep-sleep standby when parked.
-
-## Features (from `src/`)
-
-- ✅ Offline SD tiles z11–15 with PSRAM cache + prefetch; WiFi fallback
-- ✅ BLE navigation: route (256 pts), pos, nav ×2, eta, clock, weather, camera
-- ✅ Heading-up rotation with eased turn swing + smooth position follow
-- ✅ Offline routing across whole VN (RNG2 windowed A*, OFFLINE RTE setting)
-- ✅ FT6336 touch gestures; long-press deep sleep; brightness slider
-- ✅ GPS (U-Blox NMEA) broadcast over BLE
-- ✅ Perf logging (avg ms/fps per frame stage on serial)
+`assets/vehicle-frames.dat` chứa 64 khung đường RGB565 nén zlib (đi thẳng, rẽ trái, rẽ phải, vòng xuyến), rồi 64 mảnh cho mỗi loại xe: xe máy, ô tô, taxi. Mỗi mảnh gồm vị trí, kích thước và dữ liệu XOR lên khung đường, nên ba xe dùng chung một con đường. Cách đọc nằm trong `src/scene.rs`. Kho này kèm sẵn dữ liệu, chưa kèm công cụ dựng lại.

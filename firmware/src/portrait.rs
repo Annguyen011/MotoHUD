@@ -1,0 +1,882 @@
+//! Native 172x320 map dashboard; keep non-map upstream faces undistorted.
+use crate::{
+    map::MapTexture,
+    navigation::{DEMO, GUIDANCE, SPEED, LIMIT, WARNING, Maneuver, Navigation},
+    screen::{blend, color, draw_portrait_map, DisplayState, Framebuffer, MapLayer, Update, SIZE},
+    settings::View,
+    text::{self, Face},
+    views,
+};
+use embedded_graphics::{
+    geometry::{OriginDimensions, Point, Size}, mono_font::{ascii::{FONT_10X20, FONT_6X10, FONT_8X13_BOLD}, MonoTextStyle},
+    pixelcolor::Rgb565, prelude::*, text::{Alignment, Baseline, Text, TextStyleBuilder},
+};
+use std::convert::Infallible;
+
+pub const WIDTH: u16 = 172;
+pub const HEIGHT: u16 = 320;
+pub const TOP: u16 = 74; // square face / bike layout
+const MAP_TOP: usize = 72;
+const MAP_END: usize = 302;
+const SCENE_TOP: usize = 151;
+const SCENE_FADE: usize = 24;
+const BLACK: Rgb565 = color(0x0000);
+const DIAL: Rgb565 = color(0x18e5);
+const RIM: Rgb565 = color(0x4a8b);
+const GREEN: Rgb565 = color(0x12c9);
+const CYAN: Rgb565 = color(0x36df);
+const AMBER: Rgb565 = color(0xfda6);
+const RED: Rgb565 = color(0xf9a6);
+const BG: Rgb565 = color(0x0883);
+const WHITE: Rgb565 = color(0xffff);
+const MUTED: Rgb565 = color(0xa5f9);
+const ACTIVE: Rgb565 = color(0x7f97);
+/// Reuse the inactive square framebuffer. Return inclusive LCD row bounds.
+/// A full frame is mandatory after any other consumer has used the scratch area.
+pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Option<(u16,u16)> {
+    let w = WIDTH as usize;
+    let old = &mut scratch[..pixels.len()];
+    let (first, last) = if valid {
+        let mut rows = old.chunks_exact(w).zip(pixels.chunks_exact(w)).enumerate();
+        let first = rows.find(|(_, (a,b))| a != b)?.0;
+        let last = rows.rfind(|(_, (a,b))| a != b).map_or(first, |(i,_)| i);
+        (first, last)
+    } else {
+        (0, HEIGHT as usize - 1)
+    };
+    let span = first*w..(last+1)*w;
+    old[span.clone()].copy_from_slice(&pixels[span]);
+    Some((first as u16, last as u16))
+}
+
+pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, street_label: String, street_since: u64, pub scrolling:bool }
+impl Default for Portrait {
+    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, street_label:String::new(), street_since:0, scrolling:false } }
+}
+impl OriginDimensions for Portrait {
+    fn size(&self) -> Size { Size::new(WIDTH.into(),HEIGHT.into()) }
+}
+impl DrawTarget for Portrait {
+    type Color=Rgb565;
+    type Error=Infallible;
+    fn draw_iter<I: IntoIterator<Item=Pixel<Rgb565>>>(&mut self, pixels:I)->Result<(),Self::Error>{
+        for Pixel(p,c) in pixels {
+            if p.x>=0 && p.x<i32::from(WIDTH) && p.y>=0 && p.y<i32::from(HEIGHT) {
+                self.pixels[p.y as usize*usize::from(WIDTH)+p.x as usize]=c;
+            }
+        }
+        Ok(())
+    }
+}
+impl Portrait {
+    fn label(&mut self, s:&str, y:i32, font:&'static embedded_graphics::mono_font::MonoFont<'static>, ink:Rgb565) {
+        let style=TextStyleBuilder::new().alignment(Alignment::Center).baseline(Baseline::Middle).build();
+        let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
+    }
+    pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool, now: u64){
+        self.now = now;
+        self.scrolling=false;
+        if state.destination.is_none() { self.pin_label.clear(); }
+        if !state.navigation.is_some_and(|n| n.has(GUIDANCE)) { self.street_label.clear(); }
+        if let Some(selected)=state.faces.launcher {
+            self.pixels.fill(BG);
+            self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
+            self.centered(Face::Small,"Chạm để chọn",86,55,164,MUTED);
+            for i in 0..6usize {
+                let x=3+86*(i%2);
+                let y=77+57*(i/2);
+                let on=i==selected as usize;
+                self.plate(x,y,x+80,y+51,9,if on{GREEN}else{DIAL});
+                self.centered(Face::Small,["01","02","03","04","05","06"][i],x as i32+40,y as i32+14,76,ACTIVE);
+                self.centered(Face::Small,["Bản đồ","Chỉ đường","Xe 3D","Đồng hồ","Thời tiết","Nhạc"][i],x as i32+40,y as i32+34,78,WHITE);
+            }
+            self.centered(Face::Small,"Vuốt để đóng",86,282,160,CYAN);
+            return;
+        }
+        if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
+            self.pixels.fill(BG);
+            self.plate(64,7,108,11,2,RIM);
+            self.centered(Face::Small,"KẾT NỐI",86,30,160,CYAN);
+            self.plate(6,49,166,136,14,DIAL);
+            let info=state.faces.phone.as_deref();
+            let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
+            self.centered_scrolled(Face::Medium,model,86,77,152,WHITE);
+            self.centered(Face::Small,if state.connected{"BLE đã nối"}else{"Mở MotoHUD"},86,111,150,
+                if state.connected{ACTIVE}else{AMBER});
+            let net=match info.map(|p|p.0){
+                Some(1)=>"Chưa xác thực mạng",Some(2)=>"Wi-Fi",Some(3)=>"Dữ liệu di động",
+                Some(4)=>"Có Internet",_=>"Chưa rõ",
+            };
+            self.centered(Face::Small,"Mạng điện thoại",86,163,162,MUTED);
+            self.centered(Face::Small,net,86,188,168,WHITE);
+            let pin=state.faces.phone_battery.map(|b|format!("Pin {b}%")).unwrap_or_else(||"Pin --".into());
+            let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
+            self.centered(Face::Medium,&format!("{pin} · Sáng {pct}%"),86,225,164,ACTIVE);
+            let t = crate::faces::Time::new(state.faces.now);
+            if t.known {
+                self.centered(Face::Small,&format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month),86,256,164,WHITE);
+            }
+            self.centered(Face::Small,"Vuốt lên để đóng",86,292,164,MUTED);
+            return;
+        }
+        if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
+            let nav=state.navigation.unwrap_or_default();
+            if let Some(pin)=state.destination.as_deref() {
+                self.destination_card(pin,map);
+            } else if !nav.has(GUIDANCE) && !nav.has(DEMO) && (!nav.has(SPEED)||nav.speed_tenths<40)
+                && (state.view==View::Turn || nav.pose.is_none()) {
+                self.pixels.fill(BG);
+                let t = crate::faces::Time::new(state.faces.now);
+                let top_status = if t.known {
+                    format!("{:02}:{:02} · {}", t.hour, t.minute, if state.connected { "BLE" } else { "Tự chạy" })
+                } else if state.connected {
+                    "BLE đã nối".into()
+                } else {
+                    "Chờ kết nối".into()
+                };
+                self.centered(Face::Small,&top_status,86,22,164,if state.connected {ACTIVE} else {MUTED});
+                self.centered(Face::Small,"ĐÃ CHỌN",86,63,160,ACTIVE);
+                self.centered(Face::Medium,state.view.label(),86,115,164,WHITE);
+                self.centered(Face::Small,"Chọn đích trên app",86,170,166,CYAN);
+                self.centered(Face::Small,"hoặc chạy demo",86,196,164,MUTED);
+                self.centered(Face::Small,"Chạm đáy · Tiện ích",86,287,168,WHITE);
+            } else if state.navigation.is_none() {
+                self.waiting(state,nav);
+            } else if state.view==View::Turn {
+                self.native_turn(state,nav);
+            } else {
+                self.native_map(state,nav,map,(state.view==View::Bike && has_scene).then_some(logical));
+            }
+            return;
+        }
+        self.pixels.fill(BG);
+        // Interpolate without any second source image allocation. Each output
+        // coordinate maps exactly into a square; no stretched roads or icons.
+        let n=usize::from(SIZE);
+        let w=usize::from(WIDTH);
+        for y in 0..w {
+            let sy=y*(n-1)*256/(w-1);
+            let y0=sy/256; let y1=(y0+1).min(n-1);
+            for x in 0..w {
+                let sx=x*(n-1)*256/(w-1);
+                let x0=sx/256; let x1=(x0+1).min(n-1);
+                let a=blend(logical.pixels[y0*n+x1],logical.pixels[y0*n+x0],(sx%256) as u32);
+                let b=blend(logical.pixels[y1*n+x1],logical.pixels[y1*n+x0],(sx%256) as u32);
+                self.pixels[(usize::from(TOP)+y)*w+x]=blend(b,a,(sy%256) as u32);
+            }
+        }
+        if state.lighting {
+            let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
+            self.centered(Face::Medium, "Độ sáng", 86, 22, 164, ACTIVE);
+            self.centered(Face::Medium, &format!("{pct}%"), 86, 48, 164, WHITE);
+            self.centered(Face::Small, "Chạm trên / dưới", 86, 272, 164, CYAN);
+            self.centered(Face::Small, "Vuốt xuống để đóng", 86, 298, 164, MUTED);
+            return;
+        }
+        if state.passkey.is_some() {
+            self.centered(Face::Medium, "Ghép đôi BLE", 86, 28, 164, ACTIVE);
+            self.centered(Face::Small, "Nhập mã trên điện thoại", 86, 288, 164, CYAN);
+            return;
+        }
+        if state.update != Update::Idle {
+            self.centered(Face::Medium, "Cập nhật OTA", 86, 28, 164, AMBER);
+            self.centered(Face::Small, "Không tắt nguồn ESP32", 86, 288, 164, WHITE);
+            return;
+        }
+        if state.view == View::Clock {
+            self.centered(Face::Small,"Chạm đáy · Tiện ích",86,23,166,ACTIVE);
+            self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
+            let link=state.faces.phone_battery.map(|b|format!("Pin ĐT {b}% · BLE"))
+                .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Độc lập · Chờ BLE".to_owned()});
+            self.centered(Face::Small,&link,86,270,164,if state.connected {ACTIVE} else {MUTED});
+            if state.faces.now.is_none() {
+                self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
+            } else if let Some(w)=&state.faces.weather {
+                self.centered(Face::Small,&format!("{}°C · Mưa {}%",w.temperature,w.rain),86,297,166,ACTIVE);
+            } else if !state.connected {
+                self.centered(Face::Small,"Vuốt lên: Độ sáng",86,298,166,CYAN);
+            }
+            return;
+        }
+        let nav=state.navigation.unwrap_or_default();
+        if !nav.has(GUIDANCE) && state.view==View::Weather {
+            self.centered(Face::Medium,"Thời tiết",86,22,164,ACTIVE);
+            if let Some(w)=&state.faces.weather {
+                self.centered_scrolled(Face::Small,&w.place,86,50,164,WHITE);
+                self.centered(Face::Medium,&format!("Mưa {}%",w.rain),86,269,164,CYAN);
+            }else{
+                self.centered(Face::Small,"GPS hoặc chọn nơi",86,270,164,AMBER);
+            }
+            self.centered(Face::Small,if state.connected {"Chạm để cập nhật"}else{"Kết nối MotoHUD"},86,298,166,MUTED);
+            return;
+        }
+        if !nav.has(GUIDANCE) && state.view==View::Music {
+            if let Some(song)=&state.faces.song {
+                self.centered_scrolled(Face::Medium,&song.title,86,23,164,WHITE);
+                self.centered_scrolled(Face::Small,&song.artist,86,51,164,ACTIVE);
+                let t=state.faces.position;
+                let status=if song.playing {"Đang phát"}else{"Tạm dừng"};
+                self.centered(Face::Small,&format!("{status} · {}:{:02}",t/60,t%60),86,270,164,WHITE);
+                self.centered(Face::Small,"Chạm nút để điều khiển",86,298,166,MUTED);
+            }else{
+                self.centered(Face::Medium,"Nhạc",86,34,164,ACTIVE);
+                self.centered(Face::Small,"Cấp quyền trong app",86,273,164,AMBER);
+                self.centered(Face::Small,"rồi phát một bài",86,297,164,WHITE);
+            }
+            return;
+        }
+        if nav.has(GUIDANCE){
+            if nav.has(DEMO) {
+                self.label(&format!("DEMO {}",nav.maneuver.label()),20,&FONT_8X13_BOLD,ACTIVE);
+            } else {
+                self.label(nav.maneuver.label(),20,&FONT_8X13_BOLD,ACTIVE);
+            }
+            let dist=if nav.meters>=1000 { format!("{:.1} km",nav.meters as f32/1000.0).replace(".",",") } else { format!("{} m",nav.meters) };
+            self.label(&dist,47,&FONT_10X20,WHITE);
+        }else{
+            self.label("MOTOHUD",23,&FONT_10X20,WHITE);
+            self.label(if state.waydial {"MAP LINK"} else if state.connected {"BLE LINK"} else {"CHO KET NOI"},49,&FONT_8X13_BOLD,if state.connected {ACTIVE}else{MUTED});
+        }
+        if nav.has(SPEED) {
+            self.label(&format!("{} km/h",(u32::from(nav.speed_tenths)+5)/10),269,&FONT_10X20,WHITE);
+        } else { self.label("-- km/h",269,&FONT_10X20,MUTED); }
+        let status=if nav.has(DEMO) {"DEMO - KHONG GPS".to_string()} else if nav.has(LIMIT) && nav.speed_limit>0 {format!("GIOI HAN {} km/h",nav.speed_limit)} else if state.waydial {"OSM / MOTOHUD".to_string()} else if state.connected {"BLE DA KET NOI".to_string()} else {"MO APP MOTOHUD".to_string()};
+        self.label(&status,299,&FONT_6X10,MUTED);
+    }
+
+    fn band(&mut self, top: usize, end: usize, ink: Rgb565) {
+        let w=usize::from(WIDTH);
+        self.pixels[top*w..end*w].fill(ink);
+    }
+
+    fn centered(&mut self, face: Face, value: &str, x:i32, y:i32, room:i32, ink:Rgb565) {
+        let value=text::fit(face,value,room);
+        let left=x-text::width(face,&value)/2;
+        text::draw_into(&mut self.pixels, WIDTH as usize,face,&value,left,y,ink);
+    }
+
+    /// Like `centered`, but a value wider than `room` slides left instead of being cut with
+    /// `…`, so a long street or alert name can be read entirely. Advances with `self.now`.
+    fn centered_scrolled(&mut self, face: Face, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        let tw = text::width(face, value);
+        if tw <= room {
+            self.centered(face, value, x, y, room, ink);
+            return;
+        }
+        let left = x - room / 2;
+        let span = tw - room;
+        self.scrolling=true;
+        let phase = self.now % (span as u64 * 28 + 2200);
+        let offset = (phase.saturating_sub(900) / 28).min(span as u64) as i32;
+        text::draw_window(&mut self.pixels, WIDTH as usize, face, value, left-offset, y, ink,left,left+room);
+    }
+
+    fn number(&mut self, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        let face = [Face::Huge, Face::Large, Face::Medium, Face::Small].into_iter()
+            .find(|face| text::width(*face, value) <= room).unwrap_or(Face::Small);
+        self.centered(face, value, x, y, room, ink);
+    }
+
+    // A proper rounded rectangular surface, without allocating another sprite.
+    fn plate(&mut self, left: usize, top: usize, right: usize, bottom: usize, radius: usize, ink: Rgb565) {
+        let w=WIDTH as usize;
+        let r=radius.min((right-left)/2).min((bottom-top)/2);
+        for y in top..bottom {
+            let dy=if y<top+r {top+r-y} else {(y+1).saturating_sub(bottom-r)};
+            let inset=if dy==0 {0} else {r-((r*r-dy*dy) as f32).sqrt() as usize};
+            self.pixels[y*w+left+inset..y*w+right-inset].fill(ink);
+        }
+    }
+
+    fn status(&mut self, state: &DisplayState, nav: Navigation) {
+        self.band(0, 19, BLACK);
+        if nav.has(DEMO) {
+            self.centered(Face::Small, "DEMO · KHÔNG GPS", 86, 9, 164, AMBER);
+            return;
+        }
+        let clock = crate::faces::Time::new(state.faces.now);
+        let bat = state.faces.phone_battery;
+        let (text, ink) = match (clock.known, bat) {
+            (true, Some(b)) => (format!("{:02}:{:02} · Pin {b}%", clock.hour, clock.minute), if b <= 15 { AMBER } else { ACTIVE }),
+            (true, None) => (format!("{:02}:{:02} · {}", clock.hour, clock.minute, if state.connected { "BLE" } else { "CHỜ" }), if state.connected { ACTIVE } else { MUTED }),
+            (false, Some(b)) => (format!("BLE · Pin ĐT {b}%"), if b <= 15 { AMBER } else { ACTIVE }),
+            (false, None) => (if state.connected { "MOTOHUD · BLE".into() } else { "CHƯA KẾT NỐI".into() }, MUTED),
+        };
+        self.centered(Face::Small, &text, 86, 9, 164, ink);
+    }
+
+    fn street<'a>(&self, state: &'a DisplayState, nav: Navigation) -> &'a str {
+        if !nav.has(DEMO) {
+            if let Some(street)=state.waze.as_deref().map(|w|w.next_street.as_str()).filter(|v|!v.is_empty()) {
+                return street;
+            }
+            if let Some(street)=state.guide.as_deref().map(|g|g.street.as_str()).filter(|v|!v.is_empty()) {
+                return street;
+            }
+        }
+        match nav.maneuver {
+            Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
+            Maneuver::Roundabout=>"Vòng xuyến", Maneuver::UTurnLeft|Maneuver::UTurnRight=>"Quay đầu",
+            Maneuver::Arrived=>"Đã đến nơi",
+        }
+    }
+
+    /// Scrolls a street label smoothly while preserving its phase across BLE updates.
+    fn street_scrolled(&mut self, face: Face, text: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        if self.street_label != text {
+            self.street_label.clear();
+            self.street_label.push_str(text);
+            self.street_since = self.now;
+        }
+        let saved = self.now;
+        self.now = saved.saturating_sub(self.street_since);
+        self.centered_scrolled(face, text, x, y, room, ink);
+        self.now = saved;
+    }
+
+    fn arrow(&mut self,state:&DisplayState,nav:Navigation,x:f32,y:f32,r:f32) {
+        let waze=if nav.has(DEMO) {None} else {state.waze.as_deref()};
+        let code = if waze.is_some_and(|w| w.turn != 0) {
+            views::turn_code(waze, nav)
+        } else if !nav.has(DEMO) {
+            match state.guide.as_deref().map(|g| g.detail_turn) {
+                Some(c) if (1..=20).contains(&c) => c,
+                _ => views::turn_code(waze, nav),
+            }
+        } else {
+            views::turn_code(waze, nav)
+        };
+        views::turn_arrow_into(&mut self.pixels,WIDTH as usize,code,0,x,y,r);
+    }
+
+    fn header(&mut self, state:&DisplayState, nav:Navigation) {
+        self.band(19,MAP_TOP,BLACK);
+        if nav.has(GUIDANCE) {
+            self.arrow(state,nav,29.0,37.0,19.0);
+            if nav.maneuver==Maneuver::Arrived {
+                self.centered(Face::Medium,"Đã đến nơi",106,38,117,WHITE);
+            } else {
+                if nav.meters==0 && matches!(nav.maneuver,Maneuver::Left|Maneuver::Right|Maneuver::UTurnLeft|Maneuver::UTurnRight){
+                    self.centered(Face::Medium,"Ngay",106,37,116,ACTIVE);
+                }else{
+                    self.number(&views::metres(nav.meters),106,37,116,WHITE);
+                }
+            }
+            let st = self.street(state,nav).to_owned();
+            self.street_scrolled(Face::Small,&st,86,62,164,CYAN);
+        } else {
+            self.centered(Face::Medium,if nav.has(SPEED) {"Đang di chuyển"}else{"Chờ GPS"},86,39,164,WHITE);
+        }
+    }
+
+    fn limit(&mut self, nav:Navigation,x:i32,y:i32,r:f32) {
+        if nav.has(LIMIT) && nav.speed_limit>0 {
+            views::limit_into(&mut self.pixels,WIDTH as usize,x,y,nav.speed_limit,r,false);
+        }
+    }
+
+    fn speed_value(&mut self,nav:Navigation,x:i32,y:i32,unit_y:i32,room:i32,ink:Rgb565) {
+        self.number(&views::speed_text(nav),x,y,room,ink);
+        self.centered(Face::Small,"km/h",x,unit_y,room,MUTED);
+    }
+
+    fn dial(&mut self,nav:Navigation,x:i32,y:i32,r:f32) {
+        let over=nav.has(WARNING);
+        let mut layer=MapLayer{pixels:&mut self.pixels,width:WIDTH as i32};
+        layer.disc((x as f32,y as f32+2.0),r+1.0,BLACK,0.5);
+        layer.disc((x as f32,y as f32),r,if over {WHITE}else{RIM},1.0);
+        layer.disc((x as f32,y as f32),r-2.0,if over {RED}else{DIAL},1.0);
+        self.speed_value(nav,x,y-7,y+20,(r*1.7) as i32,WHITE);
+    }
+
+    fn alert_icon(&mut self,alert:&views::Ahead,x:i32,y:i32,r:f32) {
+        alert.icon_into(&mut self.pixels,WIDTH as usize,x,y,r);
+    }
+
+    fn alert_distance(&mut self,alert:&views::Ahead,x:i32,y:i32,room:i32) {
+        if let Some(distance)=alert.distance() {
+            self.number(&distance,x,y,room,WHITE);
+        } else {
+            self.centered_scrolled(Face::Small,&alert.label,x,y,room,AMBER);
+        }
+    }
+
+    fn small_alert(&mut self,alert:&views::Ahead,y:usize) {
+        self.plate(8,y,164,y+29,12,DIAL);
+        self.alert_icon(alert,25,y as i32+14,11.0);
+        let distance=alert.distance().unwrap_or_default();
+        let room=121-text::width(Face::Small,&distance)-5;
+        let name=text::fit(Face::Small,&alert.label,room.max(10));
+        self.centered_scrolled(Face::Small,&format!("{name} {distance}"),100,y as i32+14,124,WHITE);
+    }
+
+    pub fn touch_feedback(&mut self,status:u32) {
+        match status {
+            1|2=>{
+                self.plate(16,286,155,311,8,BLACK);
+                self.label(if status==1 {"TOUCH I2C"}else{"TOUCH XY"},299,&FONT_8X13_BOLD,AMBER);
+            }
+            3=>self.plate(56,1,115,5,2,ACTIVE),
+            _=>{}
+        }
+    }
+
+    fn destination_card(&mut self, pin:&(u8,Option<u8>,String), map:Option<&MapTexture>){
+        self.pixels.fill(BG);
+        self.centered(Face::Small,"ĐIỂM ĐẾN",86,17,164,ACTIVE);
+        // Repeated BLE heartbeats and map/stage changes keep the same scroll position.
+        if self.pin_label != pin.2 {
+            self.pin_label.clone_from(&pin.2);
+            self.pin_since=self.now;
+        }
+        let now=self.now;
+        self.now=now.saturating_sub(self.pin_since);
+        self.centered_scrolled(Face::Medium,&pin.2,86,45,164,WHITE);
+        self.now=now;
+        let ground=map.filter(|m|pin.1==Some(m.id()));
+        if let Some(tex)=ground {
+            for y in 0..200usize {
+                for x in 0..172usize {
+                    self.pixels[(y+66)*172+x]=color(tex.preview_pixel(x+26,y+12));
+                }
+            }
+        }
+        let mut layer=MapLayer{pixels:&mut self.pixels,width:172};
+        layer.triangles(&[[ (70.0,150.0),(102.0,150.0),(86.0,166.0) ]],RED);
+        layer.disc((86.0,140.0),19.0,RED,1.0);
+        layer.disc((86.0,140.0),8.0,WHITE,1.0);
+        if ground.is_none(){self.centered(Face::Small,"Chưa có nền bản đồ",86,204,166,MUTED);}
+        let status=match pin.0 {
+            1=>"Xem trước",2=>"Chờ GPS",3=>"Đang tính tuyến",4=>"Lỗi tính tuyến",_=>"Kiểm tra vị trí",
+        };
+        self.centered(Face::Medium,status,86,281,164,if pin.0==4 {AMBER}else{CYAN});
+        self.centered(Face::Small,if ground.is_some(){"© OpenStreetMap"}else{"MOTOHUD"},86,307,166,MUTED);
+    }
+
+    fn waiting(&mut self,state:&DisplayState,nav:Navigation) {
+        self.pixels.fill(BLACK);
+        self.status(state,nav);
+        self.arrow(state,Navigation{maneuver:Maneuver::Straight,..Default::default()},86.0,101.0,36.0);
+        self.centered(Face::Medium,if state.connected {"Chờ dữ liệu"} else {"Chưa kết nối"},86,167,164,WHITE);
+        self.centered(Face::Small,"Mở MotoHUD",86,193,164,CYAN);
+        self.centered(Face::Small,"trên điện thoại",86,210,164,MUTED);
+    }
+
+    fn footer(&mut self,state:&DisplayState,nav:Navigation,matching:bool,map_view:bool) {
+        self.band(MAP_END,HEIGHT as usize,BLACK);
+        if !nav.has(DEMO) && nav.has(GUIDANCE) {
+            if let Some(guide) = state.guide.as_deref().filter(|g| !g.eta.is_empty()) {
+                let tag = if guide.source == 1 { "Maps · " } else { "" };
+                let text = format!("{tag}{}", guide.eta);
+                self.centered_scrolled(Face::Small, &text, 86, 310, 164, ACTIVE);
+                return;
+            }
+            if state.guide.as_deref().is_some_and(|g| g.source == 1) {
+                self.centered(Face::Small, "Google Maps · HUD", 86, 310, 164, ACTIVE);
+                return;
+            }
+        }
+        let label=if nav.has(DEMO) {"TUYẾN MÔ PHỎNG"} else if map_view && matching {"© OpenStreetMap"} else if map_view {
+            if nav.pose.is_none() && nav.route.is_empty() {"Chờ GPS / bản đồ"} else {"Chờ nền bản đồ"}
+        } else if state.connected {"BLE · MOTOHUD"} else {"Chưa kết nối"};
+        self.centered(Face::Small,label,86,310,164,MUTED);
+    }
+
+    fn native_turn(&mut self,state:&DisplayState,nav:Navigation) {
+        self.pixels.fill(BLACK);
+        self.status(state,nav);
+        self.header(state,nav);
+        let signs=views::Signs::of(state,nav);
+        let primary=signs.main.as_ref().or(signs.small.as_ref());
+        let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
+        let limit=nav.has(LIMIT) && nav.speed_limit>0;
+        let speed_ink=if nav.has(WARNING){RED}else{WHITE};
+        if let Some(a)=primary {
+            if limit {
+                self.limit(nav,43,130,37.0);
+                self.speed_value(nav,43,194,225,77,speed_ink);
+            } else {
+                self.speed_value(nav,43,129,158,77,speed_ink);
+            }
+            self.alert_icon(a,129,130,37.0);
+            self.alert_distance(a,129,194,81);
+            if a.distance().is_some() {
+                self.centered_scrolled(Face::Small,&a.label,129,225,81,AMBER);
+            }
+        } else if limit {
+            self.limit(nav,86,130,45.0);
+            self.speed_value(nav,86,218,252,145,speed_ink);
+        } else {
+            let speed=views::speed_text(nav);
+            let face=if text::width(Face::Giant,&speed)<=158 {Face::Giant}else{Face::Huge};
+            self.centered(face,&speed,86,162,158,speed_ink);
+            self.centered(Face::Medium,"km/h",86,213,100,MUTED);
+        }
+        if let Some(a)=secondary {self.small_alert(a,267);}
+        self.footer(state,nav,false,false);
+    }
+
+    fn native_map(&mut self,state:&DisplayState,nav:Navigation,map:Option<&MapTexture>,scene:Option<&Framebuffer>) {
+        if !nav.has(DEMO) && nav.route.is_empty() && !nav.pose.is_some_and(|pose| map.is_some_and(|m| pose.id==m.id())) {
+            self.native_turn(state,nav);
+            return;
+        }
+        let matching=map.filter(|map| nav.pose.is_some_and(|pose| pose.id==map.id()));
+        let w=WIDTH as usize;
+        let bike=scene.is_some();
+        let start=if !bike && nav.has(GUIDANCE) { 62 } else { 19 };
+        let end=if bike {SCENE_TOP+SCENE_FADE}else{MAP_END};
+        draw_portrait_map(&mut self.pixels[start*w..end*w],w,nav,f32::from(state.travelled_dm)/10.0,matching);
+        if let Some(scene)=scene {
+            // Keep the portrait ground in the upper viewport. Blend it into the
+            // original moving road/vehicle frames with no hard rectangular seam.
+            let n=SIZE as usize;
+            for y in SCENE_TOP..MAP_END {
+                let sy=(n-1)*256-(MAP_END-1-y)*n*256/w;
+                let y0=sy/256; let y1=(y0+1).min(n-1);
+                let alpha=((y-SCENE_TOP)*256/SCENE_FADE).min(256) as u32;
+                for x in 0..w {
+                    let sx=x*(n-1)*256/(w-1);
+                    let x0=sx/256; let x1=(x0+1).min(n-1);
+                    let a=blend(scene.pixels[y0*n+x1],scene.pixels[y0*n+x0],(sx%256) as u32);
+                    let b=blend(scene.pixels[y1*n+x1],scene.pixels[y1*n+x0],(sx%256) as u32);
+                    let p=y*w+x;
+                    self.pixels[p]=blend(blend(b,a,(sy%256) as u32),self.pixels[p],alpha);
+                }
+            }
+        }
+        self.status(state,nav);
+        let signs=views::Signs::of(state,nav);
+        let primary=signs.main.as_ref().or(signs.small.as_ref());
+        let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
+        if bike {
+            self.limit(nav,37,76,32.0);
+            if let Some(a)=primary {
+                self.alert_icon(a,37,151,32.0);
+                self.plate(3,188,71,231,9,DIAL);
+                self.alert_distance(a,37,200,64);
+                if a.distance().is_some(){self.centered_scrolled(Face::Small,&a.label,37,221,64,AMBER);}
+            }
+            if nav.has(GUIDANCE) {
+                self.plate(103,43,169,128,9,GREEN);
+                self.arrow(state,nav,136.0,67.0,16.0);
+                if nav.maneuver==Maneuver::Arrived {
+                    self.centered(Face::Small,"Đến nơi",136,101,60,WHITE);
+                } else {
+                    self.number(&views::metres(nav.meters),136,101,60,WHITE);
+                }
+                self.plate(5,20,167,36,7,DIAL);
+                let st = self.street(state,nav).to_owned();
+                self.street_scrolled(Face::Small,&st,86,28,154,CYAN);
+            }
+            self.plate(103,213,169,273,9,if nav.has(WARNING){RED}else{GREEN});
+            self.speed_value(nav,136,235,260,62,WHITE);
+            if let Some(a)=secondary {self.small_alert(a,273);}
+        } else {
+            if nav.has(GUIDANCE) {
+                let fast = nav.has(SPEED) && nav.speed_tenths >= 450;
+                let urgent_dist = if fast { 100 } else { 50 };
+                let urgent=nav.meters<=urgent_dist && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
+                self.band(19,62,if urgent {color(0x036e)} else {color(0x0925)});
+                self.arrow(state,nav,22.0,40.0,18.0);
+                let name=match nav.maneuver {
+                    Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
+                    Maneuver::Roundabout=>"Vòng xuyến", Maneuver::UTurnLeft|Maneuver::UTurnRight=>"Quay đầu",
+                    Maneuver::Arrived=>"Đã đến nơi",
+                };
+                if nav.maneuver==Maneuver::Arrived {
+                    self.centered(Face::Medium,name,104,40,125,WHITE);
+                } else {
+                    self.centered(Face::Small,name,71,40,60,WHITE);
+                    self.number(&views::metres(nav.meters),136,40,66,if urgent {AMBER}else{WHITE});
+                }
+                let bar_w = if nav.maneuver == Maneuver::Arrived {
+                    172
+                } else {
+                    (172 * (300 - nav.meters.min(300) as usize)) / 300
+                }.max(12);
+                let bar_ink = if urgent { AMBER } else if nav.meters <= 180 { ACTIVE } else { CYAN };
+                self.pixels[60 * w..60 * w + bar_w].fill(bar_ink);
+                self.pixels[61 * w..61 * w + bar_w].fill(bar_ink);
+                if !nav.has(DEMO) {
+                    self.band(0,19,BLACK);
+                    let st = self.street(state,nav).to_owned();
+                    self.street_scrolled(Face::Small,&st,86,9,164,CYAN);
+                }
+            }
+            // Leave the upper part of the route clear for distant bends.
+            self.limit(nav,36,131,31.0);
+            if let Some(a)=primary {
+                self.alert_icon(a,136,125,31.0);
+                self.plate(101,160,171,195,11,DIAL);
+                self.alert_distance(a,136,177,66);
+            }
+            self.dial(nav,37,233,34.0);
+            if let Some(a)=secondary {
+                self.plate(99,263,171,296,10,DIAL);
+                self.alert_icon(a,113,279,12.0);
+                self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,WHITE);
+            }
+        }
+        self.footer(state,nav,matching.is_some(),true);
+    }
+
+}
+/// Parse the existing board's AXS5106L register 0x01 report. Coordinates
+/// are normalized to the original 240 logical grid for its gesture engine.
+pub fn axs_point(report:&[u8;14])->Option<(i32,i32)>{
+    if report[1]&15!=1 || report[2]>>6==1 {return None}
+    let rx=i32::from(report[2]&15)*256+i32::from(report[3]);
+    let ry=i32::from(report[4]&15)*256+i32::from(report[5]);
+    if rx>=i32::from(WIDTH)||ry>=i32::from(HEIGHT){return None}
+    // Existing landscape fallback combined with portrait rotation 4.
+    let x=rx*(i32::from(SIZE)-1)/(i32::from(WIDTH)-1);
+    let y=((i32::from(HEIGHT)-1-ry-i32::from(TOP))*(i32::from(SIZE)-1)/(i32::from(WIDTH)-1)).clamp(0,i32::from(SIZE)-1);
+    Some((x,y))
+}
+pub fn touch_sample(x:i32,y:i32,down:bool)->[u8;5]{
+    [u8::from(down),((x>>8)as u8&15)|if down {0x80}else{0x40},x as u8,(y>>8)as u8&15,y as u8]
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn square_fits_exactly_and_preserves_edges(){
+        let mut src=Framebuffer::default();
+        src.pixels.fill(Rgb565::RED); src.pixels[usize::from(SIZE).pow(2)-1]=Rgb565::BLUE;
+        let mut out=Portrait::default();out.compose(&src,&DisplayState{view:View::Clock,..Default::default()},None,false,0);
+        assert_eq!(out.pixels.len(),172*320);
+        assert_eq!(out.pixels[74*172],Rgb565::RED);
+        assert_eq!(out.pixels[(74+171)*172+171],Rgb565::BLUE);
+    }
+    fn demo_fixture() -> (DisplayState, MapTexture) {
+        use crate::navigation::{Navigation, MapPose, RouteShape};
+        use miniz_oxide::deflate::compress_to_vec_zlib;
+        let mut packed=vec![0x00;crate::map::SIZE*crate::map::SIZE/2];
+        // Synthetic texture for this host test, not a real street.
+        for y in 0..crate::map::SIZE {
+            for x in 0..crate::map::SIZE/2 {
+                if y%80<8 || x%40<4 {packed[y*crate::map::SIZE/2+x]=0x77;}
+            }
+        }
+        let map=MapTexture::decode(3,&compress_to_vec_zlib(&packed,6),&mut Default::default()).unwrap();
+        let nav=Navigation{
+            flags:GUIDANCE|SPEED|DEMO|LIMIT|crate::navigation::CAMERA, speed_tenths:470, speed_limit:50, sign_type:6, sign_meters:300, maneuver:Maneuver::Right, meters:350,
+            pose:Some(MapPose::new(3,(224.0,260.0),0.0)),
+            route:RouteShape::from_meters(&[(0.0,-20.0),(0.0,90.0),(70.0,90.0)]),
+            ..Default::default()
+        };
+        (DisplayState{connected:true,waydial:true,navigation:Some(nav),view:View::Map,..Default::default()},map)
+    }
+
+    fn preview(out:&Portrait,name:&str){
+        // Optional host preview of the actual rectangular RGB565 framebuffer.
+        if let Ok(dir)=std::env::var("WAYDIAL_PREVIEW"){
+            let mut ppm=format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
+            for p in &out.pixels {ppm.extend([p.r()<<3,p.g()<<2,p.b()<<3]);}
+            std::fs::write(format!("{dir}/{name}.ppm"),ppm).unwrap();
+        }
+    }
+
+    #[test] fn clipped_discs_match_capsules() {
+        let mut a = Portrait::default();
+        let mut b = Portrait::default();
+        for c in [(37.0,247.0), (0.5,0.5), (170.0,316.0)] {
+            for opacity in [0.5,1.0] {
+                MapLayer{pixels:&mut a.pixels,width:172}.disc(c,34.0,WHITE,opacity);
+                MapLayer{pixels:&mut b.pixels,width:172}.capsule(c,c,34.0,34.0,WHITE,opacity);
+                assert_eq!(a.pixels,b.pixels);
+            }
+        }
+    }
+
+    #[test] fn lcd_rows_cache_and_invalidation() {
+        let mut src=Framebuffer::default();
+        let mut out=Portrait::default();
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,false),Some((0,319)));
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),None);
+        out.pixels[172*82+171]=WHITE;
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),Some((82,82)));
+        out.pixels[0]=BLACK;
+        *out.pixels.last_mut().unwrap()=BLACK;
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),Some((0,319)));
+        assert_eq!(dirty_rows(&mut src.pixels,&out.pixels,true),None);
+    }
+
+    #[test] fn far_bend_visible_on_portrait() {
+        let mut out=Portrait::default();
+        let nav=Navigation{route:crate::navigation::RouteShape::from_meters(
+            &[(0.0,0.0),(0.0,320.0),(-90.0,320.0)]),..Default::default()};
+        draw_portrait_map(&mut out.pixels[..230*172],172,nav,0.0,None);
+        assert!(out.pixels[6*172+65..6*172+72].contains(&color(0x229f)));
+    }
+
+    #[test] fn portrait_map_and_bike_have_independent_viewports(){
+        let (mut state,map)=demo_fixture();
+        let mut src=Framebuffer::default();
+        src.pixels.fill(Rgb565::RED);
+        let mut out=Portrait::default();
+        out.compose(&src,&state,Some(&map),false,0);
+        assert_eq!(out.pixels.len(),172*320);
+        // Real native map does not copy the sentinel square framebuffer.
+        assert_ne!(out.pixels[MAP_TOP*172+86],Rgb565::RED);
+        assert!(out.pixels[82*172..155*172].contains(&Rgb565::RED));
+        assert!(out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x229f)));
+        preview(&out,"lcd147-map");
+        state.view=View::Bike;
+        assert!(crate::scene::Frames::default().paint(state.vehicle,3,&mut src));
+        out.compose(&src,&state,Some(&map),true,0);
+        // The last scene scan line is copied without stretching either axis.
+        assert_eq!(out.pixels[(MAP_END-1)*172],src.pixels[239*240]);
+        preview(&out,"lcd147-bike");
+        state.view=View::Turn;
+        out.compose(&src,&state,Some(&map),false,0);
+        assert!(out.pixels[93*172..168*172].contains(&Rgb565::RED));
+        assert_eq!(out.pixels[280*172],BLACK);
+        preview(&out,"lcd147-turn");
+    }
+
+    #[test] fn short_demo_packet_has_a_course_but_real_packet_does_not() {
+        let mut out=Portrait::default();
+        let mut nav=Navigation{flags:GUIDANCE|DEMO,meters:100,maneuver:Maneuver::Left,..Default::default()};
+        draw_portrait_map(&mut out.pixels,172,nav,0.0,None);
+        assert!(out.pixels.contains(&color(0x229f)));
+        nav.flags=GUIDANCE;
+        draw_portrait_map(&mut out.pixels,172,nav,0.0,None);
+        assert!(!out.pixels.contains(&color(0x229f)));
+    }
+
+    #[test] fn absent_or_mismatched_map_never_fabricates_route(){
+        let (mut state,map)=demo_fixture();
+        let mut nav=state.navigation.unwrap();
+        nav.route=Default::default();
+        nav.pose=Some(crate::navigation::MapPose::new(9,(224.0,260.0),0.0));
+        state.navigation=Some(nav);
+        let mut out=Portrait::default();
+        out.compose(&Framebuffer::default(),&state,Some(&map),false,0);
+        assert!(!out.pixels[MAP_TOP*172..(MAP_END-20)*172].contains(&color(0x229f)));
+        let mismatched=out.pixels.clone();
+        out.compose(&Framebuffer::default(),&state,None,false,0);
+        assert_eq!(out.pixels,mismatched);
+        preview(&out,"lcd147-no-map");
+    }
+
+    #[test]
+    fn destination_scroll_follows_label_not_ble_refresh() {
+        let (mut state,_)=demo_fixture();
+        state.navigation=None;
+        let mut out=Portrait::default();
+        let src=Framebuffer::default();
+        let long="VKU · Đường Trần Đại Nghĩa · Đại học Việt Hàn";
+        state.destination=Some(std::sync::Arc::new((1,None,long.into())));
+        out.compose(&src,&state,None,false,7111);
+        let first=out.pixels[30*172..60*172].to_vec();
+        assert!(out.scrolling);
+        out.compose(&src,&state,None,false,7900);
+        assert_eq!(first,out.pixels[30*172..60*172]);
+        state.destination=Some(std::sync::Arc::new((2,None,long.into())));
+        out.compose(&src,&state,None,false,9111);
+        assert_ne!(first,out.pixels[30*172..60*172]);
+        for line in out.pixels[30*172..60*172].chunks_exact(172) {
+            assert!(line[..4].iter().chain(&line[168..]).all(|c|*c==BG));
+        }
+        state.destination=Some(std::sync::Arc::new((1,None,"VKU".into())));
+        out.compose(&src,&state,None,false,10111);
+        assert!(!out.scrolling);
+    }
+
+    #[test]
+    fn guide_info_scrolls_street_and_shows_eta_in_footer() {
+        let mut state = DisplayState {
+            connected: true,
+            view: View::Turn,
+            navigation: Some(Navigation {
+                flags: GUIDANCE | SPEED,
+                maneuver: Maneuver::Left,
+                meters: 120,
+                speed_tenths: 320,
+                ..Default::default()
+            }),
+            guide: Some(std::sync::Arc::new(crate::faces::GuideInfo {
+                source: 1,
+                detail_turn: 4,
+                street: "Đường Trần Đại Nghĩa hướng về Hòa Quý rất dài".into(),
+                eta: "12p · 4,8km".into(),
+            })),
+            ..Default::default()
+        };
+        let mut out = Portrait::default();
+        let src = Framebuffer::default();
+        out.compose(&src, &state, None, false, 1000);
+        assert!(out.scrolling);
+        let strip_start = out.pixels[52*172..72*172].to_vec();
+        // Refreshing guide timestamp keeps scroll position continuous.
+        out.compose(&src, &state, None, false, 3000);
+        assert_ne!(strip_start, out.pixels[52*172..72*172]);
+        // Footer renders ETA text instead of default "BLE · MOTOHUD".
+        let with_eta = out.pixels[302*172..].to_vec();
+        state.guide = None;
+        out.compose(&src, &state, None, false, 3000);
+        assert_ne!(with_eta, out.pixels[302*172..]);
+    }
+
+    #[test] fn destination_pin_without_gps_is_not_a_rider() {
+        let (mut state,map)=demo_fixture();
+        state.navigation=None;
+        state.destination=Some(std::sync::Arc::new((1,Some(map.id()),"Hà Nội".into())));
+        let mut out=Portrait::default();
+        out.compose(&Framebuffer::default(),&state,Some(&map),false,0);
+        assert_eq!(out.pixels[140*172+86],WHITE);
+        assert_eq!(out.pixels[66*172],color(map.preview_pixel(26,12)));
+        preview(&out,"lcd147-pin");
+    }
+
+    #[test]
+    fn long_street_scrolls_but_short_stays_put() {
+        let mut out = Portrait::default();
+        let src = Framebuffer::default();
+        let mut rendered = |street: &str, now: u64| {
+            let nav = Navigation {
+                flags: GUIDANCE | SPEED,
+                maneuver: Maneuver::Straight,
+                meters: 500,
+                speed_tenths: 470,
+                speed_limit: 50,
+                route: crate::navigation::RouteShape::from_meters(&[(0.0, -25.0), (0.0, 130.0)]),
+                ..Default::default()
+            };
+            let state = DisplayState {
+                connected: true,
+                waydial: true,
+                navigation: Some(nav),
+                waze: Some(std::sync::Arc::new(crate::hlp::Waze {
+                    next_street: street.into(),
+                    ..Default::default()
+                })),
+                view: View::Map,
+                ..Default::default()
+            };
+            out.compose(&src, &state, None, false, now);
+            out.pixels.clone()
+        };
+        let long = "Đại lộ Võ Nguyên Giáp kéo dài";
+        assert_ne!(rendered(long, 0), rendered(long, 1000), "a long street name should slide over time");
+        assert_eq!(rendered("Đường", 0), rendered("Đường", 1000), "a short street name stays put");
+    }
+
+    #[test] fn raw_touch_bounds_and_orientation(){
+        let mut r=[0u8;14];
+        assert!(axs_point(&r).is_none());
+        r[1]=1;r[3]=171;r[4]=1;r[5]=63;
+        assert_eq!(axs_point(&r),Some((239,0)));
+        r[2]=0x40;assert!(axs_point(&r).is_none());
+        r[2]=0x80;r[3]=86;r[4]=0;r[5]=159;
+        let (x,y)=axs_point(&r).unwrap();
+        assert!(crate::touch::center_tap(x,y,None,0));
+        let mut taps=crate::touch::Swipes::default();
+        taps.sample(0,touch_sample(x,y,true));
+        taps.sample(80,touch_sample(x,y,false));
+        assert_eq!(taps.tapped(80),Some((x,y)));
+        r[3]=172;assert!(axs_point(&r).is_none());
+        assert_eq!(touch_sample(23,45,false),[0,0x40,23,0,45]);
+    }
+}

@@ -1,20 +1,35 @@
-plugins { id("com.android.application") }
+plugins {
+    id("com.android.application")
+}
+
 android {
-    namespace = "vn.motohud.nativeapp"
+    namespace = "vn.waydial.app"
     compileSdk = 36
     defaultConfig {
-        applicationId = "vn.motohud.nativeapp"
+        applicationId = "vn.motohud.waydial"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 10
-        versionName = "3.3-steady"
+        targetSdk = 34
+        versionCode = 33
+        versionName = "0.17.0-motohud"
+    }
+
+    // Generated from the very same manifest as the lightweight SDK build.
+    sourceSets.getByName("main").manifest.srcFile(rootProject.file(".build/gradle/AndroidManifest.xml"))
+    buildFeatures {
+        aidl = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     buildTypes {
-        release { isMinifyEnabled = false }
+        debug {
+            isMinifyEnabled = false
+        }
     }
 }
-dependencies { implementation("org.maplibre.gl:android-sdk:11.11.0"); testImplementation("junit:junit:4.13.2") }
+
+dependencies {
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
+}

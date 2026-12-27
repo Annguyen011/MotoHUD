@@ -1,0 +1,47 @@
+> **LCD147:** Đây là tài liệu gốc WayDial; lệnh/chân màn tròn không phải cấu hình port. Xem [README của bản port](../README.md).
+
+# WayDial Android · 0.7.1
+
+App chỉ có một màn hình, dùng để cập nhật phần mềm cho đồng hồ WayDial. Chỉ đường, tốc độ và cảnh báo do [Waze Mod](https://wazemod.io.vn/tai-lieu/esp32) gửi thẳng tới đồng hồ. Đổi giao diện bằng cách vuốt trên màn tròn, hoặc trong Waze Mod → Cài đặt Mod → Thiết bị.
+
+## Dùng lần đầu
+
+1. Mở app và cấp quyền vị trí chính xác, Thiết bị ở gần và thông báo.
+2. Bấm **Tìm đồng hồ**, chọn đồng hồ rồi nhập mã 6 số hiện trên màn tròn.
+3. Bấm **Kết nối Waze Mod** để app đọc được hướng rẽ kế tiếp.
+
+4. Bấm **Cho phép chạy nền** để Android không giới hạn pin của WayDial. Trên một số máy, nên bật thêm quyền tự khởi chạy trong cài đặt máy; trình dọn app có thể tắt WayDial và đồng hồ sẽ mất bản đồ.
+
+Sau đó không cần thao tác gì thêm. Khởi động lại điện thoại thì mở app một lần.
+
+## Phần chạy ngầm
+
+Tìm điểm đến bằng Photon. Có thể chọn ưu tiên gần tôi để gửi tọa độ làm tròn hai chữ số thập phân. VKU có hai ghim tham chiếu tại Đà Nẵng.
+
+- Bản đồ điện thoại và HUD tải ô từ OpenFreeMap © OpenMapTiles © OpenStreetMap. Nhà cung cấp biết khu vực được tải. Mỗi nguồn giữ tối đa 48 ô tạm.
+- Bấm **Đi đến đây** để gửi GPS và đích cho OSRM và nhận tuyến ô tô. Waze Mod khi tương thích có thể cung cấp hướng rẽ riêng. Không còn suy đoán tuyến, biển báo hay tốc độ từ gói đường Hà Nội.
+
+Nếu Android tự khởi động lại dịch vụ, hệ thống không cho dùng GPS từ nền. Thông báo khi đó ghi "Bản đồ đồng hồ đang tạm dừng"; chạm vào để mở app.
+
+## Loại xe, mặt đồng hồ, thời tiết và nhạc
+
+- **Loại xe:** xe máy, ô tô hoặc taxi cho màn Xe 3D. Tài liệu Data API của Waze Mod không có trường loại xe nên phải chọn ở đây.
+- **Mặt đồng hồ:** chạm một mặt để đổi, hoặc chọn ảnh trong máy. App cắt ảnh còn 240 × 240 rồi gửi qua Bluetooth. Ảnh đang gửi dở sẽ được gửi lại khi đồng hồ kết nối.
+- **Thời tiết:** app hỏi [Open-Meteo](https://open-meteo.com) mỗi 30 phút khi đồng hồ đang kết nối. Vị trí được làm tròn một chữ số thập phân, khoảng 11 km. Tên nơi lấy từ danh sách có sẵn trong app.
+- **Nhạc:** cần quyền truy cập thông báo để Android cho biết bài đang phát. App không đọc thông báo. Nút lặp tua về đầu khi bài sắp hết, nên chỉ dùng được với app nhạc cho phép tua.
+
+## Cập nhật đồng hồ qua Bluetooth
+
+Đồng hồ cần được nạp một lần bằng USB. Với các bản sau, chép gói `.mnav` đã ký vào điện thoại, bấm **Cập nhật phần mềm đồng hồ** và chọn gói. Giữ app mở và đừng rút nguồn đến khi đồng hồ khởi động lại. Đồng hồ kiểm tra chữ ký và mã băm rồi mới chuyển sang bản mới.
+
+## Tạo APK
+
+Cần Android SDK Platform 34, Build Tools 34.0.0 và JDK 21. Dùng biến `ANDROID_SDK_ROOT` và `JAVA_HOME` nếu đường dẫn khác mặc định. Lần build đầu lấy D8 từ kho Maven chính thức của Google.
+
+```powershell
+.\android\build-apk.ps1
+```
+
+Trên macOS dùng `./android/build-apk.sh`. Tệp `android/WayDial-debug.apk` được ký để cài thử bằng khóa tại `android/.build/debug.keystore`. Dùng đúng khóa đã ký bản trên điện thoại để cài đè và giữ dữ liệu.
+
+ID ứng dụng là `vn.waydial.app`, khác bản tải trên trang WayDial, nên hai bản cài song song được. Đừng để cả hai cùng kết nối một đồng hồ.

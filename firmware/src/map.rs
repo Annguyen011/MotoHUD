@@ -1,0 +1,240 @@
+//! A north-up square of the real map, sent by the phone, tilted and scrolled under the rider.
+use crate::navigation::MapPose;
+use crate::scene::inflate;
+use miniz_oxide::inflate::core::DecompressorOxide;
+
+pub const SIZE: usize = 448;
+pub const METERS_PER_PIXEL: f32 = 1.0;
+/// Largest compressed patch worth collecting; city patches are 8 to 20 KB.
+const MAX_BYTES: usize = 48 * 1024;
+const LEVELS: usize = 3;
+/// Land, green, water, building, alley, street, middle road, main road, road edge, building edge,
+/// built-up land, ground grid; the rest is unused and shown as land.
+const COLORS: [u16; 16] = {
+    const LAND: u16 = rgb(0x14, 0x22, 0x30);
+    let mut colors = [LAND; 16];
+    colors[1] = rgb(0x1e, 0x4a, 0x36);
+    colors[2] = rgb(0x10, 0x44, 0x70);
+    colors[3] = rgb(0x28, 0x3c, 0x50);
+    colors[4] = rgb(0x5c, 0x6b, 0x7e);
+    colors[5] = rgb(0x94, 0xa4, 0xb6);
+    colors[6] = rgb(0xc8, 0xd4, 0xe2);
+    colors[7] = rgb(0xff, 0xc4, 0x66);
+    colors[8] = rgb(0x0a, 0x12, 0x1a);
+    colors[9] = rgb(0x4a, 0x62, 0x7a);
+    colors[10] = rgb(0x1a, 0x2a, 0x3a);
+    colors[11] = rgb(0x2a, 0x3e, 0x52);
+    colors
+};
+
+const fn rgb(r: u16, g: u16, b: u16) -> u16 {
+    (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+}
+
+/// Collects the chunks of one patch: id, chunk index, chunk count, then zlib bytes.
+#[derive(Default)]
+pub struct Assembler {
+    id: u8,
+    count: u8,
+    next: u8,
+    bytes: Vec<u8>,
+}
+
+impl Assembler {
+    /// Takes the next chunk; returns the patch id and its bytes after the last one.
+    pub fn push(&mut self, chunk: &[u8]) -> Option<(u8, Vec<u8>)> {
+        let [id, index, count, data @ ..] = chunk else {
+            return None;
+        };
+        if *index == 0 {
+            *self = Self {
+                id: *id,
+                count: *count,
+                ..Self::default()
+            };
+        }
+        if *id != self.id
+            || *count != self.count
+            || *index != self.next
+            || *index >= *count
+            || self.bytes.len() + data.len() > MAX_BYTES
+        {
+            *self = Self::default();
+            return None;
+        }
+        self.bytes.extend_from_slice(data);
+        self.next += 1;
+        (self.next == self.count).then(|| (self.id, std::mem::take(self).bytes))
+    }
+}
+
+/// A patch as colours, with halved copies so that distant ground does not shimmer.
+pub struct MapTexture {
+    id: u8,
+    levels: [Vec<u16>; LEVELS],
+}
+
+/// Spreads RGB565 so the three channels can be weighted in one multiplication.
+fn spread(color: u16) -> u32 {
+    let color = u32::from(color);
+    (color | color << 16) & 0x07e0_f81f
+}
+
+fn pack(color: u32) -> u16 {
+    let color = color & 0x07e0_f81f;
+    (color | color >> 16) as u16
+}
+
+impl MapTexture {
+    pub fn decode(id: u8, data: &[u8], decoder: &mut DecompressorOxide) -> Option<Self> {
+        let mut packed = vec![0; SIZE * SIZE / 2];
+        if !inflate(decoder, data, &mut packed) {
+            return None;
+        }
+        let mut full = Vec::with_capacity(SIZE * SIZE);
+        for byte in packed {
+            full.push(COLORS[usize::from(byte >> 4)]);
+            full.push(COLORS[usize::from(byte & 15)]);
+        }
+        let half = Self::halve(&full, SIZE);
+        let quarter = Self::halve(&half, SIZE / 2);
+        Some(Self {
+            id,
+            levels: [full, half, quarter],
+        })
+    }
+
+    fn halve(source: &[u16], size: usize) -> Vec<u16> {
+        let mut result = Vec::with_capacity(source.len() / 4);
+        for rows in source.chunks_exact(size * 2) {
+            let (top, bottom) = rows.split_at(size);
+            for (a, b) in top.chunks_exact(2).zip(bottom.chunks_exact(2)) {
+                let sum = spread(a[0]) + spread(a[1]) + spread(b[0]) + spread(b[1]);
+                result.push(pack(sum >> 2));
+            }
+        }
+        result
+    }
+
+    pub(crate) fn preview_pixel(&self,x:usize,y:usize) -> u16 {
+        self.levels[1][y*(SIZE/2)+x]
+    }
+
+    pub fn id(&self) -> u8 {
+        self.id
+    }
+
+    /// One screen row. `forward` is metres ahead of the rider, `step` metres between pixels, and
+    /// `depth_step` the metres of ground to the next row, which picks the level of detail.
+    /// `alpha` (0..=32) fades the map into `far`. Pixels outside the patch are left alone.
+    pub(crate) fn row(
+        &self,
+        pose: MapPose,
+        (sin, cos): (f32, f32),
+        forward: f32,
+        step: f32,
+        depth_step: f32,
+        alpha: u32,
+        far: u16,
+        out: &mut [u16],
+    ) {
+        let footprint = (step * depth_step).sqrt() / METERS_PER_PIXEL;
+        let level = if footprint < 2.2 {
+            0
+        } else if footprint < 4.2 {
+            1
+        } else {
+            2
+        };
+        let size = (SIZE >> level) as i32;
+        let texels = &self.levels[level];
+        let scale = 65536.0 / (1 << level) as f32;
+        let (x, y) = pose.position();
+        let left = -(out.len() as f32) / 2.0 + 0.5;
+        let across = step / METERS_PER_PIXEL;
+        let ahead = forward / METERS_PER_PIXEL;
+        // Texel centres sit at .5, hence the half-pixel shift.
+        let mut u = ((x + ahead * sin + left * across * cos) * scale) as i32 - 0x8000;
+        let mut v = ((y - ahead * cos + left * across * sin) * scale) as i32 - 0x8000;
+        let (du, dv) = ((across * cos * scale) as i32, (across * sin * scale) as i32);
+        let far = spread(far) * (32 - alpha);
+        for pixel in out {
+            let (tx, ty) = (u >> 16, v >> 16);
+            if tx >= 0 && ty >= 0 && tx < size - 1 && ty < size - 1 {
+                let at = (ty * size + tx) as usize;
+                let (a, b) = (texels[at], texels[at + 1]);
+                let (c, d) = (texels[at + size as usize], texels[at + size as usize + 1]);
+                let color = if a == b && a == c && a == d {
+                    spread(a)
+                } else {
+                    let (fx, fy) = ((u as u32 >> 11) & 31, (v as u32 >> 11) & 31);
+                    let mix = |p: u32, q: u32, t: u32| ((p * (32 - t) + q * t) >> 5) & 0x07e0_f81f;
+                    mix(
+                        mix(spread(a), spread(b), fx),
+                        mix(spread(c), spread(d), fx),
+                        fy,
+                    )
+                };
+                *pixel = pack((color * alpha + far) >> 5);
+            }
+            u += du;
+            v += dv;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use miniz_oxide::deflate::compress_to_vec_zlib;
+
+    #[test]
+    fn collects_chunks_in_order_only() {
+        let mut parts = Assembler::default();
+        assert!(parts.push(&[9, 0, 2, 1, 2]).is_none());
+        assert_eq!(parts.push(&[9, 1, 2, 3]), Some((9, vec![1, 2, 3])));
+        // A lost chunk or a mixed-in id drops the patch, and a new first chunk starts over.
+        parts.push(&[9, 0, 3, 1]);
+        assert!(parts.push(&[9, 2, 3, 1]).is_none());
+        assert!(parts.push(&[9, 1, 3, 1]).is_none());
+        parts.push(&[4, 0, 2, 1]);
+        assert!(parts.push(&[5, 1, 2, 1]).is_none());
+        assert_eq!(parts.push(&[4, 0, 1, 7]), Some((4, vec![7])));
+        assert!(parts.push(&[]).is_none());
+        assert!(parts.push(&[1, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn turns_the_patch_so_the_heading_points_up() {
+        // Water in the north half, a main road in the south half.
+        let mut packed = vec![0x22; SIZE * SIZE / 4];
+        packed.resize(SIZE * SIZE / 2, 0x77);
+        let mut decoder = DecompressorOxide::new();
+        let map = MapTexture::decode(1, &compress_to_vec_zlib(&packed, 6), &mut decoder).unwrap();
+        let sample = |degrees: f32, forward: f32| {
+            let pose = MapPose::new(1, (224.0, 224.0), degrees.to_radians());
+            let mut out = [0u16; 41];
+            map.row(pose, pose.heading().sin_cos(), forward, 1.0, 1.0, 32, 0, &mut out);
+            (out[0], out[40])
+        };
+        assert_eq!(sample(0.0, 30.0), (COLORS[2], COLORS[2]));
+        assert_eq!(sample(180.0, 30.0), (COLORS[7], COLORS[7]));
+        // Heading east: north is on the left.
+        assert_eq!(sample(90.0, 30.0), (COLORS[2], COLORS[7]));
+        // Outside the patch nothing is drawn.
+        assert_eq!(sample(0.0, 400.0), (0, 0));
+    }
+
+    #[test]
+    fn rejects_broken_patches() {
+        let mut decoder = DecompressorOxide::new();
+        assert!(MapTexture::decode(1, b"nonsense", &mut decoder).is_none());
+        assert!(MapTexture::decode(1, &compress_to_vec_zlib(&[0; 100], 6), &mut decoder).is_none());
+        assert!(MapTexture::decode(
+            1,
+            &compress_to_vec_zlib(&vec![0; SIZE * SIZE], 6),
+            &mut decoder
+        )
+        .is_none());
+    }
+}
