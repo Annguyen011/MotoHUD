@@ -47,6 +47,11 @@ public final class DriveRouteTest {
         check(PlaceSearch.durationLabel(125).equals("2 phút") && PlaceSearch.durationLabel(4500).equals("1 g 15 ph"));
         NavEngine.Fix weak=new NavEngine.Fix(0,0,42,0,0,0,10);
         NavEngine.Fix good=new NavEngine.Fix(0,0,12,0,0,0,11);
+        NavEngine.Fix indoor=new NavEngine.Fix(0,0,100,0,0,0,1511);
+        check(indoor.previewable(1600) && !indoor.guidance(1600));
+        check(good.preferOver(indoor,1600) && !indoor.previewable(7000));
+        check(!good.preferOver(new NavEngine.Fix(0,0,100,0,0,0,3000),3100));
+        check(!new NavEngine.Fix(0,0,151,0,0,0,10).previewable(10));
         check(good.preferOver(weak,11) && !weak.guidance(11));
         check(!good.guidance(5012) && !weak.preferOver(good,11));
         check(!new NavEngine.Fix(0,0,90,0,0,0,12).preferOver(good,12));
@@ -62,6 +67,8 @@ public final class DriveRouteTest {
         check(DriveRoute.address(start,end,true).startsWith("https://routing.openstreetmap.de/routed-car/route/v1/driving/"));
         String bearingUrl=DriveRoute.address(start,end,false,90.4,true);
         check(bearingUrl.contains("alternatives=true") && bearingUrl.contains("bearings=90,60;"));
+        check(DriveRoute.address(start,end,true,-1,false).endsWith("bearings=359,60;"));
+        check(!DriveRoute.address(start,end,false).contains("bearings="));
         check(DriveRoute.maneuver("continue","slight left")==0);
         check(DriveRoute.maneuver("turn","slight left")==1);
         check(DriveRoute.instruction("roundabout","right",2,"Nguyễn Trãi").contains("Lối ra 2"));

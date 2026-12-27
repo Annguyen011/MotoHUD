@@ -162,7 +162,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         panel.setBackground(shape(CARD,24));
         LinearLayout heading=new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.addView(text(weatherSearch?"Chọn khu vực":"Tìm điểm đến",22,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(text(weatherSearch?"Chọn khu vực":originSearch?"Chọn điểm đi":"Tìm điểm đến",22,INK,true),new LinearLayout.LayoutParams(0,-2,1));
         Button erase=button("Xóa gần đây",false,null);
         erase.setTextSize(13);heading.addView(erase);
         panel.addView(heading);
@@ -403,7 +403,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             return;
         }
         rows.removeAllViews();
-        String suffix = weatherSearch ? " · Chạm để xem dự báo" : " · Chạm để ghim & xem đường";
+        String suffix = weatherSearch ? " · Chạm để xem dự báo" : originSearch ? " · Chọn làm điểm đi" : " · Chạm để ghim & xem đường";
         String via = result.source.isEmpty() ? "" : " (" + result.source + ")";
         status.setText(result.items.size() + " kết quả" + via + suffix);
         if (origin != null && result.items.size() > 1) {
@@ -445,8 +445,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private TextView forecast, nowPlaying, playerHint, weatherLink;
     private Button permissionMusic, musicHud, weatherHud;
     private final Button[] playerKeys=new Button[5];
-    private boolean weatherSearch;
+    private boolean weatherSearch, originSearch;
+    private Button originButton;
+    private LinearLayout searchRow;
     private void picked(DriveApi.Destination target){
+        if(originSearch){
+            if(service!=null)service.previewFrom(target);
+            return;
+        }
         if(!weatherSearch){choosePin(target);return;}
         if(service!=null)service.weatherFor(target);
     }
@@ -494,7 +500,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
         home=column();
         home.setPadding(dp(12),0,dp(12),dp(8));
-        searchButton=button("Bạn muốn đến đâu?",false,v->{weatherSearch=false;searchDialog();});
+        searchButton=button("Bạn muốn đến đâu?",false,v->{weatherSearch=false;originSearch=false;searchDialog();});
         searchButton.setBackground(shape(CARD,26));
         searchButton.setElevation(dp(3));
         searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
@@ -502,7 +508,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0);
         searchButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
         searchButton.setCompoundDrawablePadding(dp(12));
-        home.addView(searchButton,new LinearLayout.LayoutParams(-1,dp(48)));
+        searchRow=new LinearLayout(this);
+        searchButton.setSingleLine();
+        searchRow.addView(searchButton,new LinearLayout.LayoutParams(0,dp(48),1));
+        originButton=button("Chọn điểm đi",false,v->{
+            if(service==null || !service.inspecting)return;
+            weatherSearch=false;
+            service.pauseForOriginSearch();
+            originSearch=true;
+            searchDialog();
+        });
+        originButton.setTextSize(14);
+        originButton.setSingleLine();
+        searchRow.addView(originButton,new LinearLayout.LayoutParams(-2,dp(48)));
+        show(originButton,false);
+        home.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout mapFrame=new FrameLayout(this);
         mapFrame.setBackground(shape(0xffedf2ef,22));
         mapFrame.setClipToOutline(true);
@@ -557,6 +577,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
         mapAction=add(navigation,button("",false,v->{}));
         LinearLayout actions=add(navigation,new LinearLayout(this));
         driveButton=button("Đi đến đây",true,v->{
+            if(service!=null && service.awaitingGps()){
+                startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                return;
+            }
             if(service==null || !service.canRetry()){startSelected();return;}
             final boolean next=!service.alternate;
             String host=next?"routing.openstreetmap.de":"router.project-osrm.org";
@@ -738,7 +762,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         weatherLink=add(forecastCard,text("",13,MUTED,false));
         LinearLayout area=add(forecastCard,new LinearLayout(this));
         area.addView(button("Vị trí GPS",false,v->{if(service!=null)service.weatherFor(null);}),new LinearLayout.LayoutParams(0,-2,1));
-        area.addView(button("Chọn nơi",false,v->{weatherSearch=true;searchDialog();}),new LinearLayout.LayoutParams(0,-2,1));
+        area.addView(button("Chọn nơi",false,v->{weatherSearch=true;originSearch=false;searchDialog();}),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout weatherActions=add(forecastCard,new LinearLayout(this));
         weatherActions.addView(button("Làm mới",false,v->{if(service!=null)service.refreshWeather();}),new LinearLayout.LayoutParams(0,-2,1));
         weatherHud=button("Lên HUD",true,v->utility(4));
@@ -847,8 +871,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private void startSelected(){
         if(service==null || service.destination==null)return;
-        if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()){
-            android.widget.Toast.makeText(this,"Cấp vị trí chính xác và quyền Thiết bị ở gần, sau đó bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
+        if(!has(Manifest.permission.ACCESS_FINE_LOCATION)){
+            android.widget.Toast.makeText(this,"Cấp quyền vị trí chính xác, sau đó bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
             return;
         }
@@ -905,7 +929,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         if (missing.length > 0 && !asked) {
             asked = true;
             requestPermissions(missing, PERMISSIONS);
-        } else if (service != null && hasBluetooth()) {
+        } else if (service != null && (hasBluetooth() || has(Manifest.permission.ACCESS_FINE_LOCATION))) {
             try { NavigationService.run(this); }
             catch (RuntimeException denied) { android.util.Log.w("WayDial", "Background start refused", denied); }
         }
@@ -952,12 +976,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean demo=service.demoActive();
         boolean selectedPlace=service.destination!=null;
         searchButton.setEnabled(!updating && !demo && (!selectedPlace || service.inspecting));
-        show(searchButton,!demo && (!selectedPlace || service.inspecting));
+        show(searchRow,!demo && (!selectedPlace || service.inspecting));
+        show(originButton,service.inspecting && !updating);
+        originButton.setText(service.manualStart==null?"Chọn điểm đi":"Đổi điểm đi");
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử lại tuyến":service.gpsExpired?"Thử lại":"Đi đến đây");
-        driveButton.setEnabled(!updating && !service.awaitingGps());
+        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Thử lại tuyến":service.gpsExpired?"Thử lại":"Đi đến đây");
+        driveButton.setEnabled(!updating);
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
             cancel.width=canStart?dp(78):0;cancel.weight=canStart?0:1;cancel.leftMargin=canStart?dp(8):0;
@@ -1096,13 +1122,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 if (!service.previewStatus.isEmpty()) note = service.previewStatus;
                 else note = ready?service.bluetooth.mapStatus():"Xem trước trên điện thoại · Chưa kết nối HUD";
                 if(!snapWarn.isEmpty()) note += "\n" + snapWarn;
-                if(!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth())note="Cần quyền vị trí và thiết bị ở gần";
+                if(service.manualStart!=null)note="Từ "+service.manualStart.title()+" · Chỉ xem trước. Khi đi dùng GPS.\n"+note;
+                else if(!has(Manifest.permission.ACCESS_FINE_LOCATION))note="Cấp vị trí chính xác hoặc chọn điểm đi";
             }
             if(service.drive!=null && service.previewGuidance() && !service.drive.arrived){
                 String eta=service.remainingSec>0?" · "+PlaceSearch.durationLabel(service.remainingSec):"";
                 note="Còn "+PlaceSearch.distanceLabel(service.drive.road.meters-service.drive.along)+eta+" · "+note;
                 if(!service.nextHint.isEmpty()) note += "\n" + service.nextHint;
             }
+            if(service.awaitingGps() && service.manualStart!=null)note="Xem trước từ "+service.manualStart.title()+" · "+note;
             final DriveApi.Destination end=service.destination;
             boolean fallback=service.offerMaps();
             if(service.previewGuidance() && ready)note+="\n"+service.bluetooth.mapStatus();
@@ -1113,8 +1141,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     android.widget.Toast.makeText(this,"Không tìm thấy ứng dụng bản đồ hoặc trình duyệt",android.widget.Toast.LENGTH_LONG).show();
                 }
             });
-        } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION) || !hasBluetooth()) {
-            map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác và Thiết bị ở gần để vẽ bản đồ quanh xe.",
+        } else if (!has(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            map("Bản đồ chưa chạy", WAIT, "Cần quyền vị trí chính xác để vẽ bản đồ quanh xe.",
                 "Mở cài đặt quyền", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", getPackageName(), null))));
         } else if (!service.running()) {

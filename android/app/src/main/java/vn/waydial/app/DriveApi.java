@@ -345,7 +345,7 @@ final class DriveApi {
         IOException lastError = null;
         for (boolean alt : order) {
             if (token != null && token.isCancelled()) throw new CancelledException();
-            boolean useBearing = Double.isFinite(bearingDeg);
+            boolean useBearing = alt == preferAlternate && Double.isFinite(bearingDeg);
             try {
                 return fetchRoutes(from, to, alt, useBearing ? bearingDeg : Double.NaN, token);
             } catch (CancelledException cancelled) {
@@ -376,7 +376,7 @@ final class DriveApi {
                                                      double bearingDeg, CancelToken token) throws IOException {
         String label = alternate ? "OSM DE" : "OSRM";
         String body = readBody(DriveRoute.address(from, to, alternate, bearingDeg, true),
-            4500, 6500, MAX_ROUTE_BYTES, true, token);
+            2800, 4500, MAX_ROUTE_BYTES, true, token);
         JSONObject json;
         try {
             json = new JSONObject(body);
@@ -384,6 +384,10 @@ final class DriveApi {
             throw new RouteError("Phản hồi không phải dữ liệu tuyến", false, true);
         }
         String code = json.optString("code");
+        if (Double.isFinite(bearingDeg) && ("InvalidOptions".equals(code) || "InvalidValue".equals(code)
+            || "InvalidQuery".equals(code) || "NoRoute".equals(code))) {
+            throw new RouteError("Thử lại không giới hạn hướng đi", true, true);
+        }
         if ("NoSegment".equals(code)) {
             throw new RouteError("Không khớp đường ô tô · Ghim lại gần đường", true, true);
         }

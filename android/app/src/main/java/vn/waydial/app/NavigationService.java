@@ -137,12 +137,12 @@ public final class NavigationService extends Service implements LocationListener
 
     private NavEngine.Point previewOrigin(boolean[] estimatedOut) {
         long now = SystemClock.elapsedRealtime();
-        if (fix != null && fix.fresh(now) && fix.accuracy <= 45) {
+        if (fix != null && fix.previewable(now)) {
             estimatedOut[0] = fix.accuracy > 35;
             return fix;
         }
         Location last = lastPlace();
-        if (last != null && SystemClock.elapsedRealtimeNanos() - last.getElapsedRealtimeNanos() < 600_000_000_000L) {
+        if (last != null && last.hasAccuracy() && last.getAccuracy()>0 && last.getAccuracy()<=150 && SystemClock.elapsedRealtimeNanos() - last.getElapsedRealtimeNanos() < 600_000_000_000L) {
             estimatedOut[0] = true;
             return new NavEngine.Point(last.getLatitude(), last.getLongitude());
         }
@@ -205,12 +205,26 @@ public final class NavigationService extends Service implements LocationListener
         previewLoading = false;
     }
 
+    private boolean needsPreview;
+    DriveApi.Destination manualStart;
+    void previewFrom(DriveApi.Destination start) {
+        if (!inspecting || destination == null) return;
+        endGpsWait();
+        gpsExpired=false;
+        manualStart=start;
+        prefetchPreview(destination);
+        changed();
+    }
+
     private void prefetchPreview(final DriveApi.Destination target) {
         cancelPreviewRequest();
         boolean[] est = new boolean[1];
-        final NavEngine.Point start = previewOrigin(est);
+        final NavEngine.Point start = manualStart != null ? manualStart : previewOrigin(est);
+        needsPreview = start == null;
+        routeOptions.clear();
+        selectedRouteIndex = 0;
         if (start == null) {
-            previewStatus = "Chờ vị trí để ước tính đường đi";
+            previewStatus = "Chọn điểm đi để xem tuyến khi chưa có GPS";
             previewEstimated = false;
             return;
         }
@@ -221,8 +235,6 @@ public final class NavigationService extends Service implements LocationListener
         previewLoading = true;
         previewEstimated = est[0];
         previewStatus = "Đang tìm đường nhanh nhất…";
-        routeOptions.clear();
-        selectedRouteIndex = 0;
 
         final String cacheKey = routeCacheKey(start, target, Double.NaN, backup);
         CachedRoute cached = routeCache.get(cacheKey);
@@ -237,6 +249,12 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
 
+        main.postDelayed(() -> {
+            if(token!=previewGen || !previewLoading || previewRouteToken!=cancel) return;
+            cancelPreviewRequest();
+            previewStatus="Tìm tuyến quá 16 giây · Thử lại";
+            changed();
+        },16000);
         previewRouter.submit(() -> {
             java.util.ArrayList<DriveRoute> found = null;
             String err = null;
@@ -278,8 +296,8 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null; destinationMap=null;
-        cancelRequest();gpsExpired=false;alternate=false;
-        arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false;
+        cancelRequest();gpsExpired=false;alternate=false;manualStart=null;needsPreview=false;
+        arrivedSince=-1; endGpsWait(); inspecting=false; navigating=false; routing=false;
         drive=null; lastKnownRoute=null; destination=null;
         routeOptions.clear(); selectedRouteIndex=0;
         routeStatus=""; previewStatus=""; previewInstruction=""; nextHint=""; remainingSec=0; previewEstimated=false;
@@ -299,20 +317,60 @@ public final class NavigationService extends Service implements LocationListener
         if(currentRoute!=null)currentRoute.cancel(true);
         currentRoute=null;deadline=null;recoverOnline=false;
     }
+    private int visibleSat=-1, usedSat;
+    private boolean trackingSat;
+    private final android.location.GnssStatus.Callback satellites = new android.location.GnssStatus.Callback() {
+        @Override public void onSatelliteStatusChanged(android.location.GnssStatus status) {
+            if (!trackingSat) return;
+            visibleSat=status.getSatelliteCount();
+            usedSat=0;
+            for (int i=0; i<visibleSat; i++) if (status.usedInFix(i)) usedSat++;
+        }
+    };
+
+    private void endGpsWait() {
+        waitingForFix=false;
+        if (trackingSat) {
+            trackingSat=false;
+            try { locator.unregisterGnssStatusCallback(satellites); }
+            catch (RuntimeException ignored) { /* Device may have revoked location. */ }
+        }
+    }
+
+    void pauseForOriginSearch() {
+        if (!waitingForFix) return;
+        endGpsWait();
+        routeStatus="Chọn điểm đi để xem trước";
+        follow();
+        changed();
+    }
+
     private String accuracyText(){
-        return fix==null?"Chưa có vị trí":"Sai số ±"+Math.round(fix.accuracy)+" m";
+        String accuracy=fix==null?"Chưa có vị trí":"Sai số ±"+Math.round(fix.accuracy)+" m";
+        return visibleSat<0 ? accuracy : accuracy+" · Dùng "+usedSat+"/"+visibleSat+" vệ tinh";
     }
     void startDrive() {
         if(destination==null || routing) return;
         gpsExpired=false;
         if(!hasFix() || fix.accuracy>35) {
+            if (listening && fix==null) {
+                locator.removeUpdates(this);
+                listening=false;
+            }
             waitingForFix=true;waitingSince=SystemClock.elapsedRealtime();
+            visibleSat=-1;
+            try { trackingSat=locator.registerGnssStatusCallback(satellites, main); }
+            catch (RuntimeException unavailable) { trackingSat=false; }
             if(running && !locating)foreground(true);
             follow();
             routeStatus="Đang chờ GPS ≤ 35 m · Sẽ tự bắt đầu";
             changed();return;
         }
-        waitingForFix=false;
+        if (manualStart != null || previewEstimated) {
+            manualStart=null;
+            routeOptions.clear();
+        }
+        endGpsWait();
         navigating=true; inspecting=false; waze.sync(false);
         if(destinationSource!=null) {
             destinationSource.close();
@@ -593,22 +651,29 @@ public final class NavigationService extends Service implements LocationListener
             return START_NOT_STICKY;
         }
         running = true;
-        bluetooth.setActive(true);
-        bluetooth.retry();
+        bluetooth.setActive(canUseBle());
+        if(canUseBle()) bluetooth.retry();
         follow();
         changed();
         return START_STICKY;
     }
 
+    private boolean canUseBle() {
+        return Build.VERSION.SDK_INT < 31 || (granted(Manifest.permission.BLUETOOTH_SCAN)
+            && granted(Manifest.permission.BLUETOOTH_CONNECT));
+    }
+
     private boolean foreground(boolean location) {
+        if (!location && !canUseBle()) return false;
         locating = location;
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE, notification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                (canUseBle() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0)
                     | (location ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0));
             else startForeground(NOTICE, notification());
             return true;
         } catch (RuntimeException denied) {
+            locating=false;
             Log.w("WayDial", "Background start refused, location=" + location, denied);
             return false;
         }
@@ -655,7 +720,7 @@ public final class NavigationService extends Service implements LocationListener
             for(String provider:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER,"fused"}){
                 try {
                     if(!locator.getAllProviders().contains(provider))continue;
-                    locator.requestLocationUpdates(provider,1000,0,this);
+                    locator.requestLocationUpdates(provider,500L,0f,this,Looper.getMainLooper());
                     listening=true;
                     Location last=locator.getLastKnownLocation(provider);
                     if(last!=null)onLocationChanged(last);
@@ -705,11 +770,18 @@ public final class NavigationService extends Service implements LocationListener
         long now = SystemClock.elapsedRealtime();
         if(!next.preferOver(fix,now))return;
         fix = next;
+        if (inspecting && destination!=null && manualStart==null && needsPreview && next.previewable(now)
+                && !(waitingForFix && next.guidance(now))) {
+            prefetchPreview(destination);
+            changed();
+        }
         if(navigating || waitingForFix){main.removeCallbacks(tick);main.post(tick);}
     }
 
     @Override public void onProviderDisabled(String provider) {}
-    @Override public void onProviderEnabled(String provider) {}
+    @Override public void onProviderEnabled(String provider) {
+        if(running && !listening) follow();
+    }
     @Override public void onStatusChanged(String provider, int value, Bundle extras) {}
 
     private void heartbeat() {
@@ -732,18 +804,20 @@ public final class NavigationService extends Service implements LocationListener
         }
         if (fix != null && !fix.fresh(now)) lostFix();
         if(waitingForFix && !running && now-waitingSince>=5000){
-            waitingForFix=false;gpsExpired=true;
+            endGpsWait();gpsExpired=true;
             routeStatus="Dịch vụ vị trí chưa chạy · Mở lại ứng dụng";
             changed();return;
         }
         if(waitingForFix && destination!=null && !routing){
             if(fix!=null && fix.guidance(now)){startDrive();return;}
             long elapsed=(now-waitingSince)/1000;
-            if(elapsed>=30){
-                waitingForFix=false;gpsExpired=true;
-                routeStatus=accuracyText()+" · Ra chỗ thoáng rồi thử lại";
+            if(elapsed>=60 || (elapsed>=4 && !listening)){
+                endGpsWait();gpsExpired=true;
+                if (!previewActive && !navigating && !bluetooth.isReady()) follow();
+                routeStatus=(!listening?"Chưa nhận được dịch vụ vị trí":accuracyText())+" · Kiểm tra GPS hoặc chọn điểm đi";
 
-            }else routeStatus=accuracyText()+" · Cần ≤35 m · "+(30-elapsed)+" s";
+            }else routeStatus=accuracyText()+" · Cần ≤35 m · "+(60-elapsed)+" s"
+                +(elapsed>=6?" · Ra chỗ thoáng hoặc chọn điểm đi":"");
         }
         if(recoverOnline && canRetry() && !waitingForFix && destination!=null && extras.network()>=2 &&
            fix!=null && fix.guidance(now)){recoverOnline=false;requestRoute();}
@@ -823,6 +897,7 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     @Override public void onDestroy() {
+        endGpsWait();
         running = false;
         previewActive = false;
         demo = null;

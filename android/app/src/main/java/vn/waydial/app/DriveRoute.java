@@ -86,9 +86,8 @@ final class DriveRoute {
         if (alternatives) url.append("&alternatives=true");
         if (Double.isFinite(bearingDeg)) {
             int deg = (int) Math.round(((bearingDeg % 360.0) + 360.0) % 360.0) % 360;
-            // OSRM wants bearings=<lon>,<lat>,<angle>,<radius>; a bare angle,60 is rejected.
-            url.append("&bearings=").append(from.lon).append(',').append(from.lat)
-                .append(',').append(deg).append(",60;");
+            // One angle,tolerance per waypoint. Leave the destination unconstrained.
+            url.append("&bearings=").append(deg).append(",60;");
         }
         return url.toString();
     }

@@ -32,11 +32,13 @@ final class NavEngine {
         }
 
         boolean fresh(long now) { return now >= time && now - time <= MAX_FIX_AGE; }
+        boolean previewable(long now) { return fresh(now) && accuracy > 0 && accuracy <= 150; }
         boolean guidance(long now) {return fresh(now) && accuracy>0 && accuracy<=35;}
         boolean preferOver(Fix old,long now){
             if(!fresh(now) || !(accuracy>0))return false;
             if(old==null || !old.fresh(now))return true;
-            if(time<old.time)return false;
+            // Network samples can arrive ahead of a slightly older, more precise satellite fix.
+            if(time<old.time)return time+2000>=old.time && guidance(now) && !old.guidance(now);
             if(guidance(now)!=old.guidance(now))return guidance(now);
             if(time==old.time)return accuracy<old.accuracy;
             return now-old.time>=2200 || accuracy<=Math.max(12,old.accuracy*1.8);

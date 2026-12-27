@@ -1,3 +1,10 @@
+## MotoHUD Android 0.14.0 – GPS acquisition and route start
+
+- After selecting a destination, use **Chọn điểm đi** to search for a starting point and preview a driving route without GPS. Choosing this action pauses pending auto-start. **Đi đến đây** always uses the current phone position. A manually chosen point never substitutes for a GPS sample on the HUD.
+- While waiting, show the reported accuracy, satellite count when available and location settings shortcut. Listen for GPS/network/fused fixes with a 500 ms minimum interval. A precise fix up to 2 s behind a coarse sample can win. A new sample within 150 m can trigger a missing preview, while actual guidance requires a fresh fix within 35 m. After 60 s, retry explicitly. Nearby device permission is only needed for HUD functions on Android 12+.
+- Corrected malformed OSRM bearing syntax. Retry without heading on rejected bearings and use a separate heading-free backup. Both route preview and active route requests have a 16 s UI deadline with 2.8/4.5 s connect/read limits per attempt. Preview and live routing send both endpoints to the public car routing services listed below.
+- On-device checks still needed on OPPO Android 9 and Android 13. Test selecting a destination indoors before the first fix, manual start, cancellation and outdoor acquisition. Confirm that no simulated turn is sent during GPS wait. No ESP firmware change.
+
 ## MotoHUD 0.13 / search & routing redesign
 
 - Search now runs locally first (persistent 12-item history in SharedPreferences, coordinate and Google Maps link parsing, exact VKU campus aliases), with debounced Photon live suggestions (420 ms, Photon only, cancellable HTTP connections). Location bias defaults on when a recent or GPS location is available (rounded to 0.01 deg) and can be toggled off. Queries like "Cà phê gần VKU" still search Photon biased around VKU instead of returning only the campus centroid.
