@@ -11,7 +11,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use waydial_firmware::{
-    faces::{button, Dial, Faces, Message, Parts, Picture, Song, Weather, PICTURE_LIMIT},
+    faces::{button, Dial, Faces, GuideInfo, Message, Parts, Picture, Song, Weather, PICTURE_LIMIT},
     hlp, light,
     map::{Assembler, MapTexture},
     navigation::{Navigation, Receiver, DEMO, FEATURE_MAP, FEATURE_ROAD_SIGNS, FEATURE_ROUTE_SHAPE, FEATURE_SIGN_DETAIL},
@@ -39,6 +39,7 @@ pub struct Link {
     /// Seconds on the rider's clock, and when the phone told them.
     clock: Option<(u32, u64)>,
     destination: Option<(Arc<(u8,Option<u8>,String)>,u64)>,
+    guide: Option<(Arc<GuideInfo>, u64)>,
     weather: Option<(Arc<Weather>, u64)>,
     song: Option<(Arc<Song>, u64)>,
     picture: Option<Arc<Picture>>,
@@ -199,6 +200,10 @@ impl Link {
             (Some(own), Some((waze, _, _))) => Some(own.with_waze(*waze)),
             (own, waze) => waze.map(|(packet, _, _)| *packet).or(own),
         };
+        let guide = self.guide.as_ref()
+            .filter(|(_, at)| !demo && hud.is_none() && now.saturating_sub(*at) < 15_000
+                && navigation.is_some_and(|n| n.has(waydial_firmware::navigation::GUIDANCE)))
+            .map(|(g, _)| Arc::clone(g));
         let pose = navigation.and_then(|nav| nav.pose);
         // Only what the view shows, so the others are not drawn again every second.
         let destination=self.destination.as_ref()
@@ -250,6 +255,7 @@ impl Link {
                 navigation,
                 own: waydial.filter(|own| hud.is_some() && !own.has(DEMO)),
                 waze: hud.map(|(_, waze, _)| Arc::clone(waze)),
+                guide,
                 passkey: self.passkey,
                 update: self.ota.update(),
                 view,
@@ -527,7 +533,11 @@ impl Swiper {
                     return;
                 }
                 View::Map | View::Bike | View::Turn => {
-                    let next=if visible==View::Turn { View::Map } else { View::Turn };
+                    let next = match visible {
+                        View::Map => View::Bike,
+                        View::Bike => View::Turn,
+                        _ => View::Map,
+                    };
                     if self.queue.try_send(HudInput::Swiped(next)).is_ok(){
                         state.quick_at=Some(now);
                         state.show(next);
@@ -621,6 +631,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         let usable = nav_frames > 0 && (state.secured || peer.bonded());
         state.peer = None;
         state.destination = None;
+        state.guide = None;
         state.hud = None;
         state.song = None;
         state.phone_battery=None;state.phone=None;state.panel_until=0;state.launcher_until=0;state.preview_until=0;
@@ -818,6 +829,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         match Message::decode(args.recv_data()) {
             Some(Message::Time(seconds)) => state.clock = Some((seconds, now)),
             Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
+            Some(Message::Guide(info)) => state.guide=info.map(|g|(Arc::new(g),now)),
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
             Some(Message::Battery(level)) => state.phone_battery=Some(level),
             Some(Message::ClearWeather) => state.weather=None,

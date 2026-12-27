@@ -34,12 +34,18 @@ import org.json.JSONObject;
 /** One page: the watch, its software update, and what the background map still needs. */
 public final class MainActivity extends Activity implements NavigationService.Listener {
     private static final int PERMISSIONS = 100, FIRMWARE = 103, PICTURE = 104;
-    private static final int PAGE = 0xfff4f7f5, CARD = 0xffffffff, INK = 0xff152f2d, MUTED = 0xff647a75,
+    private int PAGE = 0xfff4f7f5, CARD = 0xffffffff, INK = 0xff152f2d, MUTED = 0xff647a75,
         GOOD = 0xff168455, WAIT = 0xffa65b18;
-    private static final int SOFT = 0xffe5efeb;
+    private int SOFT = 0xffe5efeb;
+    private boolean darkMode;
     private static final int[] COLORS={0xff007578,0xff1954be,0xff7041a4,0xffa23d25};
     private int ACCENT=COLORS[0];
-    private Button driveButton;
+    private Button driveButton, awakeChip;
+    private LinearLayout readyStrip, recentStrip;
+    private android.widget.HorizontalScrollView recentStripScroll;
+    private String lastRecentKey = "";
+    private android.widget.Switch wakeSwitch;
+    private TextView badgeHud, badgeGps, badgeMap;
     private final Button[] colors=new Button[4];
 
     private boolean visible, maintenanceOpen;
@@ -347,7 +353,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 showLocal.run();
                 String q = s.toString().trim();
                 if (q.length() >= 2 && PlaceSearch.parseCoords(q) == null && !Campus.isSpecificCampusQuery(q)) {
-                    searchHandler.postDelayed(debounceRef[0], 420);
+                    searchHandler.postDelayed(debounceRef[0], 250);
                 }
             }
         });
@@ -479,7 +485,18 @@ public final class MainActivity extends Activity implements NavigationService.Li
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         asked = saved != null;
-        ACCENT=getSharedPreferences("appearance",MODE_PRIVATE).getInt("accent",COLORS[0]);
+        android.content.SharedPreferences appearancePrefs = getSharedPreferences("appearance", MODE_PRIVATE);
+        ACCENT = appearancePrefs.getInt("accent", COLORS[0]);
+        darkMode = appearancePrefs.getBoolean("dark", false);
+        if (darkMode) {
+            PAGE = 0xff0d1516;
+            CARD = 0xff162324;
+            INK = 0xffeef6f4;
+            MUTED = 0xff93aca8;
+            SOFT = 0xff223335;
+            GOOD = 0xff36c98e;
+            WAIT = 0xfff3b15c;
+        }
         LinearLayout root = column();
         root.setBackgroundColor(PAGE);
         root.setFitsSystemWindows(true);
@@ -523,8 +540,40 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchRow.addView(originButton,new LinearLayout.LayoutParams(-2,dp(48)));
         show(originButton,false);
         home.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
+        readyStrip = new LinearLayout(this);
+        readyStrip.setGravity(Gravity.CENTER_VERTICAL);
+        readyStrip.setPadding(dp(2), dp(6), dp(2), 0);
+        badgeHud = text("HUD · Chờ", 11, MUTED, true);
+        badgeGps = text("GPS · Chờ", 11, MUTED, true);
+        badgeMap = text("Bản đồ · Chờ", 11, MUTED, true);
+        for (TextView pill : new TextView[]{badgeHud, badgeGps, badgeMap}) {
+            pill.setBackground(shape(SOFT, 12));
+            pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+            pill.setSingleLine();
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.rightMargin = dp(6);
+            readyStrip.addView(pill, plp);
+        }
+        badgeHud.setOnClickListener(v -> showPage(false));
+        badgeMap.setOnClickListener(v -> {
+            if (service != null && service.bluetooth != null && service.bluetooth.basicMode()) {
+                service.bluetooth.setBasicMode(false);
+                android.widget.Toast.makeText(this, "Đã bật truyền bản đồ lên ESP32", android.widget.Toast.LENGTH_SHORT).show();
+                changed();
+            } else {
+                showPage(false);
+            }
+        });
+        home.addView(readyStrip, new LinearLayout.LayoutParams(-1, -2));
+        recentStripScroll = new android.widget.HorizontalScrollView(this);
+        recentStripScroll.setHorizontalScrollBarEnabled(false);
+        recentStrip = new LinearLayout(this);
+        recentStrip.setPadding(dp(2), dp(6), dp(2), 0);
+        recentStripScroll.addView(recentStrip);
+        show(recentStripScroll, false);
+        home.addView(recentStripScroll, new LinearLayout.LayoutParams(-1, -2));
         FrameLayout mapFrame=new FrameLayout(this);
-        mapFrame.setBackground(shape(0xffedf2ef,22));
+        mapFrame.setBackground(shape(darkMode ? 0xff162324 : 0xffedf2ef,22));
         mapFrame.setClipToOutline(true);
         preview=new MapPreview(this);
         preview.onPin=this::choosePin;
@@ -553,7 +602,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         badgePos.topMargin=badgePos.leftMargin=dp(12);
         mapFrame.addView(demoLabel,badgePos);show(demoLabel,false);
         TextView attribution=text("© OpenFreeMap · © OpenMapTiles · © OpenStreetMap",10,INK,false);
-        attribution.setBackgroundColor(0xeaffffff);
+        attribution.setBackgroundColor(darkMode ? 0xcc0d1516 : 0xeaffffff);
         attribution.setPadding(dp(6),dp(3),dp(6),dp(3));
         mapFrame.addView(attribution,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START));
         LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,0,1);
@@ -575,6 +624,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
         add(navigation,routeChoicesScroll);
         show(routeChoicesScroll,false);
         mapAction=add(navigation,button("",false,v->{}));
+        awakeChip=add(navigation,button("",false,v->{
+            stayAwake=!stayAwake;
+            getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("awake",stayAwake).apply();
+            if(wakeSwitch!=null)wakeSwitch.setChecked(stayAwake);
+            changed();
+        }));
+        awakeChip.setTextSize(13);
+        awakeChip.setSingleLine();
+        show(awakeChip,false);
         LinearLayout actions=add(navigation,new LinearLayout(this));
         driveButton=button("Đi đến đây",true,v->{
             if(service!=null && service.awaitingGps()){
@@ -616,16 +674,28 @@ public final class MainActivity extends Activity implements NavigationService.Li
         stayAwake=options.getBoolean("awake",false);
         LinearLayout trip=card(page);
         add(trip,text("Khi dẫn đường",19,INK,true));
-        android.widget.Switch wake=new android.widget.Switch(this);
-        wake.setText("Giữ sáng điện thoại");wake.setTextSize(16);wake.setTextColor(INK);
-        wake.setMinHeight(dp(48));wake.setChecked(stayAwake);
-        wake.setOnCheckedChangeListener((v,on)->{
+        wakeSwitch=new android.widget.Switch(this);
+        wakeSwitch.setText("Giữ sáng điện thoại");wakeSwitch.setTextSize(16);wakeSwitch.setTextColor(INK);
+        wakeSwitch.setMinHeight(dp(48));wakeSwitch.setChecked(stayAwake);
+        wakeSwitch.setOnCheckedChangeListener((v,on)->{
             stayAwake=on;
             options.edit().putBoolean("awake",on).apply();
             changed();
         });
-        add(trip,wake);
+        add(trip,wakeSwitch);
         add(trip,text("Chỉ giữ sáng khi MotoHUD đang mở và có tuyến thật.",13,MUTED,false));
+        android.widget.Switch nightSwitch = new android.widget.Switch(this);
+        nightSwitch.setText("Giao diện tối (đi đêm)");
+        nightSwitch.setTextSize(16);
+        nightSwitch.setTextColor(INK);
+        nightSwitch.setMinHeight(dp(48));
+        nightSwitch.setChecked(darkMode);
+        nightSwitch.setOnCheckedChangeListener((v, on) -> {
+            if (on == darkMode) return;
+            options.edit().putBoolean("dark", on).apply();
+            recreate();
+        });
+        add(trip, nightSwitch);
         LinearLayout style=card(page);
         add(style,text("Cá nhân hóa",21,INK,true));
         add(style,text("Màu nút và tuyến đường trên điện thoại",14,MUTED,false));
@@ -975,6 +1045,49 @@ public final class MainActivity extends Activity implements NavigationService.Li
         connectionButton.setTextColor(ready?GOOD:INK);
         boolean demo=service.demoActive();
         boolean selectedPlace=service.destination!=null;
+        boolean basicModeOn=service.bluetooth.basicMode();
+        boolean sendingMap=ready && service.sendsMap();
+        show(readyStrip,!demo && !selectedPlace && !expanded);
+        badgeHud.setText(ready?"● HUD đã nối":busy?"◐ Đang nối HUD":"○ Chưa nối HUD");
+        badgeHud.setTextColor(ready?GOOD:MUTED);
+        int acc = service.fixAccuracyMeters();
+        badgeGps.setText(service.hasFix()
+            ? (acc > 0 ? "● GPS tốt (±" + acc + "m)" : "● GPS sẵn sàng")
+            : service.hasCoarseFix()
+                ? "◐ Trong nhà (±" + acc + "m)"
+                : "○ Chờ GPS");
+        badgeGps.setTextColor(service.hasFix()?GOOD:WAIT);
+        badgeMap.setText(sendingMap?"● Bản đồ ESP32":(ready && basicModeOn)?"○ BLE cơ bản (tắt map)":ready?"○ Bản đồ: Chờ GPS":"○ Chờ bản đồ ESP32");
+        badgeMap.setTextColor(sendingMap?GOOD:(ready && basicModeOn)?WAIT:MUTED);
+        loadRecent();
+        boolean showRecent = !demo && !selectedPlace && !expanded && !recent.isEmpty();
+        show(recentStripScroll, showRecent);
+        if (showRecent) {
+            StringBuilder rk = new StringBuilder();
+            int count = Math.min(3, recent.size());
+            for (int i = 0; i < count; i++) rk.append('|').append(recent.get(i).label);
+            String nextKey = rk.toString();
+            if (!nextKey.equals(lastRecentKey)) {
+                lastRecentKey = nextKey;
+                recentStrip.removeAllViews();
+                for (int i = 0; i < count; i++) {
+                    DriveApi.Destination dest = recent.get(i);
+                    String shortLabel = dest.label.length() > 20 ? dest.label.substring(0, 19) + "…" : dest.label;
+                    Button chip = button("📍 " + shortLabel, false, v -> choosePin(dest));
+                    chip.setTextSize(12);
+                    chip.setSingleLine();
+                    chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(36));
+                    if (i > 0) clp.leftMargin = dp(6);
+                    recentStrip.addView(chip, clp);
+                }
+            }
+        }
+        boolean activeNav = !demo && service.navigating && service.drive != null;
+        show(awakeChip, activeNav);
+        if (activeNav) {
+            awakeChip.setText(stayAwake ? "☀ Màn hình: Luôn sáng (chạm để đổi)" : "🌙 Màn hình: Tự tắt (chạm để giữ sáng)");
+        }
         searchButton.setEnabled(!updating && !demo && (!selectedPlace || service.inspecting));
         show(searchRow,!demo && (!selectedPlace || service.inspecting));
         show(originButton,service.inspecting && !updating);
@@ -1003,7 +1116,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay đầu","Quay phải"};
         int turn=Math.max(0,Math.min(6,service.previewTurn()));
         navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+PlaceSearch.distanceLabel(service.previewMeters())):
-            service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
+            service.hasFix()?"Đang theo dõi GPS":
+            service.hasCoarseFix()?"Vị trí trong nhà (±"+acc+" m)":"Chờ GPS");
         preview.destination=service.destination;
         preview.upcoming=service.drive!=null && service.previewGuidance() && !service.drive.arrived
             && service.extras.unmeteredWifi()?service.drive.road.at(Math.min(service.drive.road.meters,service.drive.along+900)):null;
@@ -1060,7 +1174,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
             hudMapStatus.setText(service.bluetooth.mapStatus());
             for (Button choice : hudViews) choice.setEnabled(service.bluetooth.canChooseView());
-            wazeDetail.setText(Build.VERSION.SDK_INT<29?"Dẫn đường trực tiếp bằng OSRM. Waze Mod cần Android 10 trở lên.":service.waze.status());
+            wazeDetail.setText(Build.VERSION.SDK_INT<29?"Dẫn đường trực tiếp bằng MotoHUD. Waze Mod cần Android 10 trở lên.":service.waze.status());
             show(wazeConnect,Build.VERSION.SDK_INT>=29 && !service.navigating);
             wazeConnect.setText(service.waze.enabled() ? "Chọn / cấp quyền lại Waze Mod" : "Kết nối Waze Mod");
             show(wazeDisconnect, service.waze.enabled());
@@ -1151,12 +1265,18 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 "Mở cài đặt quyền", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", getPackageName(), null))));
         } else if (!service.running()) {
-            map("Bản đồ đang tắt", WAIT, "Đồng hồ vẫn nhận chỉ đường từ Waze Mod, chỉ thiếu bản đồ.",
+            map("Bản đồ đang tắt", WAIT, "Bật lại dịch vụ chạy nền để MotoHUD tìm đường và gửi bản đồ lên ESP32.",
                 "Bật lại", v -> begin());
-        } else if (!service.waze.enabled() || Build.VERSION.SDK_INT<29) {
-            map("Dẫn đường độc lập", INK,"Tìm địa chỉ hoặc nhấn giữ trên bản đồ để ghim",null,null);
+        } else if (ready && service.bluetooth.basicMode()) {
+            map("Bản đồ ESP32 đang tắt", WAIT, "Chế độ BLE cơ bản chỉ gửi mũi tên. Tắt BLE cơ bản để ESP32 hiển thị bản đồ và di chuyển theo tuyến.",
+                "Bật bản đồ ESP32", v -> {
+                    if (service == null) return;
+                    service.bluetooth.setBasicMode(false);
+                    android.widget.Toast.makeText(this, "Đã bật truyền bản đồ lên ESP32", android.widget.Toast.LENGTH_SHORT).show();
+                    changed();
+                });
         } else if (!getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
-            map("Bản đồ có thể bị tắt", WAIT, "Cho MotoHUD chạy nền không giới hạn pin, nếu không điện thoại có thể tắt app và đồng hồ mất bản đồ.",
+            map("Bản đồ có thể bị tắt khi chạy ngầm", WAIT, "Cho MotoHUD chạy nền không giới hạn pin để tính đường và đồng bộ bản đồ lên ESP32 khi tắt màn hình.",
                 "Cho phép chạy nền", v -> {
                     try {
                         startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -1166,9 +1286,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     }
                 });
         } else if (service.sendsMap()) {
-            map(service.bluetooth.mapStatus(), GOOD, "Chọn điểm đến và bấm Đi đến đây để tải tuyến trực tuyến.",null,null);
+            map(service.bluetooth.mapStatus(), GOOD, "Chọn điểm đến và bấm Đi đến đây để tính tuyến và đồng bộ bản đồ chạy ngầm lên ESP32.",null,null);
         } else if (ready) {
-            map(service.bluetooth.mapStatus(), WAIT, "Kiểm tra GPS, mạng và chế độ BLE cơ bản.", null, null);
+            map(service.bluetooth.mapStatus(), WAIT, "Kiểm tra GPS và kết nối mạng để tải nền bản đồ.", null, null);
         } else {
             map("Bản đồ sẵn sàng", INK, "Kết nối HUD để đồng bộ bản đồ.", null, null);
         }

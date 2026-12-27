@@ -164,6 +164,8 @@ pub struct DisplayState {
     pub own: Option<Navigation>,
     /// Fresh Waze Mod details: streets, lanes, arrival, every alert ahead.
     pub waze: Option<Arc<Waze>>,
+    /// Live street name, ETA and fine turn code from Google Maps bridge or MotoHUD route.
+    pub guide: Option<Arc<crate::faces::GuideInfo>>,
     pub passkey: Option<u32>,
     pub update: Update,
     pub view: View,

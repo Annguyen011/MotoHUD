@@ -33,7 +33,7 @@ public final class NavigationService extends Service implements LocationListener
     private static final String RUN = "vn.waydial.app.RUN", STOP = "vn.waydial.app.STOP";
     private static final int NOTICE = 301;
     private static final String CHANNEL = "waydial_navigation";
-    private static final long TICK_MS = 850, HOLD_MS = 30000, PARKED_MS = 300000;
+    private static final long TICK_MS = 850, DRIVE_TICK_MS = 250, HOLD_MS = 30000, PARKED_MS = 300000;
     /** Less accurate than this, a position says too little to draw a map around. */
     private static final double MAP_ACCURACY = 100;
     /** Below this speed the GPS bearing is noise, so the map keeps its last heading. */
@@ -80,9 +80,9 @@ public final class NavigationService extends Service implements LocationListener
     private MapPatch liveMap;
     private NavEngine.Frame previewFrame;
     private short[] previewShape;
-    private int previewTurn, previewMeters, previewSpeed = -1;
+    private int previewTurn, previewDetailTurn, previewMeters, previewSpeed = -1;
     private boolean previewGuidance;
-    private String previewArea = "";
+    private String previewArea = "", previewEta = "", previewStreet = "";
     private final java.util.concurrent.ExecutorService router=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService previewRouter=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final class CachedRoute {
@@ -96,7 +96,8 @@ public final class NavigationService extends Service implements LocationListener
     private NavEngine.Point missAnchor;
     private boolean routing, waitingForFix, previewLoading, previewEstimated;
     private long arrivedSince=-1;
-    private long publishedFix=-1, publishedAt=-1;
+    private long publishedFix=-1, publishedAt=-1, lastNoticeAt=-1;
+    private String lastNoticeKey="";
     private int sentTurn=-1;
     boolean awaitingGps(){return waitingForFix;}
     boolean previewLoading(){return previewLoading;}
@@ -310,9 +311,10 @@ public final class NavigationService extends Service implements LocationListener
         drive=null; lastKnownRoute=null; destination=null;
         routeOptions.clear(); selectedRouteIndex=0;
         routeStatus=""; previewStatus=""; previewInstruction=""; nextHint=""; remainingSec=0; previewEstimated=false;
-        misses=0; lastMiss=-1; missAnchor=null; retryAt=0;
+        misses=0; lastMiss=-1; missAnchor=null; retryAt=0; lastNoticeKey="";
         previewShape=null; previewGuidance=false;
-        if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.clearScreen();}
+        if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.guideInfo(0,0,"","");bluetooth.clearScreen();}
+        if(running)getSystemService(NotificationManager.class).notify(NOTICE,notification());
         follow(); changed();
     }
 
@@ -533,6 +535,9 @@ public final class NavigationService extends Service implements LocationListener
                 if(!drive.arrived && drive.nextTurn>=0 && drive.meters<=300 && !drive.nextInstruction.isEmpty()){
                     nextHint="Sau đó: "+drive.nextInstruction+" · "+drive.nextMeters+" m";
                 }
+                previewDetailTurn=turnDetailFromWire(drive.turn);
+                previewStreet=drive.street.isEmpty()?drive.instruction:drive.street;
+                previewEta=drive.arrived?"":(PlaceSearch.durationLabel(drive.remainingSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters-drive.along));
             }
         } else if (routing) {
             routeStatus="Đang tính lại tuyến…";
@@ -547,9 +552,14 @@ public final class NavigationService extends Service implements LocationListener
         previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
         if(!hasFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place);
-        if(previewGuidance)bluetooth.destination(null,0,null);
-        else if(destination!=null)bluetooth.destination(destination.label,
-            routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
+        if(previewGuidance){
+            bluetooth.destination(null,0,null);
+            bluetooth.guideInfo(2,previewDetailTurn,previewStreet,previewEta);
+        } else if(destination!=null){
+            bluetooth.guideInfo(0,0,"","");
+            bluetooth.destination(destination.label,
+                routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
+        }
         // Do not rewind the HUD to the same old GPS sample at every heartbeat.
         if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
@@ -559,8 +569,15 @@ public final class NavigationService extends Service implements LocationListener
             publishedFix=previewGuidance && fix!=null?fix.time:-1;
             publishedAt=now;sentTurn=previewTurn;
         }
+        String noticeKey = previewGuidance && drive != null
+            ? (previewTurn + "|" + (previewMeters / 20) + "|" + previewStreet) : "";
+        if (!noticeKey.equals(lastNoticeKey) && now - lastNoticeAt >= 2000) {
+            lastNoticeKey = noticeKey;
+            lastNoticeAt = now;
+            if (running) getSystemService(NotificationManager.class).notify(NOTICE, notification());
+        }
         changed();
-        main.postDelayed(tick,TICK_MS);
+        main.postDelayed(tick, bluetooth != null && bluetooth.isReady() ? DRIVE_TICK_MS : TICK_MS);
     }
 
     boolean canRetry(){return navigating && !routing && drive==null;}
@@ -576,10 +593,25 @@ public final class NavigationService extends Service implements LocationListener
     NavEngine.Frame previewFrame() { return previewFrame; }
     short[] previewShape() { return previewShape; }
     int previewTurn() { return previewTurn; }
+    int previewDetailTurn() { return previewDetailTurn; }
     int previewMeters() { return previewMeters; }
     int previewSpeed() { return previewSpeed; }
     boolean previewGuidance() { return previewGuidance; }
     String previewArea() { return previewArea; }
+    String previewEta() { return previewEta; }
+    String previewStreet() { return previewStreet; }
+
+    private static int turnDetailFromWire(int wire) {
+        switch (wire) {
+            case 1: return 2;
+            case 2: return 3;
+            case 3: return 10;
+            case 4: return 17;
+            case 5: return 8;
+            case 6: return 9;
+            default: return 1;
+        }
+    }
 
     void previewActive(boolean value) {
         previewActive = value;
@@ -701,11 +733,20 @@ public final class NavigationService extends Service implements LocationListener
         int options = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Intent stop = new Intent(this, NavigationService.class).setAction(STOP);
+        String title = locating ? "MotoHUD chạy ngầm" : "Bản đồ đồng hồ đang tạm dừng";
+        String body = locating ? "Tự gửi bản đồ khi đồng hồ kết nối. GPS hoạt động khi xem bản đồ hoặc dẫn đường."
+            : "Chạm để mở MotoHUD và bật lại bản đồ.";
+        if (navigating && drive != null && previewGuidance) {
+            String dist = previewMeters == 0 && previewTurn != 0 ? "ngay" : PlaceSearch.distanceLabel(previewMeters);
+            title = (previewInstruction.isEmpty() ? "MotoHUD đang dẫn đường" : previewInstruction) + " · " + dist;
+            String rem = PlaceSearch.distanceLabel(Math.max(0, drive.road.meters - drive.along));
+            String eta = remainingSec > 0 ? " · " + PlaceSearch.durationLabel(remainingSec) : "";
+            body = "Còn " + rem + eta + (nextHint.isEmpty() ? "" : " · " + nextHint);
+        }
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_directions)
-            .setContentTitle(locating ? "MotoHUD chạy ngầm" : "Bản đồ đồng hồ đang tạm dừng")
-            .setContentText(locating ? "Tự gửi bản đồ khi đồng hồ kết nối. GPS hoạt động khi xem bản đồ hoặc dẫn đường."
-                : "Chạm để mở MotoHUD và bật lại bản đồ.")
+            .setContentTitle(title)
+            .setContentText(body)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, options))
             .addAction(new Notification.Action.Builder(null, "Dừng",
                 PendingIntent.getService(this, 1, stop, options)).build())
@@ -718,6 +759,8 @@ public final class NavigationService extends Service implements LocationListener
 
     boolean running() { return running; }
     boolean hasFix() { return fix != null && fix.usable(SystemClock.elapsedRealtime()); }
+    boolean hasCoarseFix() { return fix != null && fix.previewable(SystemClock.elapsedRealtime()); }
+    int fixAccuracyMeters() { return fix != null && Double.isFinite(fix.accuracy) ? (int) Math.round(fix.accuracy) : -1; }
     boolean sendsMap() { return listening && held(SystemClock.elapsedRealtime()) && bluetooth.showsMap(); }
     boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
@@ -740,8 +783,11 @@ public final class NavigationService extends Service implements LocationListener
             listening = false;
             lostFix();
         }
-        if (running && bluetooth != null && bluetooth.busy()) wakeLock.acquire();
-        else if (wakeLock.isHeld()) wakeLock.release();
+        if (running && (navigating || waitingForFix || (bluetooth != null && (bluetooth.busy() || (bluetooth.isReady() && hasFix()))))) {
+            wakeLock.acquire();
+        } else if (wakeLock.isHeld()) {
+            wakeLock.release();
+        }
         if (!wanted) waze.sync(false);
         if ((!connected || demo != null) && extras != null) {
             extras.stop();
@@ -784,7 +830,11 @@ public final class NavigationService extends Service implements LocationListener
             prefetchPreview(destination);
             changed();
         }
-        if(navigating || waitingForFix){main.removeCallbacks(tick);main.post(tick);}
+        if (navigating || waitingForFix
+                || (running && bluetooth != null && bluetooth.isReady() && !inspecting && now - publishedAt >= 180)) {
+            main.removeCallbacks(tick);
+            main.post(tick);
+        }
     }
 
     @Override public void onProviderDisabled(String provider) {}
@@ -826,7 +876,7 @@ public final class NavigationService extends Service implements LocationListener
                 routeStatus=(!listening?"Chưa nhận được dịch vụ vị trí":accuracyText())+" · Kiểm tra GPS hoặc chọn điểm đi";
 
             }else routeStatus=accuracyText()+" · Cần ≤35 m · "+(60-elapsed)+" s"
-                +(elapsed>=6?" · Ra chỗ thoáng hoặc chọn điểm đi":"");
+                +(elapsed>=3?" · Đang trong nhà? Ra chỗ thoáng hoặc chọn điểm đi":"");
         }
         if(recoverOnline && canRetry() && !waitingForFix && destination!=null && extras.network()>=2 &&
            fix!=null && fix.guidance(now)){recoverOnline=false;requestRoute();}
@@ -838,6 +888,7 @@ public final class NavigationService extends Service implements LocationListener
         NavEngine.Frame place = place(now);
         if(inspecting && destination!=null){
             bluetooth.destination(destination.label,waitingForFix?2:1,destinationMap);
+            bluetooth.guideInfo(0,0,"","");
             bluetooth.clearScreen();
             if(bluetooth.showsMap() && destinationMap==null && destinationSource!=null)destinationSource.centerOn(destination);
             changed();main.postDelayed(tick,TICK_MS);return;
@@ -848,7 +899,22 @@ public final class NavigationService extends Service implements LocationListener
         }
         int wazeTurn = waze.turn(now), meters = 0;
         short[] shape = null;
-        if(wazeTurn!=0)meters=waze.turnMeters(now,validSpeed?speed/3.6:0);
+        if(wazeTurn!=0) {
+            meters=waze.turnMeters(now,validSpeed?speed/3.6:0);
+            previewDetailTurn=wazeTurn;
+            previewStreet="";
+            previewEta="";
+            nextHint="";
+            previewInstruction="";
+            bluetooth.guideInfo(0,0,"","");
+        } else {
+            previewDetailTurn=0;
+            previewStreet="";
+            previewEta="";
+            nextHint="";
+            previewInstruction="";
+            bluetooth.guideInfo(0,0,"","");
+        }
         if (place != null && bluetooth.showsMap()) map.update(place);
         previewFrame = place;
         previewShape = shape;
@@ -860,12 +926,13 @@ public final class NavigationService extends Service implements LocationListener
         bluetooth.publish(wazeTurn != 0, dialTurn(wazeTurn, meters), meters,
             validSpeed ? (int) Math.round(speed * 10) : -1, 0, 0,
             shape, place, 0, 0);
+        publishedAt = now;
         diagnostic = "gps=" + listening + " fresh=" + hasFix() + " speed=" + (validSpeed ? Math.round(speed) : -1)
             + " wake=" + wakeLock.isHeld()
             + " waze=" + waze.fresh(now)
             + " place=" + (frame == null ? "none" : Math.round(frameAccuracy) + "m/" + (now - frameAt) / 1000 + "s" + (parked ? "/parked" : ""));
         changed();
-        main.postDelayed(tick, TICK_MS);
+        main.postDelayed(tick, bluetooth != null && bluetooth.isReady() && hasFix() ? DRIVE_TICK_MS : TICK_MS);
     }
 
     /** Position and heading from GPS alone. */

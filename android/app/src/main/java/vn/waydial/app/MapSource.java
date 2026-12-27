@@ -29,8 +29,8 @@ import org.json.JSONObject;
 final class MapSource {
     private static final String TILE_INDEX = "https://tiles.openfreemap.org/planet";
     private static final double MOVE_METERS = 80;
-    private static final long RETRY_MS = 15000;
-    private static final int TILES_IN_MEMORY = 6, TILES_ON_DISK = 48, MAX_TILE_BYTES = 4 * 1024 * 1024;
+    private static final long RETRY_MS = 5000;
+    private static final int TILES_IN_MEMORY = 12, TILES_ON_DISK = 48, MAX_TILE_BYTES = 4 * 1024 * 1024;
 
     private final File folder;
     private final Consumer<MapPatch> ready;

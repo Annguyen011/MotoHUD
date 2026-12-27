@@ -142,8 +142,8 @@ final class WayDialBle {
         if(outbox.containsKey((byte)kind))return "Đang gửi";
         return extraState[kind];
     }
-    private byte[] lastDestination;
-    private long destinationSentAt;
+    private byte[] lastDestination, lastGuide;
+    private long destinationSentAt, guideSentAt;
     private String clockStatus="Chưa đồng bộ";
     private String dialStatus="";
     String clockReport(){
@@ -173,6 +173,14 @@ final class WayDialBle {
         long now=SystemClock.elapsedRealtime();
         if(java.util.Arrays.equals(lastDestination,msg) && (stage==0 || now-destinationSentAt<4000))return;
         lastDestination=msg;destinationSentAt=now;
+        sendExtra(msg);
+    }
+    void guideInfo(int source,int detailTurn,String street,String eta){
+        if(!isReady() || !hasFaces() || upgrade!=null)return;
+        byte[] msg=NavPacket.guideInfo(source,detailTurn,street,eta,negotiatedMtu);
+        long now=SystemClock.elapsedRealtime();
+        if(java.util.Arrays.equals(lastGuide,msg) && (source==0 || now-guideSentAt<4000))return;
+        lastGuide=msg;guideSentAt=now;
         sendExtra(msg);
     }
     private java.util.function.IntConsumer tapped = code -> {};
@@ -435,6 +443,8 @@ final class WayDialBle {
         if (!address.equals(preferences.getString(SCREEN_ADDRESS, ""))) {
             preferences.edit().putString(SCREEN_ADDRESS, address).putString(SCREEN_NAME, preferred.name).apply();
         }
+        try { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
+        catch (RuntimeException ignored) {}
         Log.i(TAG, "GATT initialized mtu=" + negotiatedMtu + " requested=" + mtuRequested);
         update("ready", "BLE đã nối • đang xác nhận gói dẫn đường…");
     }

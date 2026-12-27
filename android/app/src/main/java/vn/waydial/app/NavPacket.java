@@ -58,6 +58,37 @@ final class NavPacket {
             .put((byte)(mapId<0?0:1)).put((byte)Math.max(0,mapId)).put(text,0,n).array();
     }
 
+    /**
+     * LCD147 authenticated extras type 10: live street name, ETA text and fine arrow code
+     * from Google Maps notification bridge (source=1) or internal MotoHUD routing (source=2).
+     * Clear with source=0 -> [10, 0].
+     */
+    static byte[] guideInfo(int source, int detailTurn, String street, String eta, int mtu) {
+        if (source == 0) return new byte[]{10, 0};
+        if (source < 1 || source > 2) throw new IllegalArgumentException();
+        int detail = (detailTurn >= 1 && detailTurn <= 20) ? detailTurn : 0;
+        int maxPayload = Math.max(0, Math.min(210, Math.max(23, mtu) - 3) - 5);
+        byte[] etaBytes = utf8Trim(eta, Math.min(48, Math.max(0, maxPayload / 3)));
+        int streetBudget = Math.min(160, Math.max(0, maxPayload - etaBytes.length));
+        byte[] streetBytes = utf8Trim(street, streetBudget);
+        return ByteBuffer.allocate(5 + streetBytes.length + etaBytes.length)
+            .put((byte) 10).put((byte) source).put((byte) detail)
+            .put((byte) streetBytes.length).put(streetBytes)
+            .put((byte) etaBytes.length).put(etaBytes)
+            .array();
+    }
+
+    private static byte[] utf8Trim(String raw, int maxBytes) {
+        if (raw == null || maxBytes <= 0) return new byte[0];
+        String clean = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC)
+            .replaceAll("[\\p{Cntrl}]+", " ").trim();
+        if (clean.isEmpty()) return new byte[0];
+        byte[] bytes = clean.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int n = Math.min(bytes.length, maxBytes);
+        while (n > 0 && n < bytes.length && (bytes[n] & 0xc0) == 0x80) n--;
+        return java.util.Arrays.copyOf(bytes, n);
+    }
+
     static byte[] demo(byte[] packet) {
         // A copy protects queued real navigation packets from being relabelled.
         byte[] labelled = packet.clone();

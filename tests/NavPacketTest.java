@@ -52,6 +52,15 @@ public final class NavPacketTest {
         require(DemoTrack.along(1000,476)==9);
         require(DemoTrack.along(99999,476)==476);
         require(!DemoTrack.done(1000,476) && DemoTrack.done(99999,476));
+        byte[] gClear=NavPacket.guideInfo(0,0,"","",23);
+        require(gClear.length==2 && gClear[0]==10 && gClear[1]==0);
+        byte[] gInfo=NavPacket.guideInfo(1,4,"Trần Đại Nghĩa","12p · 4,8km",200);
+        require(gInfo[0]==10 && gInfo[1]==1 && gInfo[2]==4);
+        int sLen=gInfo[3]&255;
+        int eLen=gInfo[4+sLen]&255;
+        require(gInfo.length==5+sLen+eLen);
+        require(new String(gInfo,4,sLen,java.nio.charset.StandardCharsets.UTF_8).equals("Trần Đại Nghĩa"));
+        require(new String(gInfo,5+sLen,eLen,java.nio.charset.StandardCharsets.UTF_8).equals("12p · 4,8km"));
         System.out.println("WayDial upstream navigation wire tests PASS");
     }
 }

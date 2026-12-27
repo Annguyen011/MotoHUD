@@ -49,9 +49,9 @@ pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Opt
     Some((first as u16, last as u16))
 }
 
-pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, pub scrolling:bool }
+pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, street_label: String, street_since: u64, pub scrolling:bool }
 impl Default for Portrait {
-    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, scrolling:false } }
+    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, street_label:String::new(), street_since:0, scrolling:false } }
 }
 impl OriginDimensions for Portrait {
     fn size(&self) -> Size { Size::new(WIDTH.into(),HEIGHT.into()) }
@@ -77,6 +77,7 @@ impl Portrait {
         self.now = now;
         self.scrolling=false;
         if state.destination.is_none() { self.pin_label.clear(); }
+        if !state.navigation.is_some_and(|n| n.has(GUIDANCE)) { self.street_label.clear(); }
         if let Some(selected)=state.faces.launcher {
             self.pixels.fill(BG);
             self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
@@ -260,17 +261,27 @@ impl Portrait {
 
     fn status(&mut self, state: &DisplayState, nav: Navigation) {
         self.band(0, 19, BLACK);
-        let line=if nav.has(DEMO) {"DEMO · KHÔNG GPS"} else if state.connected {"MOTOHUD · BLE"} else {"CHƯA KẾT NỐI"};
-        if let Some(b)=state.faces.phone_battery.filter(|_|!nav.has(DEMO)){
-            self.centered(Face::Small,&format!("BLE · Pin ĐT {b}%"),86,9,164,if b<=15{AMBER}else{ACTIVE});
-        }else{
-            self.centered(Face::Small,line,86,9,164,if nav.has(DEMO){AMBER}else{MUTED});
+        if nav.has(DEMO) {
+            self.centered(Face::Small, "DEMO · KHÔNG GPS", 86, 9, 164, AMBER);
+            return;
         }
+        let clock = crate::faces::Time::new(state.faces.now);
+        let bat = state.faces.phone_battery;
+        let (text, ink) = match (clock.known, bat) {
+            (true, Some(b)) => (format!("{:02}:{:02} · Pin {b}%", clock.hour, clock.minute), if b <= 15 { AMBER } else { ACTIVE }),
+            (true, None) => (format!("{:02}:{:02} · {}", clock.hour, clock.minute, if state.connected { "BLE" } else { "CHỜ" }), if state.connected { ACTIVE } else { MUTED }),
+            (false, Some(b)) => (format!("BLE · Pin ĐT {b}%"), if b <= 15 { AMBER } else { ACTIVE }),
+            (false, None) => (if state.connected { "MOTOHUD · BLE".into() } else { "CHƯA KẾT NỐI".into() }, MUTED),
+        };
+        self.centered(Face::Small, &text, 86, 9, 164, ink);
     }
 
     fn street<'a>(&self, state: &'a DisplayState, nav: Navigation) -> &'a str {
         if !nav.has(DEMO) {
             if let Some(street)=state.waze.as_deref().map(|w|w.next_street.as_str()).filter(|v|!v.is_empty()) {
+                return street;
+            }
+            if let Some(street)=state.guide.as_deref().map(|g|g.street.as_str()).filter(|v|!v.is_empty()) {
                 return street;
             }
         }
@@ -281,9 +292,32 @@ impl Portrait {
         }
     }
 
+    /// Scrolls a street label smoothly while preserving its phase across BLE updates.
+    fn street_scrolled(&mut self, face: Face, text: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
+        if self.street_label != text {
+            self.street_label.clear();
+            self.street_label.push_str(text);
+            self.street_since = self.now;
+        }
+        let saved = self.now;
+        self.now = saved.saturating_sub(self.street_since);
+        self.centered_scrolled(face, text, x, y, room, ink);
+        self.now = saved;
+    }
+
     fn arrow(&mut self,state:&DisplayState,nav:Navigation,x:f32,y:f32,r:f32) {
         let waze=if nav.has(DEMO) {None} else {state.waze.as_deref()};
-        views::turn_arrow_into(&mut self.pixels,WIDTH as usize,views::turn_code(waze,nav),0,x,y,r);
+        let code = if waze.is_some_and(|w| w.turn != 0) {
+            views::turn_code(waze, nav)
+        } else if !nav.has(DEMO) {
+            match state.guide.as_deref().map(|g| g.detail_turn) {
+                Some(c) if (1..=20).contains(&c) => c,
+                _ => views::turn_code(waze, nav),
+            }
+        } else {
+            views::turn_code(waze, nav)
+        };
+        views::turn_arrow_into(&mut self.pixels,WIDTH as usize,code,0,x,y,r);
     }
 
     fn header(&mut self, state:&DisplayState, nav:Navigation) {
@@ -299,7 +333,8 @@ impl Portrait {
                     self.number(&views::metres(nav.meters),106,37,116,WHITE);
                 }
             }
-            self.centered_scrolled(Face::Small,self.street(state,nav),86,62,164,CYAN);
+            let st = self.street(state,nav).to_owned();
+            self.street_scrolled(Face::Small,&st,86,62,164,CYAN);
         } else {
             self.centered(Face::Medium,if nav.has(SPEED) {"Đang di chuyển"}else{"Chờ GPS"},86,39,164,WHITE);
         }
@@ -400,6 +435,18 @@ impl Portrait {
 
     fn footer(&mut self,state:&DisplayState,nav:Navigation,matching:bool,map_view:bool) {
         self.band(MAP_END,HEIGHT as usize,BLACK);
+        if !nav.has(DEMO) && nav.has(GUIDANCE) {
+            if let Some(guide) = state.guide.as_deref().filter(|g| !g.eta.is_empty()) {
+                let tag = if guide.source == 1 { "Maps · " } else { "" };
+                let text = format!("{tag}{}", guide.eta);
+                self.centered_scrolled(Face::Small, &text, 86, 310, 164, ACTIVE);
+                return;
+            }
+            if state.guide.as_deref().is_some_and(|g| g.source == 1) {
+                self.centered(Face::Small, "Google Maps · HUD", 86, 310, 164, ACTIVE);
+                return;
+            }
+        }
         let label=if nav.has(DEMO) {"TUYẾN MÔ PHỎNG"} else if map_view && matching {"© OpenStreetMap"} else if map_view {
             if nav.pose.is_none() && nav.route.is_empty() {"Chờ GPS / bản đồ"} else {"Chờ nền bản đồ"}
         } else if state.connected {"BLE · MOTOHUD"} else {"Chưa kết nối"};
@@ -490,14 +537,17 @@ impl Portrait {
                     self.number(&views::metres(nav.meters),136,101,60,WHITE);
                 }
                 self.plate(5,20,167,36,7,DIAL);
-                self.centered_scrolled(Face::Small,self.street(state,nav),86,28,154,CYAN);
+                let st = self.street(state,nav).to_owned();
+                self.street_scrolled(Face::Small,&st,86,28,154,CYAN);
             }
             self.plate(103,213,169,273,9,if nav.has(WARNING){RED}else{GREEN});
             self.speed_value(nav,136,235,260,62,WHITE);
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
             if nav.has(GUIDANCE) {
-                let urgent=nav.meters<=45 && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
+                let fast = nav.has(SPEED) && nav.speed_tenths >= 450;
+                let urgent_dist = if fast { 100 } else { 50 };
+                let urgent=nav.meters<=urgent_dist && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
                 self.band(19,62,if urgent {color(0x036e)} else {color(0x0925)});
                 self.arrow(state,nav,22.0,40.0,18.0);
                 let name=match nav.maneuver {
@@ -511,9 +561,18 @@ impl Portrait {
                     self.centered(Face::Small,name,71,40,60,WHITE);
                     self.number(&views::metres(nav.meters),136,40,66,if urgent {AMBER}else{WHITE});
                 }
+                let bar_w = if nav.maneuver == Maneuver::Arrived {
+                    172
+                } else {
+                    (172 * (300 - nav.meters.min(300) as usize)) / 300
+                }.max(12);
+                let bar_ink = if urgent { AMBER } else if nav.meters <= 180 { ACTIVE } else { CYAN };
+                self.pixels[60 * w..60 * w + bar_w].fill(bar_ink);
+                self.pixels[61 * w..61 * w + bar_w].fill(bar_ink);
                 if !nav.has(DEMO) {
                     self.band(0,19,BLACK);
-                    self.centered_scrolled(Face::Small,self.street(state,nav),86,9,164,CYAN);
+                    let st = self.street(state,nav).to_owned();
+                    self.street_scrolled(Face::Small,&st,86,9,164,CYAN);
                 }
             }
             // Leave the upper part of the route clear for distant bends.
@@ -696,6 +755,41 @@ mod tests {
         assert!(!out.scrolling);
     }
 
+    #[test]
+    fn guide_info_scrolls_street_and_shows_eta_in_footer() {
+        let mut state = DisplayState {
+            connected: true,
+            view: View::Turn,
+            navigation: Some(Navigation {
+                flags: GUIDANCE | SPEED,
+                maneuver: Maneuver::Left,
+                meters: 120,
+                speed_tenths: 320,
+                ..Default::default()
+            }),
+            guide: Some(std::sync::Arc::new(crate::faces::GuideInfo {
+                source: 1,
+                detail_turn: 4,
+                street: "Đường Trần Đại Nghĩa hướng về Hòa Quý rất dài".into(),
+                eta: "12p · 4,8km".into(),
+            })),
+            ..Default::default()
+        };
+        let mut out = Portrait::default();
+        let src = Framebuffer::default();
+        out.compose(&src, &state, None, false, 1000);
+        assert!(out.scrolling);
+        let strip_start = out.pixels[52*172..72*172].to_vec();
+        // Refreshing guide timestamp keeps scroll position continuous.
+        out.compose(&src, &state, None, false, 3000);
+        assert_ne!(strip_start, out.pixels[52*172..72*172]);
+        // Footer renders ETA text instead of default "BLE · MOTOHUD".
+        let with_eta = out.pixels[302*172..].to_vec();
+        state.guide = None;
+        out.compose(&src, &state, None, false, 3000);
+        assert_ne!(with_eta, out.pixels[302*172..]);
+    }
+
     #[test] fn destination_pin_without_gps_is_not_a_rider() {
         let (mut state,map)=demo_fixture();
         state.navigation=None;
@@ -709,7 +803,9 @@ mod tests {
 
     #[test]
     fn long_street_scrolls_but_short_stays_put() {
-        let rendered = |street: &str, now: u64| {
+        let mut out = Portrait::default();
+        let src = Framebuffer::default();
+        let mut rendered = |street: &str, now: u64| {
             let nav = Navigation {
                 flags: GUIDANCE | SPEED,
                 maneuver: Maneuver::Straight,
@@ -730,9 +826,8 @@ mod tests {
                 view: View::Map,
                 ..Default::default()
             };
-            let mut out = Portrait::default();
-            out.compose(&Framebuffer::default(), &state, None, false, now);
-            out.pixels
+            out.compose(&src, &state, None, false, now);
+            out.pixels.clone()
         };
         let long = "Đại lộ Võ Nguyên Giáp kéo dài";
         assert_ne!(rendered(long, 0), rendered(long, 1000), "a long street name should slide over time");

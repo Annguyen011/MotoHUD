@@ -60,10 +60,10 @@ mod device {
             pins.gpio39,
             None::<AnyIOPin<'_>>,
             Some(pins.gpio21),
-            &config::DriverConfig::new().dma(Dma::Auto(4096)),
-            &config::Config::new().baudrate(32.MHz().into()).data_mode(config::MODE_3),
+            &config::DriverConfig::new().dma(Dma::Auto(8192)),
+            &config::Config::new().baudrate(40.MHz().into()).data_mode(config::MODE_3),
         )?;
-        let mut spi_buffer = [0u8; 2048];
+        let mut spi_buffer = vec![0u8; 8192];
         let bus = SpiInterface::new(spi, PinDriver::output(pins.gpio45)?, &mut spi_buffer);
         // Existing LCD147 port: panel window 172x320 in 240x320 GRAM, X offset 34,
         // portrait rotation 4 (vertical mirror), RGB, normal inversion.
@@ -181,7 +181,7 @@ mod device {
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
             // Only schedule animation when the last frame actually had overflowing text.
-            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 28;
+            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 20;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
@@ -227,7 +227,7 @@ mod device {
             // light and always yield after slow SPI transfers.
             let busy=last_state.as_ref().is_some_and(|s| matches!(s.view,View::Map|View::Bike)
                 && !s.lighting && s.destination.is_none() && s.navigation.is_some());
-            let budget=if busy {25u64}else{33u64};
+            let budget=if busy {16u64}else{25u64};
             FreeRtos::delay_ms(budget.saturating_sub(spent).max(1) as u32);
         }
     }
@@ -242,7 +242,7 @@ mod device {
         let mut connected=false;
         let mut invalid=false;
         loop {
-            FreeRtos::delay_ms(20);
+            FreeRtos::delay_ms(if active { 8 } else { 12 });
             let mut packet = [0u8; 14];
             let now = bluetooth::millis();
             // The original panel driver explicitly sent STOP before requestFrom.

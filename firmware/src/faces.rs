@@ -384,10 +384,10 @@ impl Dial {
 
 /// Local time taken apart. Unknown until the phone has told it after a power cut.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Time {
-    known: bool,
-    hour: u32,
-    minute: u32,
+pub struct Time {
+    pub known: bool,
+    pub hour: u32,
+    pub minute: u32,
     second: u32,
     day: u32,
     month: u32,
@@ -396,7 +396,7 @@ struct Time {
 
 impl Time {
     /// From seconds since 1970 on the rider's own clock.
-    fn new(local: Option<u32>) -> Self {
+    pub fn new(local: Option<u32>) -> Self {
         let Some(local) = local else { return Self::default() };
         let days = local / 86400;
         // Days counted from 1 March 2000, in years that end with February.
@@ -492,6 +492,17 @@ pub struct Faces {
     pub picture: Option<Arc<Picture>>,
 }
 
+/// Live street name, ETA and fine turn code from Google Maps bridge or MotoHUD routing.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GuideInfo {
+    /// 1 = Google Maps notification, 2 = internal MotoHUD route.
+    pub source: u8,
+    /// HLP/1 turn arrow code (1..=20), or 0 to follow base packet maneuver.
+    pub detail_turn: u8,
+    pub street: String,
+    pub eta: String,
+}
+
 /// One write from WayDial: a kind byte, then its fields.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Message<'a> {
@@ -506,6 +517,7 @@ pub enum Message<'a> {
     /// MotoHUD LCD147 extension on the existing authenticated extras characteristic.
     View(View),
     Destination(Option<(u8,Option<u8>,String)>),
+    Guide(Option<GuideInfo>),
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -574,6 +586,16 @@ impl<'a> Message<'a> {
                 let label=std::str::from_utf8(name).ok()?;
                 if label.chars().any(char::is_control){return None;}
                 Self::Destination(Some((stage,(has_map==1).then_some(id),label.to_owned())))
+            }
+            10 if data == [0] => Self::Guide(None),
+            10 => {
+                let (&[source, detail_turn], rest) = data.split_first_chunk()?;
+                if !(1..=2).contains(&source) || detail_turn > 20 { return None; }
+                let (street, rest) = string(rest)?;
+                let (eta, rest) = string(rest)?;
+                if !rest.is_empty() || street.len() > 160 || eta.len() > 48 { return None; }
+                if street.chars().any(char::is_control) || eta.chars().any(char::is_control) { return None; }
+                Self::Guide(Some(GuideInfo { source, detail_turn, street, eta }))
             }
             6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,
@@ -708,6 +730,18 @@ mod tests {
         assert_eq!(Message::decode(&[7,0]),Some(Message::Destination(None)));
         assert_eq!(Message::decode(&[7,1,1,255,b'A']),Some(Message::Destination(Some((1,Some(255),"A".into())))));
         for bad in [&[7,1][..], &[7,1,1,0,0xff], &[7,6,0,0,b'A']] {assert_eq!(Message::decode(bad),None);}
+        assert_eq!(Message::decode(&[10,0]),Some(Message::Guide(None)));
+        let mut g = vec![10,1,4];
+        let st = "Trần Đại Nghĩa".as_bytes();
+        let eta = "12p · 4,8km".as_bytes();
+        g.push(st.len() as u8); g.extend_from_slice(st);
+        g.push(eta.len() as u8); g.extend_from_slice(eta);
+        assert_eq!(Message::decode(&g),Some(Message::Guide(Some(GuideInfo{
+            source:1, detail_turn:4, street:"Trần Đại Nghĩa".into(), eta:"12p · 4,8km".into()
+        }))));
+        for bad in [&[10,3,1,0,0][..], &[10,1,21,0,0], &[10,1,1,1,b'A',0,0]] {
+            assert_eq!(Message::decode(bad),None);
+        }
         assert_eq!(Message::decode(&[1, 0, 0, 0, 1]), None);
         assert_eq!(Message::decode(&[4, 2]), Some(Message::Dial(Dial::Rings)));
         assert_eq!(Message::decode(&[4, 9]), None);

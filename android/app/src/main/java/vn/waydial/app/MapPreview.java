@@ -273,25 +273,49 @@ final class MapPreview extends View {
         }
         if ((demo || (!shared && activeRoute == null) || (shared && activeRoute == null))
             && frame != null && route != null && route.length >= 4) {
-            Path line = new Path();
+            Path aheadLine = new Path();
             double cs = Math.cos(frame.heading), sn = Math.sin(frame.heading);
+            // Project the smoothly-interpolated rider onto the route's forward axis so
+            // the bright blue line starts cleanly at the arrow with no trailing tail behind it.
+            double dxRider = riderX - p[0], dyRider = riderY - p[1];
+            double riderForward = dxRider * sn - dyRider * cs;
+            boolean started = false;
+            float prevX = 0, prevY = 0;
+            double prevF = 0;
             for (int i = 0; i < route.length; i += 2) {
                 double right = route[i] / 2.0, forward = route[i + 1] / 2.0;
                 float x = p[0] + (float) (right * cs + forward * sn);
                 float y = p[1] - (float) (forward * cs - right * sn);
-                if (i == 0) line.moveTo(x, y);
-                else line.lineTo(x, y);
+                if (forward >= riderForward) {
+                    if (!started) {
+                        if (i > 0 && prevF < riderForward && forward > prevF) {
+                            float t = (float) ((riderForward - prevF) / (forward - prevF));
+                            aheadLine.moveTo(prevX + (x - prevX) * t, prevY + (y - prevY) * t);
+                            aheadLine.lineTo(x, y);
+                        } else {
+                            aheadLine.moveTo(x, y);
+                        }
+                        started = true;
+                    } else {
+                        aheadLine.lineTo(x, y);
+                    }
+                }
+                prevX = x;
+                prevY = y;
+                prevF = forward;
             }
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(0xfff8fffc);
-            paint.setStrokeWidth(dp(10) / scale);
-            canvas.drawPath(line, paint);
-            paint.setColor(routeColor);
-            paint.setStrokeWidth(dp(6) / scale);
-            canvas.drawPath(line, paint);
-            paint.setStyle(Paint.Style.FILL);
+            if (started) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setColor(0xfff8fffc);
+                paint.setStrokeWidth(dp(10) / scale);
+                canvas.drawPath(aheadLine, paint);
+                paint.setColor(routeColor);
+                paint.setStrokeWidth(dp(6) / scale);
+                canvas.drawPath(aheadLine, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
         }
         if (live && destination != null) {
             float[] at = phone.project(destination);
