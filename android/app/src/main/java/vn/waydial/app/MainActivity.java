@@ -40,10 +40,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private boolean darkMode = true;
     private static final int[] COLORS={0xff0f766e,0xff1954be,0xff7041a4,0xffa23d25};
     private int ACCENT=COLORS[0];
-    private int activeTab = 0; // 0 = Trang chính, 1 = Bản đồ, 2 = Demo, 3 = Cài đặt
-    private boolean resumeDismissed;
+    private int activeTab = 0; // 0 = Trang chính, 1 = Bản đồ, 2 = Cài đặt
+    private boolean resumeDismissed, demoLabOpen;
     private Button driveButton, awakeChip, quickEspFab, voiceMuteBtn, bannerCockpitBtn;
     private LinearLayout readyStrip, recentStrip, topOverlay, turnBanner, speedFab;
+    private LinearLayout simTopBar, simPad;
+    private TextView simBarStatus, simSpeedVal;
+    private Button simCancelRouteBtn, demoSimBtn;
+    private boolean simSteerL, simSteerR, simGas, simBrake;
     private android.widget.HorizontalScrollView recentStripScroll;
     private String lastRecentKey = "", lastHomeRecentKey = "", lastUpcomingKey = "", lastDevicesKey = "";
     private int lastEspFabKey = -1, lastHudKey = -1, lastGpsKey = -1, lastMapKey = -1, lastMotoKey = -1;
@@ -65,7 +69,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private LinearLayout heroResumeBar, homeRecentList;
     private HudPreviewCard homePreviewCard, ridePreviewCard;
 
-    // Tab 2 (Demo Lab) — Full App & ESP32-S3 Interactive Test Suite
+    // Demo Lab sub-screen (opened from Settings -> Phòng Demo & Lái thử)
     private ScrollView demoScroll;
     private HudPreviewCard demoPreviewCard;
     private TextView demoBleBadge, demoLiveState, demoLiveSub;
@@ -86,11 +90,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private ProgressBar rideProgress;
     private Button rideMapBtn, rideStopBtn;
 
-    // Bottom Navigation Bar (4 clean tabs: Trang chính | Bản đồ | Demo | Cài đặt)
+    // Bottom Navigation Bar (3 clean tabs: Trang chính | Bản đồ | Cài đặt)
     private LinearLayout bottomNav;
-    private final LinearLayout[] navTabs = new LinearLayout[4];
-    private final TextView[] navIcons = new TextView[4];
-    private final TextView[] navLabels = new TextView[4];
+    private final LinearLayout[] navTabs = new LinearLayout[3];
+    private final TextView[] navIcons = new TextView[3];
+    private final TextView[] navLabels = new TextView[3];
 
     private boolean visible, maintenanceOpen;
     private FrameLayout home;
@@ -185,12 +189,18 @@ public final class MainActivity extends Activity implements NavigationService.Li
         expand.setText(value?"↙":"⛶");
     }
     @Override public void onBackPressed(){
+        if (demoLabOpen) { openDemoLab(false); return; }
         if (chromeHidden) { chromeHidden = false; expanded = false; if (service != null) changed(); return; }
         if (activeTab != 0) { selectTab(0); return; }
         super.onBackPressed();
     }
     private void choosePin(DriveApi.Destination place) {
-        if(service==null || service.demoActive() || service.navigating || (service.destination!=null && !service.inspecting))return;
+        if (service == null || service.demoActive()) return;
+        if (service.simActive() && service.navigating) {
+            service.cancelDrive();
+        } else if (service.navigating || (service.destination != null && !service.inspecting)) {
+            return;
+        }
         loadRecent();
         if(expanded)wide(false);
         resumeDismissed = false;
@@ -200,6 +210,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         saveRecent();
         preview.recenter();
         service.selectPlace(place);
+        openDemoLab(false);
         selectTab(1);
     }
 
@@ -571,7 +582,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         // Hidden legacy header fields (kept initialized so state updates stay clean).
         header = new LinearLayout(this);
         locationTitle = text("", 13, MUTED, false);
-        connectionButton = button("Kết nối HUD", false, v -> selectTab(3));
+        connectionButton = button("Kết nối HUD", false, v -> selectTab(2));
         show(header, false);
 
         // =========================================================================
@@ -648,7 +659,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         originLp.leftMargin = dp(6);
         searchRow.addView(originButton, originLp);
         show(originButton, false);
-        quickEspFab = button("⚙", false, v -> selectTab(3));
+        quickEspFab = button("⚙", false, v -> selectTab(2));
         quickEspFab.setBackground(shapeBorder(CARD, borderInk(), 25));
         quickEspFab.setElevation(dp(8));
         quickEspFab.setTextSize(19);
@@ -677,14 +688,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
             plp.rightMargin = dp(6);
             readyStrip.addView(pill, plp);
         }
-        badgeHud.setOnClickListener(v -> selectTab(3));
+        badgeHud.setOnClickListener(v -> selectTab(2));
         badgeMap.setOnClickListener(v -> {
             if (service != null && service.bluetooth != null && service.bluetooth.basicMode()) {
                 service.bluetooth.setBasicMode(false);
                 android.widget.Toast.makeText(this, "Đã bật ảnh bản đồ trên ESP32", android.widget.Toast.LENGTH_SHORT).show();
                 changed();
             } else {
-                selectTab(3);
+                selectTab(2);
             }
         });
         statusScroll.addView(readyStrip);
@@ -751,6 +762,39 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(demoLabel, false);
         show(turnBanner, false);
         topOverlay.addView(turnBanner, new LinearLayout.LayoutParams(-1, -2));
+
+        // Game Mode top bar (visible when SimDrive interactive driving is active)
+        simTopBar = new LinearLayout(this);
+        simTopBar.setGravity(Gravity.CENTER_VERTICAL);
+        simTopBar.setBackground(shapeBorder(0xf00d4e47, GOOD, 18));
+        simTopBar.setElevation(dp(8));
+        simTopBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams stbLp = new LinearLayout.LayoutParams(-1, -2);
+        stbLp.topMargin = dp(8);
+        simBarStatus = text("🎮 LÁI THỬ · B 000°", 13, Color.WHITE, true);
+        simTopBar.addView(simBarStatus, new LinearLayout.LayoutParams(0, -2, 1));
+        Button simPickBtn = button("🎯 Đích", false, v -> {
+            weatherSearch = false; originSearch = false; searchDialog();
+        });
+        simPickBtn.setBackground(shape(HERO_DARK, 16));
+        simPickBtn.setTextColor(0xff8be8ce);
+        simPickBtn.setTextSize(12); simPickBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        simPickBtn.setPadding(dp(10), 0, dp(10), 0); simPickBtn.setMinHeight(0);
+        simTopBar.addView(simPickBtn, new LinearLayout.LayoutParams(-2, dp(34)));
+        Button simExitBtn = button("■ Thoát", false, v -> {
+            simSteerL = simSteerR = simGas = simBrake = false;
+            if (service != null) service.stopSim();
+        });
+        simExitBtn.setBackground(shape(STOP_RED, 16));
+        simExitBtn.setTextColor(Color.WHITE);
+        simExitBtn.setTextSize(12); simExitBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        simExitBtn.setPadding(dp(10), 0, dp(10), 0); simExitBtn.setMinHeight(0);
+        LinearLayout.LayoutParams seLp = new LinearLayout.LayoutParams(-2, dp(34));
+        seLp.leftMargin = dp(6);
+        simTopBar.addView(simExitBtn, seLp);
+        show(simTopBar, false);
+        topOverlay.addView(simTopBar, stbLp);
+
         home.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         mapTools = column();
@@ -836,6 +880,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(awakeChip, false);
         LinearLayout actions = add(navigation, new LinearLayout(this));
         bottomStack.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
+
+        // Floating ergonomic Gamepad driving overlay (left: ◀ ▶ steer, center: speed/cruise, right: ▲ Ga / ▼ Phanh)
+        simPad = buildSimPad();
+        show(simPad, false);
+        bottomStack.addView(simPad, new LinearLayout.LayoutParams(-1, -2));
+
         home.addView(bottomStack, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         driveButton = button("Bắt đầu đi", true, v -> {
@@ -1153,6 +1203,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(more, false);
 
         appCard.addView(dividerLine());
+        Button openDemoBtn = settingsActionRow("🎮  Phòng Demo & Lái thử ESP32", "Mở  ›", v -> openDemoLab(true));
+        openDemoBtn.setTextColor(GOOD);
+        openDemoBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        appCard.addView(openDemoBtn);
+        appCard.addView(dividerLine());
         Button toggleExtras = settingsActionRow("Mặt đồng hồ, Thời tiết & Nhạc", "Mở rộng  ›", v -> {
             boolean open = extrasWrap.getVisibility() != View.VISIBLE;
             show(extrasWrap, open);
@@ -1180,15 +1235,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         settingsScroll.setBackgroundColor(PAGE);
         settingsScroll.addView(page);
 
-        // Build Tab 2 — Demo Lab (Full App & ESP32-S3 Test Suite)
+        // Build Demo Lab sub-screen (opened from Settings -> Phòng Demo & Lái thử)
         buildDemoLab();
+        show(demoScroll, false);
 
-        // Assemble 4-screen FrameLayout + 4-tab bottom navigation bar
+        // Assemble 3-screen FrameLayout + Demo Lab overlay + clean 3-tab bottom navigation bar
         FrameLayout content = new FrameLayout(this);
         content.addView(homeTabRoot, new FrameLayout.LayoutParams(-1, -1));
         content.addView(home, new FrameLayout.LayoutParams(-1, -1));
-        content.addView(demoScroll, new FrameLayout.LayoutParams(-1, -1));
         content.addView(settingsScroll, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(demoScroll, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
 
         buildBottomNav();
@@ -1197,7 +1253,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         // Legacy fields unused visually
         tabs = new LinearLayout(this);
         mapTab = button("Bản đồ", true, v -> selectTab(1));
-        deviceTab = button("Cài đặt", false, v -> selectTab(3));
+        deviceTab = button("Cài đặt", false, v -> selectTab(2));
 
         setContentView(root);
         selectTab(0);
@@ -1297,7 +1353,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 service.bluetooth.setBasicMode(false);
                 if (!ready && !service.bluetooth.busy()) {
                     if (service.bluetooth.knowsScreen()) service.bluetooth.retryNow();
-                    else selectTab(3);
+                    else selectTab(2);
                 }
             } else {
                 service.bluetooth.setBasicMode(true);
@@ -1310,7 +1366,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         heroRight.addView(heroDivider());
         heroRight.addView(heroMenuRow("👁", "Xem bản đồ", v -> selectTab(1)));
         heroRight.addView(heroDivider());
-        heroRight.addView(heroMenuRow("▷", "Phòng Demo", v -> selectTab(2)));
+        heroRight.addView(heroMenuRow("🎮", "Demo & Lái thử", v -> openDemoLab(true)));
         heroTop.addView(heroRight, new LinearLayout.LayoutParams(0, -2, 1));
         heroCard.addView(heroTop, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1558,21 +1614,24 @@ public final class MainActivity extends Activity implements NavigationService.Li
         bottomNav.setBackground(navBg);
         bottomNav.setElevation(dp(12));
 
-        String[] icons = {"⌂", "🗺", "▶", "⚙"};
-        String[] titles = {"Trang chính", "Bản đồ", "Demo", "Cài đặt"};
-        for (int i = 0; i < 4; i++) {
+        String[] icons = {"⌂", "🗺", "⚙"};
+        String[] titles = {"Trang chính", "Bản đồ", "Cài đặt"};
+        for (int i = 0; i < 3; i++) {
             final int idx = i;
             LinearLayout tab = column();
             tab.setGravity(Gravity.CENTER);
             tab.setPadding(0, dp(6), 0, dp(6));
             tab.setBackground(rippleBorderless());
-            TextView ic = text(icons[i], 19, MUTED, false);
+            TextView ic = text(icons[i], 20, MUTED, false);
             ic.setGravity(Gravity.CENTER);
             TextView lb = text(titles[i], 11, MUTED, true);
             lb.setGravity(Gravity.CENTER);
             tab.addView(ic);
             tab.addView(lb);
-            tab.setOnClickListener(v -> selectTab(idx));
+            tab.setOnClickListener(v -> {
+                openDemoLab(false);
+                selectTab(idx);
+            });
             navTabs[i] = tab;
             navIcons[i] = ic;
             navLabels[i] = lb;
@@ -1580,25 +1639,194 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private Button holdPadButton(String label, int idleBg, int activeBg, int stroke, int textColor,
+                                 java.util.function.Consumer<Boolean> onHold) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(textColor);
+        b.setTextSize(17);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setStateListAnimator(null);
+        b.setMinHeight(0);
+        b.setPadding(0, 0, 0, 0);
+        b.setBackground(shapeBorder(idleBg, stroke, 22));
+        b.setElevation(dp(8));
+        b.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                v.setBackground(shapeBorder(activeBg, GOOD, 22));
+                v.setScaleX(0.95f); v.setScaleY(0.95f);
+                onHold.accept(true);
+                return true;
+            }
+            if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.setBackground(shapeBorder(idleBg, stroke, 22));
+                v.setScaleX(1f); v.setScaleY(1f);
+                onHold.accept(false);
+                return true;
+            }
+            return true;
+        });
+        return b;
+    }
+
+    private void syncSimPad() {
+        if (service != null) service.setSimControls(simSteerL, simSteerR, simGas, simBrake);
+    }
+
+    private LinearLayout buildSimPad() {
+        LinearLayout pad = new LinearLayout(this);
+        pad.setGravity(Gravity.BOTTOM);
+        pad.setPadding(dp(14), dp(8), dp(14), dp(14));
+        pad.setMotionEventSplittingEnabled(true);
+
+        // Left steering cluster: ◀ (Left) & ▶ (Right)
+        LinearLayout steerRow = new LinearLayout(this);
+        steerRow.setGravity(Gravity.CENTER_VERTICAL);
+        steerRow.setMotionEventSplittingEnabled(true);
+        Button btnLeft = holdPadButton("◀", 0xe615171a, TEAL_BTN, 0x5522c58b, Color.WHITE, down -> {
+            simSteerL = down; syncSimPad();
+        });
+        btnLeft.setTextSize(24);
+        Button btnRight = holdPadButton("▶", 0xe615171a, TEAL_BTN, 0x5522c58b, Color.WHITE, down -> {
+            simSteerR = down; syncSimPad();
+        });
+        btnRight.setTextSize(24);
+        steerRow.addView(btnLeft, new LinearLayout.LayoutParams(dp(66), dp(66)));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(dp(66), dp(66));
+        rLp.leftMargin = dp(10);
+        steerRow.addView(btnRight, rLp);
+        pad.addView(steerRow, new LinearLayout.LayoutParams(-2, -2));
+
+        // Center live speed + quick cruise / cancel route
+        LinearLayout midCol = column();
+        midCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout speedBox = column();
+        speedBox.setGravity(Gravity.CENTER);
+        speedBox.setBackground(shapeBorder(0xeb101418, borderInk(), 18));
+        speedBox.setPadding(dp(12), dp(6), dp(12), dp(6));
+        simSpeedVal = text("0", 24, GOOD, true);
+        simSpeedVal.setGravity(Gravity.CENTER);
+        speedBox.addView(simSpeedVal);
+        TextView unit = text("km/h · chạm 40", 9, MUTED, true);
+        unit.setGravity(Gravity.CENTER);
+        speedBox.addView(unit);
+        speedBox.setOnClickListener(v -> {
+            if (service != null) service.setSimSpeedKmh(service.simSpeedKmh() >= 35 ? 0 : 40);
+        });
+        midCol.addView(speedBox, new LinearLayout.LayoutParams(-2, -2));
+
+        simCancelRouteBtn = button("Hủy tuyến", false, v -> {
+            if (service != null) service.cancelDrive();
+        });
+        simCancelRouteBtn.setBackground(shapeBorder(0xeb1d2228, borderInk(), 14));
+        simCancelRouteBtn.setTextColor(Color.WHITE);
+        simCancelRouteBtn.setTextSize(11);
+        simCancelRouteBtn.setMinHeight(0);
+        simCancelRouteBtn.setPadding(dp(10), 0, dp(10), 0);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(-2, dp(30));
+        crLp.topMargin = dp(6);
+        show(simCancelRouteBtn, false);
+        midCol.addView(simCancelRouteBtn, crLp);
+        pad.addView(midCol, new LinearLayout.LayoutParams(0, -2, 1));
+
+        // Right pedal cluster: ▲ Ga (accelerate) stacked above ▼ Phanh (brake)
+        LinearLayout pedalCol = column();
+        pedalCol.setMotionEventSplittingEnabled(true);
+        Button btnGas = holdPadButton("▲  GA", 0xf00f6c61, 0xff22c58b, GOOD, Color.WHITE, down -> {
+            simGas = down; syncSimPad();
+        });
+        btnGas.setTextSize(14);
+        Button btnBrake = holdPadButton("▼  PHANH", 0xf0b42318, STOP_RED, 0x88ff6b6b, Color.WHITE, down -> {
+            simBrake = down; syncSimPad();
+        });
+        btnBrake.setTextSize(12);
+        pedalCol.addView(btnGas, new LinearLayout.LayoutParams(dp(84), dp(54)));
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(dp(84), dp(42));
+        brLp.topMargin = dp(8);
+        pedalCol.addView(btnBrake, brLp);
+        pad.addView(pedalCol, new LinearLayout.LayoutParams(-2, -2));
+
+        return pad;
+    }
+
+    private void openDemoLab(boolean open) {
+        if (demoLabOpen == open) return;
+        demoLabOpen = open;
+        show(demoScroll, open);
+        if (open) {
+            demoScroll.animate().cancel();
+            demoScroll.setAlpha(0f);
+            demoScroll.setTranslationY(dp(14));
+            demoScroll.animate().alpha(1f).translationY(0f).setDuration(175)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        }
+        if (service != null) changed();
+    }
+
     private void buildDemoLab() {
         LinearLayout col = column();
         col.setPadding(dp(18), dp(14), dp(18), dp(28));
 
-        // 1. Header
+        // 1. Sub-page Header with Back button (opened from Settings)
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        Button backBtn = button("‹", false, v -> openDemoLab(false));
+        backBtn.setBackground(shapeBorder(CARD, borderInk(), 21));
+        backBtn.setTextSize(24);
+        backBtn.setPadding(0, 0, 0, dp(2));
+        backBtn.setMinHeight(0);
+        top.addView(backBtn, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
         LinearLayout titleCol = column();
-        titleCol.addView(text("Phòng Demo", 26, INK, true));
+        titleCol.setPadding(dp(12), 0, dp(8), 0);
+        titleCol.addView(text("Phòng Demo & Lái thử", 21, INK, true));
         titleCol.addView(text("Test toàn bộ app & màn ESP32-S3", 12, MUTED, false));
         top.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
-        demoBleBadge = text("○ Chưa nối", 12, MUTED, true);
+        demoBleBadge = text("○ Chưa nối", 11, MUTED, true);
         demoBleBadge.setBackground(shapeBorder(CARD, borderInk(), 14));
-        demoBleBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
-        demoBleBadge.setOnClickListener(v -> selectTab(3));
+        demoBleBadge.setPadding(dp(9), dp(5), dp(9), dp(5));
+        demoBleBadge.setOnClickListener(v -> { openDemoLab(false); selectTab(2); });
         top.addView(demoBleBadge, new LinearLayout.LayoutParams(-2, -2));
         col.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
-        // 2. Emerald Hero Live Simulator Card
+        // 2. Featured Game Mode Card: Drive virtual motorcycle on real Map!
+        LinearLayout simCard = column();
+        simCard.setBackground(shapeBorder(0xff0b3d37, GOOD, 22));
+        simCard.setElevation(dp(8));
+        simCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams simCardLp = new LinearLayout.LayoutParams(-1, -2);
+        simCardLp.topMargin = dp(14);
+        simCard.addView(text("🎮  Lái xe trên bản đồ (như chơi game)", 16, Color.WHITE, true));
+        TextView simDesc = text("Dùng phím ◀ ▶ ▲ ▼ điều khiển xe trực tiếp trên bản đồ thật để test chỉ đường, rẽ sang đường khác cho app tự vẽ lại tuyến & xem đồng bộ trên ESP32-S3.", 12, 0xffcbece4, false);
+        LinearLayout.LayoutParams sdLp = new LinearLayout.LayoutParams(-1, -2);
+        sdLp.topMargin = dp(6);
+        simCard.addView(simDesc, sdLp);
+        demoSimBtn = button("🎮  Mở bản đồ & Lái thử ngay", false, v -> {
+            if (service == null) return;
+            if (service.simActive()) {
+                simSteerL = simSteerR = simGas = simBrake = false;
+                service.stopSim();
+            } else {
+                service.startSim();
+                openDemoLab(false);
+                selectTab(1);
+            }
+        });
+        demoSimBtn.setBackground(shape(Color.WHITE, 20));
+        demoSimBtn.setTextColor(0xff0b3d37);
+        demoSimBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        demoSimBtn.setTextSize(14);
+        demoSimBtn.setMinHeight(0);
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(-1, dp(46));
+        sbLp.topMargin = dp(12);
+        simCard.addView(demoSimBtn, sbLp);
+        col.addView(simCard, simCardLp);
+
+        // 3. Emerald Hero Auto-Demo Simulator Card
         LinearLayout hero = column();
         hero.setBackground(shape(HERO, 24));
         hero.setElevation(dp(8));
@@ -1609,7 +1837,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout heroRow = new LinearLayout(this);
         heroRow.setGravity(Gravity.CENTER_VERTICAL);
         demoPreviewCard = new HudPreviewCard(this);
-        demoPreviewCard.setOnClickListener(v -> selectTab(1));
+        demoPreviewCard.setOnClickListener(v -> { openDemoLab(false); selectTab(1); });
         heroRow.addView(demoPreviewCard, new LinearLayout.LayoutParams(dp(94), dp(164)));
 
         LinearLayout heroCtrl = column();
@@ -1895,7 +2123,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         Button musBtn = button("🎵 Nhạc", false, v -> {
             if (service != null) { if (service.demoActive()) service.stopDemo(); utility(5); }
         });
-        Button mapBtn = button("🗺 Xem Map", true, v -> selectTab(1));
+        Button mapBtn = button("🗺 Xem Map", true, v -> { openDemoLab(false); selectTab(1); });
         Button[] utils = {clkBtn, wthBtn, musBtn, mapBtn};
         for (int i = 0; i < utils.length; i++) {
             utils[i].setTextSize(12); utils[i].setMinHeight(0); utils[i].setPadding(dp(2), 0, dp(2), 0);
@@ -1912,16 +2140,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
 
     private void selectTab(int tab) {
-        int next = Math.max(0, Math.min(3, tab));
+        int next = Math.max(0, Math.min(2, tab));
         boolean changedTab = firstTabSelect || next != activeTab;
         firstTabSelect = false;
         activeTab = next;
         if (activeTab != 1) { chromeHidden = false; expanded = false; }
         show(homeTabRoot, activeTab == 0);
         show(home, activeTab == 1);
-        show(demoScroll, activeTab == 2);
-        show(settingsScroll, activeTab == 3);
-        for (int i = 0; i < 4; i++) {
+        show(settingsScroll, activeTab == 2);
+        for (int i = 0; i < 3; i++) {
             boolean active = i == activeTab;
             setColorIf(navIcons[i], active ? GOOD : MUTED);
             setColorIf(navLabels[i], active ? GOOD : MUTED);
@@ -1935,8 +2162,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
         if (changedTab) {
             View target = activeTab == 0 ? homeTabRoot
-                : activeTab == 1 ? home
-                : activeTab == 2 ? demoScroll : settingsScroll;
+                : activeTab == 1 ? home : settingsScroll;
             target.animate().cancel();
             target.setAlpha(0f);
             target.setTranslationY(activeTab == 1 ? 0f : dp(10));
@@ -1980,23 +2206,27 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private void startSelected(){
         if(service==null || service.destination==null)return;
-        if(!has(Manifest.permission.ACCESS_FINE_LOCATION)){
-            android.widget.Toast.makeText(this,"Cấp quyền vị trí chính xác, sau đó bấm Bắt đầu đi.",android.widget.Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
-            return;
+        if (!service.simActive()) {
+            if(!has(Manifest.permission.ACCESS_FINE_LOCATION)){
+                android.widget.Toast.makeText(this,"Cấp quyền vị trí chính xác, sau đó bấm Bắt đầu đi.",android.widget.Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
+                return;
+            }
+            android.location.LocationManager gps=getSystemService(android.location.LocationManager.class);
+            if(gps!=null && !gps.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)){
+                android.widget.Toast.makeText(this,"Bật GPS rồi bấm Bắt đầu đi.",android.widget.Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
+            }
+            if(!service.running())begin();
         }
-        android.location.LocationManager gps=getSystemService(android.location.LocationManager.class);
-        if(gps!=null && !gps.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)){
-            android.widget.Toast.makeText(this,"Bật GPS rồi bấm Bắt đầu đi.",android.widget.Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
-        }
-        if(!service.running())begin();
         service.startDrive();
-        selectTab(0);
+        // Stay on the interactive Map with Gamepad controls when in Game Mode!
+        selectTab(service.simActive() ? 1 : 0);
     }
 
     private void showPage(boolean maps) {
-        selectTab(maps ? 1 : 3);
+        openDemoLab(false);
+        selectTab(maps ? 1 : 2);
     }
 
     @Override protected void onStart(){
@@ -2067,6 +2297,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean known = service.bluetooth.knowsScreen();
         boolean busy = "scanning".equals(state) || "connecting".equals(state) || "pairing".equals(state);
         boolean demo = service.demoActive();
+        boolean sim = service.simActive();
         boolean selectedPlace = service.destination != null;
         boolean basicModeOn = service.bluetooth.basicMode();
         boolean sendingMap = ready && service.sendsMap();
@@ -2074,13 +2305,19 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean showChrome = !chromeHidden;
         int acc = service.fixAccuracyMeters();
 
-        show(bottomNav, activeTab != 1 || showChrome);
-        if (updating || (stayAwake && service.navigating && service.drive != null)) {
+        show(bottomNav, demoLabOpen || activeTab != 1 || showChrome);
+        if (updating || sim || (stayAwake && service.navigating && service.drive != null)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         loadRecent();
+
+        // Demo Lab sub-screen overlay (opened from Settings -> Phòng Demo & Lái thử)
+        if (demoLabOpen) {
+            updateDemoTab(ready, busy, demo, sim, basicModeOn);
+            return;
+        }
 
         // Tab 0 (Trang chính): skip Map & Settings work completely for 120Hz scrolling.
         if (activeTab == 0) {
@@ -2088,14 +2325,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
             return;
         }
 
-        // Tab 2 (Demo Lab): live interactive ESP32 & app tester, zero relayout overhead.
+        // Tab 2 (Cài đặt): skip Home & Map work completely; diff BLE device rows.
         if (activeTab == 2) {
-            updateDemoTab(ready, busy, demo, basicModeOn);
-            return;
-        }
-
-        // Tab 3 (Cài đặt): skip Home & Map work completely; diff BLE device rows.
-        if (activeTab == 3) {
             setTextIf(watchTitle, updating ? "Đang cập nhật ESP32" : ready ? "ESP32-S3 LCD147 · Đã nối"
                 : known ? "ESP32-S3 · Đang chờ" : "Chưa kết nối ESP32");
             setColorIf(watchTitle, ready ? GOOD : INK);
@@ -2196,14 +2427,22 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
 
         // Tab 1 (Bản đồ): zero unnecessary background allocations or relayouts!
-        boolean urgentAlert = !demo && !selectedPlace && (
+        boolean showSimPad = sim && !service.inspecting;
+        boolean urgentAlert = !demo && !sim && !selectedPlace && (
             !has(Manifest.permission.ACCESS_FINE_LOCATION)
             || !service.running()
             || (ready && basicModeOn)
             || !batteryIgnored);
-        show(topOverlay, showChrome || guidingNow || demo);
+        show(topOverlay, showChrome || guidingNow || demo || sim);
+        show(simTopBar, sim);
+        show(simPad, showSimPad);
+        if (sim) {
+            setTextIf(simBarStatus, "🎮 LÁI THỬ · " + service.simCompass() + (ready ? " · ESP32" : ""));
+            setTextIf(simSpeedVal, String.valueOf(service.simSpeedKmh()));
+            show(simCancelRouteBtn, service.navigating);
+        }
         show(mapTools, showChrome);
-        show(navigation, selectedPlace || demo || (showChrome && urgentAlert));
+        show(navigation, (!showSimPad && selectedPlace) || demo || (showChrome && urgentAlert));
         int espKey = (ready ? 2 : busy ? 1 : 0) + (darkMode ? 8 : 0);
         if (espKey != lastEspFabKey) {
             lastEspFabKey = espKey;
@@ -2211,7 +2450,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             quickEspFab.setBackground(shapeBorder(ready ? (darkMode ? 0xf2112924 : 0xf7e6f7f0) : CARD,
                 ready ? tintOf(GOOD, 120) : borderInk(), 25));
         }
-        show(readyStrip, showChrome && !demo && !selectedPlace && !guidingNow);
+        show(readyStrip, showChrome && !demo && !sim && !selectedPlace && !guidingNow);
         if (readyStrip.getVisibility() == View.VISIBLE) {
             setTextIf(badgeHud, ready ? "● HUD đã nối" : busy ? "◐ Đang nối HUD" : "○ Chưa nối HUD");
             int hudKey = (ready ? 1 : 0) + (darkMode ? 4 : 0);
@@ -2242,7 +2481,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     sendingMap ? tintOf(GOOD, 110) : (ready && basicModeOn) ? tintOf(WAIT, 110) : borderInk(), 16));
             }
         }
-        boolean showRecent = showChrome && !demo && !selectedPlace && !guidingNow;
+        boolean showRecent = showChrome && !demo && !sim && !selectedPlace && !guidingNow;
         show(recentStripScroll, showRecent);
         if (showRecent) {
             StringBuilder rk = new StringBuilder(darkMode ? "D" : "L");
@@ -2294,7 +2533,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             setTextIf(awakeChip, stayAwake ? "☀ Màn hình: Luôn sáng (chạm để đổi)" : "🌙 Màn hình: Tự tắt (chạm để giữ sáng)");
         }
         searchButton.setEnabled(!updating && !demo && (!selectedPlace || service.inspecting));
-        show(searchRow, !demo && !guidingNow && (!selectedPlace || service.inspecting));
+        show(searchRow, !demo && !sim && !guidingNow && (!selectedPlace || service.inspecting));
         show(originButton, service.inspecting && !updating);
         setTextIf(originButton, service.manualStart == null ? "Điểm đi" : "Đổi điểm đi");
         setTextIf(searchButton, service.inspecting ? "Đổi điểm đến" : "Bạn muốn đi đâu?");
@@ -2319,7 +2558,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         String speedNum = speed < 0 ? "--" : String.valueOf(Math.round(speed / 10f));
         setTextIf(speedTitle, speedNum + " km/h");
         setTextIf(speedFabVal, speedNum);
-        show(speedFab, showChrome && !service.inspecting);
+        show(speedFab, showChrome && !service.inspecting && !showSimPad);
         String[] turns = {"↑  Đi thẳng", "↰  Rẽ trái", "↱  Rẽ phải", "Vòng xuyến", "Đến đích", "Quay đầu", "Quay phải"};
         int turn = Math.max(0, Math.min(6, service.previewTurn()));
         String turnLine = turn == 4 ? "Cuối tuyến" : turns[turn] + (turn == 4 ? "" : service.previewMeters() == 0 && turn != 0 ? " ngay" : " · " + PlaceSearch.distanceLabel(service.previewMeters()));
@@ -2456,10 +2695,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
     }
 
-    private void updateDemoTab(boolean ready, boolean busy, boolean demo, boolean basicModeOn) {
+    private void updateDemoTab(boolean ready, boolean busy, boolean demo, boolean sim, boolean basicModeOn) {
         setTextIf(demoBleBadge, ready ? ("● ESP32 · MTU " + service.bluetooth.mtu())
             : busy ? "◐ Đang nối…" : "○ Chưa nối");
         setColorIf(demoBleBadge, ready ? GOOD : busy ? WAIT : MUTED);
+        setTextIf(demoSimBtn, sim ? "■  Đang Lái thử (Bấm để dừng)" : "🎮  Mở bản đồ & Lái thử ngay");
+        if (!Boolean.valueOf(sim).equals(demoSimBtn.getTag())) {
+            demoSimBtn.setTag(sim);
+            demoSimBtn.setBackground(shape(sim ? STOP_RED : Color.WHITE, 20));
+            setColorIf(demoSimBtn, sim ? Color.WHITE : 0xff0b3d37);
+        }
 
         String nowClock = formatClock(System.currentTimeMillis());
         int turn = demo ? Math.max(0, Math.min(6, service.previewTurn())) : 2;

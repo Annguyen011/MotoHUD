@@ -184,6 +184,18 @@ public final class DriveRouteTest {
         check(routeB.adoptFrom(new NavEngine.Fix(0.0006, 0.00015, 6, 8, 1, 90, 6000), 6000));
         check(routeB.along > 70 && routeB.turn == 1);
 
+        // Interactive SimDrive motorcycle game physics (throttle, steer, brake, geodesic move).
+        SimDrive sim = new SimDrive(10.7718, 106.6982, 0.0, 1000);
+        sim.setControls(false, false, true, false);
+        for (int t = 1100; t <= 2000; t += 100) sim.step(t);
+        check(sim.speedKmh() >= 20 && sim.lat > 10.7718 && Math.abs(sim.lon - 106.6982) < 1e-6);
+        sim.setControls(false, true, true, false);
+        for (int t = 2100; t <= 3000; t += 100) sim.step(t);
+        check(sim.headingDeg > 60 && sim.headingDeg < 90 && sim.lon > 106.6982);
+        sim.setControls(false, false, false, true);
+        for (int t = 3100; t <= 5000; t += 100) sim.step(t);
+        check(sim.speedKmh() == 0 && sim.toFix(5000).guidance(5000));
+
         System.out.println("Standalone route + BLE guidance tests passed");
     }
 }

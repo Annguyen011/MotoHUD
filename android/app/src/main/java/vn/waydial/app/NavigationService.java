@@ -99,6 +99,7 @@ public final class NavigationService extends Service implements LocationListener
     private volatile String diagnostic = "waiting";
     private boolean previewActive;
     private DemoRide demo;
+    private SimDrive sim;
     boolean demoLoop = true, demoVoice = false;
     int demoSpeedKmh = 32, demoAlertMode = DemoRide.ALERT_AUTO, demoTurnOverride = -1;
     private int demoShowcaseStep = -1;
@@ -158,6 +159,7 @@ public final class NavigationService extends Service implements LocationListener
 
     NavEngine.Point searchOrigin() {
         long now = SystemClock.elapsedRealtime();
+        if (sim != null) return sim.toFix(now);
         if (fix != null && fix.fresh(now) && fix.accuracy <= 100) return fix;
         Location last = lastPlace();
         if (last == null) return null;
@@ -166,6 +168,10 @@ public final class NavigationService extends Service implements LocationListener
 
     private NavEngine.Point previewOrigin(boolean[] estimatedOut) {
         long now = SystemClock.elapsedRealtime();
+        if (sim != null) {
+            estimatedOut[0] = false;
+            return sim.toFix(now);
+        }
         if (fix != null && fix.previewable(now)) {
             estimatedOut[0] = fix.accuracy > 35;
             return fix;
@@ -684,8 +690,8 @@ public final class NavigationService extends Service implements LocationListener
         if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
             boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
-            bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
-                repeat?-1:speed,0,0,previewShape,hasCoarseFix()?place:null,0,0);
+            bluetooth.publish(sim != null, previewGuidance, previewGuidance?previewTurn:0, previewGuidance?previewMeters:0,
+                repeat?-1:speed, 0, 0, previewShape, hasCoarseFix()?place:null, 0, 0);
             publishedFix=previewGuidance && fix!=null?fix.time:-1;
             publishedAt=now;sentTurn=previewTurn;
         }
@@ -697,7 +703,8 @@ public final class NavigationService extends Service implements LocationListener
             if (running) getSystemService(NotificationManager.class).notify(NOTICE, notification());
         }
         changed();
-        main.postDelayed(tick, bluetooth != null && bluetooth.isReady() ? DRIVE_TICK_MS : TICK_MS);
+        long delayMs = sim != null ? 90L : (bluetooth != null && bluetooth.isReady() ? DRIVE_TICK_MS : TICK_MS);
+        main.postDelayed(tick, delayMs);
     }
 
     boolean canRetry(){return navigating && !routing && drive==null;}
@@ -736,11 +743,59 @@ public final class NavigationService extends Service implements LocationListener
     void previewActive(boolean value) {
         previewActive = value;
         if (!value && demo != null) stopDemo();
+        if (!value && sim != null) sim.setControls(false, false, false, false);
         else follow();
+    }
+
+    boolean simActive() { return sim != null; }
+    String simCompass() { return sim == null ? "" : sim.compassLabel(); }
+    int simSpeedKmh() { return sim == null ? 0 : sim.speedKmh(); }
+
+    void startSim() {
+        if ("updating".equals(screen.optString("state"))) return;
+        if (demo != null) stopDemo();
+        if (sim != null) { changed(); return; }
+        long now = SystemClock.elapsedRealtime();
+        NavEngine.Point origin = searchOrigin();
+        double startLat = origin != null ? origin.lat : Campus.LAT[0];
+        double startLon = origin != null ? origin.lon : Campus.LON[0];
+        sim = new SimDrive(startLat, startLon, 0.0, now);
+        fix = sim.toFix(now);
+        previewFrame = sim.toFrame();
+        previewSpeed = 0;
+        previewArea = "Lái thử · " + sim.compassLabel();
+        waze.sync(false);
+        follow();
+        changed();
+    }
+
+    void stopSim() {
+        if (sim == null) return;
+        sim = null;
+        if (destination != null) cancelDrive();
+        fix = null;
+        previewFrame = null; previewShape = null; previewSpeed = -1;
+        previewGuidance = false; previewArea = ""; previewStreet = "";
+        bluetooth.guideInfo(0, 0, "", "");
+        bluetooth.clearScreen();
+        follow();
+        changed();
+    }
+
+    void setSimControls(boolean left, boolean right, boolean gas, boolean brake) {
+        if (sim != null) sim.setControls(left, right, gas, brake);
+    }
+
+    void setSimSpeedKmh(int kmh) {
+        if (sim != null) {
+            sim.setSpeedKmh(kmh);
+            changed();
+        }
     }
 
     void startDemo() {
         if (destination!=null || "updating".equals(screen.optString("state"))) return;
+        if (sim != null) stopSim();
         if (demo != null) { changed(); return; }
         long now = SystemClock.elapsedRealtime();
         demo = new DemoRide(now, MapSource.nextId());
@@ -1022,16 +1077,16 @@ public final class NavigationService extends Service implements LocationListener
     private void changed() { if (listener != null) listener.changed(); }
 
     boolean running() { return running; }
-    boolean hasFix() { return fix != null && fix.usable(SystemClock.elapsedRealtime()); }
-    boolean hasCoarseFix() { return fix != null && fix.previewable(SystemClock.elapsedRealtime()); }
-    int fixAccuracyMeters() { return fix != null && Double.isFinite(fix.accuracy) ? (int) Math.round(fix.accuracy) : -1; }
-    boolean sendsMap() { return listening && held(SystemClock.elapsedRealtime()) && bluetooth.showsMap(); }
+    boolean hasFix() { return sim != null || (fix != null && fix.usable(SystemClock.elapsedRealtime())); }
+    boolean hasCoarseFix() { return sim != null || (fix != null && fix.previewable(SystemClock.elapsedRealtime())); }
+    int fixAccuracyMeters() { return sim != null ? 5 : (fix != null && Double.isFinite(fix.accuracy) ? (int) Math.round(fix.accuracy) : -1); }
+    boolean sendsMap() { return (sim != null || (listening && held(SystemClock.elapsedRealtime()))) && bluetooth.showsMap(); }
     boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
     /** Matches GPS, the Waze link and the wake lock to whether the screen is connected. */
     private void follow() {
         boolean connected = running && bluetooth != null && bluetooth.isReady();
-        boolean wanted = running && (connected || previewActive || navigating || waitingForFix) && demo == null;
+        boolean wanted = running && (connected || previewActive || navigating || waitingForFix) && demo == null && sim == null;
         if (wanted && !listening && locating) {
             for(String provider:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER,"fused"}){
                 try {
@@ -1058,7 +1113,7 @@ public final class NavigationService extends Service implements LocationListener
             if(!previewActive || !running || demo!=null)extras.music.stop();
         }
         main.removeCallbacks(tick);
-        if (demo != null || wanted || connected || waitingForFix) main.post(tick);
+        if (demo != null || sim != null || wanted || connected || waitingForFix) main.post(tick);
     }
 
     /** Good enough for the weather, also indoors. */
@@ -1079,6 +1134,7 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     @Override public void onLocationChanged(Location location) {
+        if (sim != null) return;
         NavEngine.Fix next;
         try { next = new NavEngine.Fix(location.getLatitude(),location.getLongitude(),
             location.hasAccuracy()?location.getAccuracy():Double.NaN,
@@ -1134,6 +1190,44 @@ public final class NavigationService extends Service implements LocationListener
                 sample.speedLimit > 0 ? ("Giới hạn " + sample.speedLimit + " · DEMO") : "CHẾ ĐỘ DEMO");
             changed();
             main.postDelayed(tick, 180);
+            return;
+        }
+        if (sim != null) {
+            if ("updating".equals(screen.optString("state"))) {
+                stopSim();
+                return;
+            }
+            sim.step(now);
+            fix = sim.toFix(now);
+            NavEngine.Frame simFrame = sim.toFrame();
+            if (inspecting && destination != null) {
+                previewFrame = simFrame;
+                previewSpeed = sim.speedTenths();
+                previewArea = "Lái thử · " + sim.compassLabel();
+                bluetooth.destination(destination.label, 1, destinationMap);
+                bluetooth.guideInfo(0, 0, "", "");
+                bluetooth.clearScreen();
+                if (bluetooth.showsMap() && destinationMap == null && destinationSource != null) destinationSource.centerOn(destination);
+                changed();
+                main.postDelayed(tick, 120);
+                return;
+            }
+            if (navigating) {
+                driveTick(now, simFrame, sim.speedTenths());
+                return;
+            }
+            previewFrame = simFrame;
+            previewShape = null;
+            previewTurn = 0;
+            previewMeters = 0;
+            previewSpeed = sim.speedTenths();
+            previewGuidance = false;
+            previewArea = "Lái thử · " + sim.compassLabel();
+            previewStreet = "";
+            if (bluetooth.showsMap()) map.update(simFrame, sim.speedMs);
+            bluetooth.publish(true, false, 0, 0, sim.speedTenths(), 0, 0, null, simFrame, 0, 0);
+            changed();
+            main.postDelayed(tick, 90);
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();
