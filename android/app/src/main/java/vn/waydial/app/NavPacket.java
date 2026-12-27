@@ -18,6 +18,17 @@ final class NavPacket {
             .put(packet).put((byte)0x57).put((byte)0x53).put((byte)type).putShort((short)meters).array();
     }
 
+    // Keep the nearest continuous part rather than dropping the whole line on a small MTU.
+    static byte[] fitRoute(byte[] base, short[] shape, int mtu) {
+        if (shape==null || shape.length%2!=0 || shape.length<4 || shape.length>32) return base;
+        int pairs=Math.min(shape.length/2,(mtu-3-base.length-1)/4);
+        if(pairs<2)return base;
+        int start=0;
+        // Skip points already passed, but retain the segment containing the rider.
+        while(start+pairs<shape.length/2 && shape[2*start+3]<=0) start++;
+        return withShape(base, java.util.Arrays.copyOfRange(shape,2*start,2*(start+pairs)));
+    }
+
     /** Appends a route shape (count, then i16 right/forward pairs in half metres) to a packet. */
     static byte[] withShape(byte[] packet, short[] shape) {
         if (shape == null || shape.length < 4 || shape.length % 2 != 0 || shape.length > 32) return packet;

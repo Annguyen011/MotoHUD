@@ -15,6 +15,11 @@ public final class NavPacketTest {
         require(shape.length==29 && shape[20]==2);
         require(NavPacket.withSign(base,1,100,23)==base);
         require(NavPacket.withSign(base,1,100,247).length==25);
+        short[] road={0,-50,0,-10,0,30,40,30};
+        require(NavPacket.fitRoute(base,road,23)==base);
+        byte[] small=NavPacket.fitRoute(base,road,32);
+        require(small.length==29 && small[20]==2 && small[23]==-10 && small[27]==30);
+        require(NavPacket.fitRoute(base,road,100).length==37);
         byte[] noGps=NavPacket.encode(1,2,false,0,0,-1,0,0);
         require(noGps[1]==0);
         require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);

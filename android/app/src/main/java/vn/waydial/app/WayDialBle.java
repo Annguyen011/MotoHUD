@@ -337,7 +337,7 @@ final class WayDialBle {
         // Do not start any ATT write while our request is in flight.
         initializingMtu = true;
         update("connecting", "Đang chuẩn bị đường truyền BLE…");
-        if (routeShape && negotiatedMtu == 0 && !mtuRequested && !skipMtuRequest) {
+        if ((routeShape || mapCharacteristic != null) && negotiatedMtu <= 23 && !mtuRequested && !skipMtuRequest) {
             try {
                 mtuRequested = gatt.requestMtu(517);
                 if (mtuRequested) {
@@ -395,7 +395,7 @@ final class WayDialBle {
         if (demo) packet = NavPacket.demo(packet);
         // Older firmware rejects anything longer than 20 bytes.
         if (!basicMode()) {
-            if (routeShape && guidance) packet = BlePolicy.fit(packet, NavPacket.withShape(packet, shape), negotiatedMtu);
+            if (routeShape && guidance) packet = NavPacket.fitRoute(packet, shape, negotiatedMtu);
             if (shownMap != null && frame != null)
                 packet = BlePolicy.fit(packet, NavPacket.withPose(packet, shownMap.pose(frame)), negotiatedMtu);
             if (signDetail && roadSigns && roadAlerts != 0)
@@ -472,6 +472,8 @@ final class WayDialBle {
         if (mapCharacteristic == null) return "Firmware chưa có kênh truyền bản đồ";
         if (negotiatedMtu < 100) return "MTU " + negotiatedMtu + " chưa đủ để gửi bản đồ";
         if (latestMap == null) return "Chờ dữ liệu nền bản đồ";
+        if (latestMap.data.length > Math.min(48*1024, MAP_MAX_CHUNKS*(Math.min(480, negotiatedMtu-3)-MAP_HEADER)))
+            return "Nền bản đồ quá lớn · Chỉ gửi tuyến";
         if (shownMap != latestMap) return "Đang gửi bản đồ · " + mapChunk + "/" + mapChunks + " gói";
         return "Đã gửi nền bản đồ tới HUD";
     }
@@ -575,7 +577,7 @@ final class WayDialBle {
     }
 
     private byte[] nextMapChunk() {
-        if (!showsMap() || latestMap == null || latestMap == shownMap || (mapChunk > 0 && mapChunk == mapChunks)) return null;
+        if (!showsMap() || latestMap == null || latestMap.data.length > 48*1024 || latestMap == shownMap || (mapChunk > 0 && mapChunk == mapChunks)) return null;
         if (mapChunk == 0) {
             mapBytes = Math.min(480, negotiatedMtu - 3) - MAP_HEADER;
             mapChunks = (latestMap.data.length + mapBytes - 1) / mapBytes;
@@ -1075,7 +1077,7 @@ final class WayDialBle {
                 loadPicture();
                 // Android keeps the service list of a bonded screen, even across firmware updates, so
                 // missing features may only mean an old list. Read it from the screen once.
-                if ((mapCharacteristic == null || !signDetail || vehicleCharacteristic == null || extrasCharacteristic == null) && !servicesRefreshed) {
+                if ((!routeShape || mapCharacteristic == null || !signDetail || vehicleCharacteristic == null || extrasCharacteristic == null) && !servicesRefreshed) {
                     servicesRefreshed = true;
                     if (refreshServices(client)) return;
                 }

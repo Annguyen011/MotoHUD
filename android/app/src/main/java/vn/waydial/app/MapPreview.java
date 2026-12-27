@@ -23,10 +23,24 @@ final class MapPreview extends View {
     private boolean demo;
     DriveApi.Destination destination;
     boolean inspecting;
+    java.util.function.Consumer<DriveApi.Destination> onPin;
+    private final android.view.GestureDetector gestures;
+    private float originX,originY,drawScale;
     private float zoom=1, shiftX, shiftY, downX, downY;
     MapPreview(Context c) {
         super(c);
         setContentDescription("Bản đồ MotoHUD, chụm hai ngón để thu phóng");
+        gestures=new android.view.GestureDetector(c,new android.view.GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public void onLongPress(MotionEvent e){
+                if(demo || patch==null || bitmap==null || drawScale<=0 || onPin==null || scaleDetector.isInProgress())return;
+                double x=(e.getX()-originX)/drawScale, y=(e.getY()-originY)/drawScale;
+                if(x<0 || x>=MapPatch.SIZE || y<0 || y>=MapPatch.SIZE)return;
+                NavEngine.Point p=patch.pointAt(x,y);
+                onPin.accept(new DriveApi.Destination(p.lat,p.lon,
+                    String.format(java.util.Locale.US,"Ghim · %.5f, %.5f",p.lat,p.lon)));
+            }
+        });
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector d) {
                 zoomBy(d.getScaleFactor()); return true;
@@ -36,7 +50,7 @@ final class MapPreview extends View {
     void show(MapPatch next, NavEngine.Frame place, short[] path, boolean demo) {
         this.demo=demo; this.frame=place; this.route=path;
         if (next!=patch) {
-            patch=next;
+            patch=next; drawScale=0;
             if (bitmap!=null) bitmap.recycle();
             bitmap=null;
             if (next!=null) try { bitmap=next.preview(PALETTE); } catch (IOException ignored) {}
@@ -68,6 +82,7 @@ final class MapPreview extends View {
         float left=w/2-p[0]*scale+shiftX, top=h*.62f-p[1]*scale+shiftY;
         if (demo || inspecting) {left=w/2-224*scale+shiftX;top=h/2-224*scale+shiftY;}
         canvas.save();
+        originX=left; originY=top; drawScale=scale;
         canvas.translate(left,top); canvas.scale(scale,scale);
         if(ground)canvas.drawBitmap(bitmap,0,0,paint);
         if (frame!=null && route!=null && route.length>=4) {
@@ -80,7 +95,7 @@ final class MapPreview extends View {
             }
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setColor(0xfff8fffc);paint.setStrokeWidth(dp(10)/scale);canvas.drawPath(line,paint);
-            paint.setColor(0xff007d80);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
+            paint.setColor(0xff2169ea);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
             paint.setStyle(Paint.Style.FILL);
         }
         if(ground && destination!=null && !demo) {
@@ -107,6 +122,7 @@ final class MapPreview extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         scaleDetector.onTouchEvent(e);
+        gestures.onTouchEvent(e);
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();return true;}
         if(e.getActionMasked()==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && !scaleDetector.isInProgress()){
             float cap=Math.max(getWidth(),getHeight());

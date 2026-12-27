@@ -186,20 +186,21 @@ impl Link {
         };
         let pose = navigation.and_then(|nav| nav.pose);
         // Only what the view shows, so the others are not drawn again every second.
-        let song = self.song.as_ref().filter(|_| self.view == View::Music);
+        let view = self.view.for_display(navigation);
+        let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             dial: self.dial,
-            now: self.clock.filter(|_| self.view == View::Clock)
+            now: self.clock.filter(|_| view == View::Clock)
                 .map(|(seconds, at)| seconds.wrapping_add((now.saturating_sub(at) / 1000) as u32)),
             weather: self.weather.as_ref()
-                .filter(|(_, at)| matches!(self.view, View::Clock | View::Weather) && now.saturating_sub(*at) < WEATHER_TTL)
+                .filter(|(_, at)| matches!(view, View::Clock | View::Weather) && now.saturating_sub(*at) < WEATHER_TTL)
                 .map(|(weather, _)| Arc::clone(weather)),
             position: song.map_or(0, |(song, at)| {
                 let since = if song.playing { now.saturating_sub(*at) / 1000 } else { 0 };
                 song.position.saturating_add(since as u32).min(song.duration)
             }),
             song: song.map(|(song, _)| Arc::clone(song)),
-            picture: self.picture.clone().filter(|_| self.view == View::Clock && self.dial == Dial::Photo),
+            picture: self.picture.clone().filter(|_| view == View::Clock && self.dial == Dial::Photo),
         };
         let map = self
             .maps
@@ -215,7 +216,7 @@ impl Link {
                 waze: hud.map(|(_, waze, _)| Arc::clone(waze)),
                 passkey: self.passkey,
                 update: self.ota.update(),
-                view: if demo { self.view.during_demo() } else { self.view },
+                view,
                 vehicle: self.vehicle,
                 faces,
                 picked: self.picked_at.is_some_and(|at| now.saturating_sub(at) < 1500),

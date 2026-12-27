@@ -158,6 +158,15 @@ final class MapPatch {
         return Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888);
     }
 
+    NavEngine.Point pointAt(double x,double y) {
+        double k=pixelsPerTile(center.lat);
+        double tx=tileX(center.lon)+(x-SIZE/2.0)/k;
+        double ty=tileY(center.lat)+(y-SIZE/2.0)/k;
+        double lng=tx/(1<<ZOOM)*360-180;
+        double lat=Math.toDegrees(Math.atan(Math.sinh(Math.PI*(1-2*ty/(1<<ZOOM)))));
+        return new NavEngine.Point(lat,(lng+540)%360-180);
+    }
+
     float[] pixel(NavEngine.Point point) {
         double scale = pixelsPerTile(center.lat);
         return new float[]{(float)(SIZE / 2.0 + (tileX(point.lon) - tileX(center.lon)) * scale),

@@ -254,3 +254,9 @@ background GPS and HUD behavior require device verification.
 - Map and Turn reuse the inactive 240-square canvas to compare RGB565 rows. Other views invalidate that cache. Bike reuses the decoded scene until its vehicle or frame changes.
 - The 172×230 map projects a straight 320 m approach to about row 6 within the viewport. Actual coverage depends on phone geometry, GPS and map patches. No alerts are synthesized outside demo.
 - Run host-tests with WAYDIAL_PREVIEW set to an existing directory. Inspect lcd147-map.ppm. On hardware, run a moving demo for 60 seconds and switch Map → Bike → Turn → Map. Check for stale rows, clipped turns and disconnects. In LCD147 alive, sent × 1000 / window_ms gives LCD writes per second, rows / sent gives average transferred height when sent > 0. render_ms and spi_ms are totals per window. Verify with a live route separately.
+
+## LCD147 0.4.7 and MotoHUD 0.9.1
+- Leave the HUD on Map, Bike or Turn. While idle it uses the selected clock dial without altering the saved driving view. Sync time after power-up via the connected app with basic BLE off. A manually selected Clock, Music or Weather remains selectable.
+- Test Map in Demo with basic BLE both off and on. With a 20-byte demo packet the display can illustrate the upcoming demo turn locally. No synthetic route is used for real rides. With no usable map or geometry a real instruction uses the turn panel. Basic mode disables map patches and clock settings. Full map transfer requires MTU >= 100, available map data and an unpaused map channel.
+- Check the search sheet with a single location, multiple matches and failed searches. Long-press within a loaded real map to place a marker. Recheck after panning and zooming. Routing is still OSRM driving.
+- esp-monitor now requests --no-reset --non-interactive. A black screen after USB activity still needs a boot log to diagnose. A successful flash does not prove runtime stability.

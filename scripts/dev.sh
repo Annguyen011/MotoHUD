@@ -58,6 +58,6 @@ case "${1:-}" in
     espflash flash --skip-update-check --port "$PORT" --chip esp32s3 --flash-size 16mb --flash-mode dio --flash-freq 80mhz \
         --partition-table firmware/partitions.csv --target-app-partition app0 \
         --bootloader "$(dirname "$elf")/bootloader.bin" "$elf" ;;
-  esp-monitor) port_free; espflash monitor --port "$PORT" --baud 115200 ;;
+  esp-monitor) port_free; espflash monitor --no-reset --non-interactive --port "$PORT" --baud 115200 ;;
   *) echo "Use: scripts/dev.sh setup-local|android-build|android-build-gradle|android-install|waze-install|waze-check|host-tests|esp-build|esp-upload|esp-monitor"; exit 2 ;;
 esac

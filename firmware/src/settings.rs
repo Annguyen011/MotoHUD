@@ -37,7 +37,17 @@ impl View {
         Self::from_wire(value).unwrap_or_default()
     }
 
-    // Exercise all three driving displays in demo, not the clock/music screens.
+    // Use the selected dial while idle without changing the stored driving view.
+    pub fn for_display(self, nav: Option<crate::navigation::Navigation>) -> Self {
+        use crate::navigation::{GUIDANCE, DEMO, HAZARD, CAMERA, SPEED};
+        if nav.is_some_and(|n| n.has(DEMO)) { return self.during_demo(); }
+        let active = nav.is_some_and(|n| n.has(GUIDANCE | HAZARD | CAMERA)
+            || !n.route.is_empty() || (n.has(SPEED) && n.speed_tenths > 5));
+        if !active && matches!(self, Self::Map | Self::Bike | Self::Turn) {
+            Self::Clock
+        } else { self }
+    }
+
     pub fn during_demo(self) -> Self {
         match self { Self::Map | Self::Bike | Self::Turn => self, _ => Self::Map }
     }
@@ -168,6 +178,19 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_clock_is_transient() {
+        use crate::navigation::{Navigation, GUIDANCE};
+        let empty=Navigation::default();
+        let guidance=Navigation{flags:GUIDANCE,..empty};
+        for v in [View::Map,View::Bike,View::Turn] {
+            assert_eq!(v.for_display(None),View::Clock);
+            assert_eq!(v.for_display(Some(empty)),View::Clock);
+            assert_eq!(v.for_display(Some(guidance)),v);
+        }
+        assert_eq!(View::Weather.for_display(None),View::Weather);
+    }
 
     fn change(settings: &mut Settings, tx: u64, rev: u64, value: Value, saved: bool) -> Value {
         for line in [

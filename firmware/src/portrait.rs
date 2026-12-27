@@ -106,6 +106,14 @@ impl Portrait {
             self.label("LCD147",288,&FONT_8X13_BOLD,MUTED);
             return;
         }
+        if state.view == View::Clock {
+            self.centered(Face::Small,"MOTOHUD",86,30,160,ACTIVE);
+            self.centered(Face::Small,if state.connected {"Đã kết nối"} else {"Chờ kết nối"},86,276,164,MUTED);
+            if state.faces.now.is_none() {
+                self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
+            }
+            return;
+        }
         let nav=state.navigation.unwrap_or_default();
         if nav.has(GUIDANCE){
             if nav.has(DEMO) {
@@ -286,10 +294,14 @@ impl Portrait {
     }
 
     fn native_map(&mut self,state:&DisplayState,nav:Navigation,map:Option<&MapTexture>,scene:Option<&Framebuffer>) {
+        if !nav.has(DEMO) && nav.route.is_empty() && !nav.pose.is_some_and(|pose| map.is_some_and(|m| pose.id==m.id())) {
+            self.native_turn(state,nav);
+            return;
+        }
         let matching=map.filter(|map| nav.pose.is_some_and(|pose| pose.id==map.id()));
         let w=WIDTH as usize;
         let bike=scene.is_some();
-        let start=if bike {19}else{MAP_TOP};
+        let start=19;
         let end=if bike {SCENE_TOP+SCENE_FADE}else{MAP_END};
         draw_portrait_map(&mut self.pixels[start*w..end*w],w,nav,f32::from(state.travelled_dm)/10.0,matching);
         if let Some(scene)=scene {
@@ -337,23 +349,29 @@ impl Portrait {
             self.speed_value(nav,136,235,260,62,WHITE);
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
-            self.header(state,nav);
-            // Leave the upper part of the route clear for distant bends.
-            self.limit(nav,36,152,31.0);
-            if let Some(a)=primary {
-                self.alert_icon(a,136,146,31.0);
-                self.plate(101,181,171,216,11,DIAL);
-                self.alert_distance(a,136,198,66);
+            if nav.has(GUIDANCE) {
+                self.plate(100,222,171,262,10,DIAL);
+                self.arrow(state,nav,113.0,242.0,10.0);
+                let hint=if nav.maneuver==Maneuver::Arrived {"Đến".to_string()} else {views::metres(nav.meters)};
+                self.centered(Face::Small,&hint,147,242,46,WHITE);
             }
-            self.dial(nav,37,247,34.0);
+            if nav.has(GUIDANCE) && !nav.has(DEMO) {
+                self.band(0,19,BLACK);
+                self.centered(Face::Small,self.street(state,nav),86,9,164,CYAN);
+            }
+            // Leave the upper part of the route clear for distant bends.
+            self.limit(nav,36,131,31.0);
+            if let Some(a)=primary {
+                self.alert_icon(a,136,125,31.0);
+                self.plate(101,160,171,195,11,DIAL);
+                self.alert_distance(a,136,177,66);
+            }
+            self.dial(nav,37,233,34.0);
             if let Some(a)=secondary {
                 self.plate(99,263,171,296,10,DIAL);
                 self.alert_icon(a,113,279,12.0);
                 self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,WHITE);
             }
-        }
-        if matching.is_none() && nav.pose.is_none() && nav.route.is_empty() && !bike {
-            self.centered(Face::Small,"Chưa có dữ liệu bản đồ",86,195,160,MUTED);
         }
         self.footer(state,nav,matching.is_some(),true);
     }
@@ -470,6 +488,16 @@ mod tests {
         assert!(out.pixels[93*172..168*172].contains(&Rgb565::RED));
         assert_eq!(out.pixels[280*172],BLACK);
         preview(&out,"lcd147-turn");
+    }
+
+    #[test] fn short_demo_packet_has_a_course_but_real_packet_does_not() {
+        let mut out=Portrait::default();
+        let mut nav=Navigation{flags:GUIDANCE|DEMO,meters:100,maneuver:Maneuver::Left,..Default::default()};
+        draw_portrait_map(&mut out.pixels,172,nav,0.0,None);
+        assert!(out.pixels.contains(&color(0x229f)));
+        nav.flags=GUIDANCE;
+        draw_portrait_map(&mut out.pixels,172,nav,0.0,None);
+        assert!(!out.pixels.contains(&color(0x229f)));
     }
 
     #[test] fn absent_or_mismatched_map_never_fabricates_route(){

@@ -50,6 +50,11 @@ esac
                               env=self.env, cwd=self.work, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=10)
 
+    def test_monitor_does_not_reset(self):
+        result=self.run_dev("esp-monitor","/dev/null")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("monitor --no-reset --non-interactive --port /dev/null",self.log.read_text())
+
     def test_upload_no_stdin_or_erase(self):
         build = self.work / "firmware/.build"
         build.mkdir(parents=True)

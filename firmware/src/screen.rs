@@ -718,6 +718,18 @@ pub(crate) fn draw_portrait_map(
         focal: width as f32 * 0.72, rider_y: if height < 150 { height * 2 / 3 } else { height * 69 / 100 },
         bottom: height, fade: 54.0, stroke: 1.25,
     };
+    // Only the fictional course may fill in a missing shape on a 20-byte link.
+    let mut nav = nav;
+    if nav.has(DEMO) && nav.has(GUIDANCE) && nav.pose.is_none() && nav.route.is_empty()
+        && nav.maneuver != Maneuver::Arrived {
+        let d = nav.meters.min(400) as f32;
+        let next = match nav.maneuver {
+            Maneuver::Left => (-90.0,d),
+            Maneuver::Right => (90.0,d),
+            _ => (0.0,d),
+        };
+        nav.route = RouteShape::from_meters(&[(0.0,-24.0),(0.0,d),next]);
+    }
     draw_map_surface(pixels, width, nav, travelled, map, camera, false);
 }
 
@@ -742,6 +754,22 @@ fn draw_map_surface(
     // The old scene's ground grid is only decorative, never actual streets.
     if real.is_none() && schematic {
         draw_grid(&mut map, nav, travelled, camera);
+    }
+    if !schematic && real.is_none() && nav.has(DEMO) {
+        // A lightweight perspective street scene until the demo texture arrives.
+        let shift = (nav.meters as f32 - travelled).rem_euclid(60.0);
+        for i in -1..6 {
+            let y = shift + 60.0 * i as f32;
+            if y >= BEHIND {
+                map.capsule(camera.project((-250.0,y)),camera.project((250.0,y)),
+                    camera.radius(11.0,y),camera.radius(11.0,y),color(0x320a),1.0);
+            }
+        }
+        for x in [-85.0,-42.0,0.0,42.0,85.0] {
+            let size = if x == 0.0 { 22.0 } else { 10.0 };
+            map.capsule(camera.project((x,BEHIND)),camera.project((x,390.0)),
+                camera.radius(size,BEHIND),camera.radius(size,390.0),color(0x324b),1.0);
+        }
     }
     // Draw only supplied route geometry. A manoeuvre alone cannot locate a road.
     let route = nav.route;
