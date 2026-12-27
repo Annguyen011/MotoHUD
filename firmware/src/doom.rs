@@ -189,14 +189,14 @@ impl Game {
             *self = Self::new(now);
             return;
         }
-        // Logical AXS5106L coords: x in 0..240 (left->right), y in 0..240 (bottom->top).
+        // Logical AXS5106L coords: x in 0..240 (left->right), y in 0..240 (top->bottom).
         if x < 72 {
             self.turn(-0.42);
         } else if x > 168 {
             self.turn(0.42);
-        } else if y > 175 {
-            self.step(0.55);
         } else if y < 65 {
+            self.step(0.55);
+        } else if y > 175 {
             self.step(-0.45);
         } else {
             self.fire(now);

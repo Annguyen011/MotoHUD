@@ -498,9 +498,18 @@ impl Swiper {
             return;
         }
         let Some(visible)=state.touch_view else {return;};
-        let view=visible.visible_swipe(swipe,state.idle_touch,state.demo_touch);
+        let view = if state.idle_touch && !state.demo_touch {
+            visible.swiped(swipe)
+        } else {
+            visible.visible_swipe(swipe,state.idle_touch,state.demo_touch)
+        };
         log::info!("AXS5106L {swipe:?} -> {view:?}");
         state.show(view);
+        if state.idle_touch && matches!(view, View::Map | View::Turn | View::Bike) {
+            state.preview_until = now + 15000;
+        } else {
+            state.preview_until = 0;
+        }
         drop(state);
         // The radio never waits for this thread, so waiting for room is harmless.
         let _ = self.queue.send(HudInput::Swiped(view));

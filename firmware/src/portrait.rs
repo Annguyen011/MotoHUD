@@ -92,15 +92,15 @@ impl Portrait {
             let codes = ["01", "02", "03", "04", "05", "06", "07", "08"];
             for i in 0..8usize {
                 let x = 4 + 84 * (i % 2);
-                let y = 68 + 46 * (i / 2);
+                let y = 74 + 43 * (i / 2);
                 let on = i < 6 && i == selected as usize;
                 let fill = if on { GREEN } else if i == 6 { color(0x8842) } else if i == 7 { color(0x7282) } else { DIAL };
                 let accent = if i == 6 { AMBER } else if i == 7 { CYAN } else { ACTIVE };
-                self.plate(x, y, x + 80, y + 41, 9, fill);
+                self.plate(x, y, x + 80, y + 40, 9, fill);
                 self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 12, 74, accent);
                 self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 28, 76, WHITE);
             }
-            self.centered(Face::Small, "Vuốt để đóng", 86, 292, 160, CYAN);
+            self.centered(Face::Small, "Vuốt để đóng", 86, 290, 160, CYAN);
             return;
         }
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {

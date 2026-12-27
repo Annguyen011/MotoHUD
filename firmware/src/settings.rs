@@ -33,12 +33,12 @@ pub enum MenuItem {
     Brightness,
 }
 
-/// 2 x 4 smartwatch app grid aligned top-to-bottom with `portrait::axs_point` (`y` 239..0).
+/// 2 x 4 smartwatch app grid aligned 1:1 top-to-bottom with `portrait::axs_point` (`y` 0..239).
 pub fn menu_item(x: i32, y: i32) -> Option<MenuItem> {
     if !(4..236).contains(&x) || !(0..240).contains(&y) || (116..124).contains(&x) {
         return None;
     }
-    let row = 3 - (y / 60).min(3);
+    let row = (y / 60).min(3);
     let col = i32::from(x >= 120);
     match row * 2 + col {
         0 => Some(MenuItem::View(View::Map)),
