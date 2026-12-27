@@ -57,6 +57,7 @@ final class MapPreview extends View {
     private boolean pendingFit;
 
     java.util.function.Consumer<DriveApi.Destination> onPin;
+    Runnable onTap;
     private final android.view.GestureDetector gestures;
     private float drawScale;
     private float zoom = 1, shiftX, shiftY, downX, downY;
@@ -69,10 +70,18 @@ final class MapPreview extends View {
         gestures = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapUp(MotionEvent e) {
-                if (following || onPin == null) return false;
-                DriveApi.Destination target = phone.hit(e.getX(), e.getY());
-                if (target != null) onPin.accept(target);
-                return target != null;
+                if (!following && onPin != null) {
+                    DriveApi.Destination target = phone.hit(e.getX(), e.getY());
+                    if (target != null) {
+                        onPin.accept(target);
+                        return true;
+                    }
+                }
+                if (onTap != null) {
+                    onTap.run();
+                    return true;
+                }
+                return false;
             }
             @Override public void onLongPress(MotionEvent e) {
                 if (following || onPin == null || scaleDetector.isInProgress()) return;

@@ -131,17 +131,30 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private String previousQuery="";
 
-    private LinearLayout header,navigation,tabs;
+    private LinearLayout header,navigation,tabs,mapTools,espDrawer;
+    private View drawerScrim;
     private Button expand;
-    private boolean expanded;
+    private boolean expanded, chromeHidden, drawerOpen;
     private void wide(boolean value){
         expanded=value;
-        show(navigation,!value);show(tabs,!value);
-        if(topOverlay!=null)show(topOverlay,!value || (service!=null && service.previewGuidance()));
+        chromeHidden=value;
+        if(service!=null)changed();
         expand.setText(value?"↙":"⛶");
     }
+    private void openDrawer(boolean open) {
+        drawerOpen = open;
+        show(drawerScrim, open);
+        show(espDrawer, open);
+        if (open) {
+            espDrawer.setTranslationX(dp(320));
+            espDrawer.animate().translationX(0).setDuration(200).start();
+            if (service != null) changed();
+        }
+    }
     @Override public void onBackPressed(){
-        if(expanded)wide(false);else super.onBackPressed();
+        if (drawerOpen) { openDrawer(false); return; }
+        if (chromeHidden) { chromeHidden = false; expanded = false; if (service != null) changed(); return; }
+        super.onBackPressed();
     }
     private void choosePin(DriveApi.Destination place) {
         if(service==null || service.demoActive() || service.navigating || (service.destination!=null && !service.inspecting))return;
@@ -518,11 +531,17 @@ public final class MainActivity extends Activity implements NavigationService.Li
         header.addView(connectionButton,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(44)));
         root.addView(header);
 
-        // Full-bleed Google Maps-style canvas: map fills 100%, controls & bottom sheet float above.
+        // Full-bleed Google Maps 1:1 canvas: tap map to hide/show overlays cleanly.
         home = new FrameLayout(this);
         home.setBackgroundColor(darkMode ? 0xff111c1e : 0xffedf2ef);
         preview=new MapPreview(this);
         preview.onPin=this::choosePin;
+        preview.onTap=() -> {
+            if (drawerOpen) { openDrawer(false); return; }
+            chromeHidden = !chromeHidden;
+            expanded = chromeHidden;
+            if (service != null) changed();
+        };
         preview.routeColor=ACCENT;
         home.addView(preview,new FrameLayout.LayoutParams(-1,-1));
 
@@ -559,15 +578,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         originLp.leftMargin = dp(6);
         searchRow.addView(originButton, originLp);
         show(originButton,false);
-        quickEspFab = button("⚡ ESP", false, v -> showPage(false));
-        quickEspFab.setBackground(shapeBorder(CARD, borderInk(), 24));
+        quickEspFab = button("☰", false, v -> openDrawer(true));
+        quickEspFab.setBackground(shapeBorder(CARD, borderInk(), 25));
         quickEspFab.setElevation(dp(8));
-        quickEspFab.setTextSize(13);
+        quickEspFab.setTextSize(20);
         quickEspFab.setTypeface(Typeface.DEFAULT_BOLD);
         quickEspFab.setSingleLine();
-        quickEspFab.setPadding(dp(12), 0, dp(12), 0);
-        LinearLayout.LayoutParams espLp = new LinearLayout.LayoutParams(-2, dp(50));
-        espLp.leftMargin = dp(6);
+        quickEspFab.setPadding(0, 0, 0, 0);
+        quickEspFab.setMinHeight(0);
+        LinearLayout.LayoutParams espLp = new LinearLayout.LayoutParams(dp(50), dp(50));
+        espLp.leftMargin = dp(8);
         searchRow.addView(quickEspFab, espLp);
         topOverlay.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
 
@@ -639,7 +659,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         home.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // Floating circular map controls on the right edge (Google Maps FAB style).
-        LinearLayout tools=column();
+        mapTools=column();
         Button plus=button("+",false,v->preview.zoomBy(1.3f));
         Button minus=button("−",false,v->preview.zoomBy(1/1.3f));
         Button gps=button("◎",false,v->preview.recenter());
@@ -653,11 +673,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
             action.setElevation(dp(6));
             action.setMinHeight(0);
             LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(46),dp(46));
-            item.bottomMargin=dp(8); tools.addView(action,item);
+            item.bottomMargin=dp(8); mapTools.addView(action,item);
         }
         show(fitButton,false);
         FrameLayout.LayoutParams toolPos=new FrameLayout.LayoutParams(dp(46),-2,Gravity.END|Gravity.CENTER_VERTICAL);
-        toolPos.rightMargin=dp(12); home.addView(tools,toolPos);
+        toolPos.rightMargin=dp(12); home.addView(mapTools,toolPos);
 
         // Bottom stack: floating circular speedometer + attribution + rounded Google Maps bottom sheet.
         LinearLayout bottomStack = column();
@@ -979,22 +999,59 @@ public final class MainActivity extends Activity implements NavigationService.Li
         settingsScroll=new ScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.addView(page);
-        content.addView(settingsScroll,new FrameLayout.LayoutParams(-1,-1));
-        tabs=new LinearLayout(this);
-        tabs.setBackgroundColor(CARD);
-        tabs.setElevation(dp(10));
-        tabs.setPadding(dp(12),dp(6),dp(12),dp(8));
-        mapTab=button("🗺  Bản đồ",true,v->showPage(true));
-        deviceTab=button("⚡  Cài đặt ESP32",false,v->showPage(false));
-        for(Button tab:new Button[]{mapTab,deviceTab}){
-            tab.setTextSize(14);
-            tab.setTypeface(Typeface.DEFAULT_BOLD);
-            LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(0,dp(46),1);
-            item.leftMargin=dp(4);item.rightMargin=dp(4);
-            tabs.addView(tab,item);
-        }
+
+        // Slide-over right drawer for ESP32-S3 settings (opened via top-right ☰ button).
+        drawerScrim = new View(this);
+        drawerScrim.setBackgroundColor(0x88000000);
+        drawerScrim.setOnClickListener(v -> openDrawer(false));
+        show(drawerScrim, false);
+        content.addView(drawerScrim, new FrameLayout.LayoutParams(-1, -1));
+
+        espDrawer = column();
+        espDrawer.setBackgroundColor(PAGE);
+        espDrawer.setElevation(dp(16));
+        LinearLayout drawerHeader = new LinearLayout(this);
+        drawerHeader.setBackgroundColor(CARD);
+        drawerHeader.setElevation(dp(4));
+        drawerHeader.setGravity(Gravity.CENTER_VERTICAL);
+        drawerHeader.setPadding(dp(16), dp(12), dp(12), dp(12));
+        LinearLayout dBrand = column();
+        dBrand.addView(text("Cài đặt ESP32-S3", 19, INK, true));
+        dBrand.addView(text("HUD · BLE · Giao diện", 12, MUTED, false));
+        drawerHeader.addView(dBrand, new LinearLayout.LayoutParams(0, -2, 1));
+        Button drawerDemo = button("▶ Demo", false, v -> {
+            openDrawer(false);
+            if (service == null) return;
+            if (service.demoActive()) service.stopDemo();
+            else if (service.destination == null) service.startDemo();
+        });
+        drawerDemo.setTextSize(12);
+        drawerDemo.setSingleLine();
+        drawerDemo.setPadding(dp(10), 0, dp(10), 0);
+        drawerDemo.setMinHeight(0);
+        LinearLayout.LayoutParams ddLp = new LinearLayout.LayoutParams(-2, dp(38));
+        ddLp.rightMargin = dp(8);
+        drawerHeader.addView(drawerDemo, ddLp);
+        Button closeDrawer = button("✕", false, v -> openDrawer(false));
+        closeDrawer.setTextSize(16);
+        closeDrawer.setPadding(0, 0, 0, 0);
+        closeDrawer.setMinHeight(0);
+        drawerHeader.addView(closeDrawer, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        espDrawer.addView(drawerHeader, new LinearLayout.LayoutParams(-1, -2));
+        espDrawer.addView(settingsScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        int drawerWidth = Math.min(dp(360), Math.round(getResources().getDisplayMetrics().widthPixels * 0.88f));
+        FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(drawerWidth, -1, Gravity.END);
+        show(espDrawer, false);
+        content.addView(espDrawer, drawerLp);
+
+        // Keep tabs hidden (1:1 Google Maps full-bleed mode; ESP32 settings live in top-right ☰ drawer).
+        tabs = new LinearLayout(this);
+        mapTab = button("Bản đồ", true, v -> openDrawer(false));
+        deviceTab = button("ESP32", false, v -> openDrawer(true));
+        show(tabs, false);
         root.addView(tabs);
         setContentView(root);
+        show(header, false);
         showPage(true);
         applyPalette();
         bound = bindService(new Intent(this, NavigationService.class), link, Context.BIND_AUTO_CREATE);
@@ -1050,11 +1107,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
 
     private void showPage(boolean maps) {
-        show(header,!maps);
-        show(home,maps); show(settingsScroll,!maps);
-        if(service!=null)changed();
-        mapTab.setBackground(face(maps)); mapTab.setTextColor(maps?Color.WHITE:INK);
-        deviceTab.setBackground(face(!maps)); deviceTab.setTextColor(!maps?Color.WHITE:INK);
+        show(header, false);
+        show(home, true);
+        if (!maps) openDrawer(true);
+        else openDrawer(false);
     }
 
     @Override protected void onStart(){
@@ -1123,7 +1179,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean known = service.bluetooth.knowsScreen();
         boolean busy = "scanning".equals(state) || "connecting".equals(state) || "pairing".equals(state);
 
-        if(settingsScroll.getVisibility()==View.VISIBLE){
+        if(drawerOpen){
             watchTitle.setText(updating ? "Đang cập nhật đồng hồ" : ready ? "Đồng hồ đã kết nối"
                 : known ? "Đang chờ đồng hồ" : "Chưa có đồng hồ");
             watchTitle.setTextColor(ready ? GOOD : INK);
@@ -1145,11 +1201,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean basicModeOn=service.bluetooth.basicMode();
         boolean sendingMap=ready && service.sendsMap();
         boolean guidingNow=service.previewGuidance();
-        quickEspFab.setText(ready ? ("⚡ " + service.bluetooth.mtu()) : busy ? "⚡ …" : "⚡ ESP");
+        boolean urgentAlert = !demo && !selectedPlace && (
+            !has(Manifest.permission.ACCESS_FINE_LOCATION)
+            || !service.running()
+            || (ready && basicModeOn)
+            || !getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
+        boolean showChrome = !chromeHidden;
+        show(topOverlay, showChrome || guidingNow || demo);
+        show(mapTools, showChrome);
+        show(navigation, selectedPlace || demo || (showChrome && urgentAlert));
+        quickEspFab.setText("☰");
         quickEspFab.setTextColor(ready ? GOOD : busy ? WAIT : INK);
         quickEspFab.setBackground(shapeBorder(ready ? (darkMode ? 0xf2122d26 : 0xf7e6f7f0) : CARD,
-            ready ? tintOf(GOOD, 120) : borderInk(), 24));
-        show(readyStrip,!demo && !selectedPlace && !expanded && !guidingNow);
+            ready ? tintOf(GOOD, 120) : borderInk(), 25));
+        show(readyStrip, showChrome && !demo && !selectedPlace && !guidingNow);
         badgeHud.setText(ready?"● HUD đã nối":busy?"◐ Đang nối HUD":"○ Chưa nối HUD");
         badgeHud.setTextColor(ready?GOOD:MUTED);
         badgeHud.setBackground(shapeBorder(ready ? (darkMode ? 0xf0132e27 : 0xf7e7f7f0) : (darkMode ? 0xee162324 : 0xf7ffffff),
@@ -1168,7 +1233,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         badgeMap.setBackground(shapeBorder(sendingMap ? (darkMode ? 0xf0132e27 : 0xf7e7f7f0) : (ready && basicModeOn) ? (darkMode ? 0xf02c2214 : 0xf7fff6eb) : (darkMode ? 0xee162324 : 0xf7ffffff),
             sendingMap ? tintOf(GOOD, 110) : (ready && basicModeOn) ? tintOf(WAIT, 110) : borderInk(), 16));
         loadRecent();
-        boolean showRecent = !demo && !selectedPlace && !expanded && !guidingNow;
+        boolean showRecent = showChrome && !demo && !selectedPlace && !guidingNow;
         show(recentStripScroll, showRecent);
         if (showRecent) {
             StringBuilder rk = new StringBuilder(darkMode ? "D" : "L");
@@ -1246,7 +1311,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         String speedNum = speed < 0 ? "--" : String.valueOf(Math.round(speed / 10f));
         speedTitle.setText(speedNum + " km/h");
         speedFabVal.setText(speedNum);
-        show(speedFab, !service.inspecting && !expanded);
+        show(speedFab, showChrome && !service.inspecting);
         String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay đầu","Quay phải"};
         int turn=Math.max(0,Math.min(6,service.previewTurn()));
         String turnLine = turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+PlaceSearch.distanceLabel(service.previewMeters()));
@@ -1310,7 +1375,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 locationTitle.setText("Xem trước");
             }
         }
-        if(settingsScroll.getVisibility()==View.VISIBLE){
+        if(drawerOpen){
             update.setAlpha(update.isEnabled() ? 1f : .45f);
             show(connect, !ready && !updating && hasBluetooth());
             connect.setEnabled(!busy);

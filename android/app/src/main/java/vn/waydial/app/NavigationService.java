@@ -363,7 +363,9 @@ public final class NavigationService extends Service implements LocationListener
     void startDrive() {
         if(destination==null || routing) return;
         gpsExpired=false;
-        if(!hasFix() || fix.accuracy>35) {
+        // Start immediately with any fresh real LocationManager fix <= 100 m (including indoor/warm-start)
+        // instead of stalling 40-60 s waiting for <= 35 m satellite lock.
+        if(!hasCoarseFix() || fix.accuracy>100) {
             if (listening && fix==null) {
                 locator.removeUpdates(this);
                 listening=false;
@@ -374,10 +376,10 @@ public final class NavigationService extends Service implements LocationListener
             catch (RuntimeException unavailable) { trackingSat=false; }
             if(running && !locating)foreground(true);
             follow();
-            routeStatus="Đang chờ GPS ≤ 35 m · Sẽ tự bắt đầu";
+            routeStatus="Đang tìm vị trí GPS · Sẽ tự bắt đầu ngay khi có vị trí";
             changed();return;
         }
-        if (manualStart != null || previewEstimated) {
+        if (manualStart != null) {
             manualStart=null;
             routeOptions.clear();
         }
@@ -389,14 +391,14 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null;
-        // Adopt the already-fetched preview route immediately if it matches the current accurate fix.
+        // Adopt the already-fetched preview route immediately if it matches the current fix.
         if (!routeOptions.isEmpty()) {
             DriveRoute chosen = routeOptions.get(Math.max(0, Math.min(routeOptions.size() - 1, selectedRouteIndex)));
             if (NavEngine.distance(chosen.goal, destination) <= 10.0
-                && NavEngine.distance(fix, chosen.road.points[0]) <= Math.max(30, fix.accuracy * 1.8)) {
+                && NavEngine.distance(fix, chosen.road.points[0]) <= Math.max(45, fix.accuracy * 1.8)) {
                 chosen.along = 0;
                 chosen.arrived = false;
-                if (chosen.match(fix, fix.accuracy, fix.speed, fix.bearing)) {
+                if (chosen.match(fix, Math.min(fix.accuracy, 35.0), fix.speed, fix.bearing)) {
                     cancelPreviewRequest();
                     drive = chosen;
                     lastKnownRoute = chosen;
@@ -504,11 +506,13 @@ public final class NavigationService extends Service implements LocationListener
     private void driveTick(long now,NavEngine.Frame place,int speed) {
         previewGuidance=false; previewShape=null; previewSpeed=speed; nextHint="";
         if(drive!=null) {
-            if(!hasFix() || fix.accuracy>35) {
-                routeStatus="Chờ GPS chính xác ≤ 35 m"; misses=0; missAnchor=null;
-            } else if(!drive.match(fix,fix.accuracy,fix.speed,fix.bearing)) {
-                routeStatus="Lệch tuyến · Chờ xác nhận GPS";
-                if(lastMiss!=fix.time) {
+            boolean coarseOk = hasCoarseFix() && fix.accuracy <= 100;
+            boolean strictOk = hasFix() && fix.accuracy <= 35;
+            if(!coarseOk) {
+                routeStatus="Đang tìm tín hiệu GPS…"; misses=0; missAnchor=null;
+            } else if(!drive.match(fix, Math.min(fix.accuracy, 35.0), fix.speed, fix.bearing)) {
+                routeStatus=strictOk ? "Lệch tuyến · Chờ xác nhận GPS" : "GPS yếu (±" + Math.round(fix.accuracy) + " m) · Đang bám tuyến";
+                if(strictOk && lastMiss!=fix.time) {
                     lastMiss=fix.time;
                     if (missAnchor == null) {
                         missAnchor = fix;
@@ -523,7 +527,7 @@ public final class NavigationService extends Service implements LocationListener
                     }
                 }
                 int needed = (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
-                if(misses>=needed && now>=retryAt) requestRoute();
+                if(strictOk && misses>=needed && now>=retryAt) requestRoute();
             } else {
                 misses=0; missAnchor=null;
                 place=drive.road.frame(drive.along);
@@ -531,7 +535,8 @@ public final class NavigationService extends Service implements LocationListener
                 previewGuidance=true; previewTurn=drive.turn; previewMeters=drive.meters;
                 remainingSec=drive.remainingSec;
                 previewInstruction=drive.instruction;
-                routeStatus=drive.instruction.isEmpty()?drive.street:drive.instruction;
+                String baseStatus = drive.instruction.isEmpty()?drive.street:drive.instruction;
+                routeStatus=strictOk ? baseStatus : ("GPS ±" + Math.round(fix.accuracy) + " m · " + baseStatus);
                 if(!drive.arrived && drive.nextTurn>=0 && drive.meters<=300 && !drive.nextInstruction.isEmpty()){
                     nextHint="Sau đó: "+drive.nextInstruction+" · "+drive.nextMeters+" m";
                 }
@@ -550,7 +555,7 @@ public final class NavigationService extends Service implements LocationListener
         previewFrame=place;
         DriveRoute labelRoute = shownRoute();
         previewArea="Ô tô · "+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
-        if(!hasFix()){previewFrame=null;place=null;}
+        if(!hasCoarseFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place);
         if(previewGuidance){
             bluetooth.destination(null,0,null);
@@ -558,14 +563,14 @@ public final class NavigationService extends Service implements LocationListener
         } else if(destination!=null){
             bluetooth.guideInfo(0,0,"","");
             bluetooth.destination(destination.label,
-                routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
+                routing?3:drive==null?4:!hasCoarseFix() || fix.accuracy>100?2:5,null);
         }
         // Do not rewind the HUD to the same old GPS sample at every heartbeat.
         if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
             boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
             bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
-                repeat?-1:speed,0,0,previewShape,hasFix()?place:null,0,0);
+                repeat?-1:speed,0,0,previewShape,hasCoarseFix()?place:null,0,0);
             publishedFix=previewGuidance && fix!=null?fix.time:-1;
             publishedAt=now;sentTurn=previewTurn;
         }
@@ -868,14 +873,14 @@ public final class NavigationService extends Service implements LocationListener
             changed();return;
         }
         if(waitingForFix && destination!=null && !routing){
-            if(fix!=null && fix.guidance(now)){startDrive();return;}
+            if(fix!=null && fix.previewable(now) && fix.accuracy<=100){startDrive();return;}
             long elapsed=(now-waitingSince)/1000;
             if(elapsed>=60 || (elapsed>=4 && !listening)){
                 endGpsWait();gpsExpired=true;
                 if (!previewActive && !navigating && !bluetooth.isReady()) follow();
                 routeStatus=(!listening?"Chưa nhận được dịch vụ vị trí":accuracyText())+" · Kiểm tra GPS hoặc chọn điểm đi";
 
-            }else routeStatus=accuracyText()+" · Cần ≤35 m · "+(60-elapsed)+" s"
+            }else routeStatus=accuracyText()+" · Đang tìm GPS · "+(60-elapsed)+" s"
                 +(elapsed>=3?" · Đang trong nhà? Ra chỗ thoáng hoặc chọn điểm đi":"");
         }
         if(recoverOnline && canRetry() && !waitingForFix && destination!=null && extras.network()>=2 &&
