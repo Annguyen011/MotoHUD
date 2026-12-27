@@ -106,8 +106,10 @@ final class WayDialBle {
     private int busyWrites;
     private long writeBlockedUntil, busySince = -1, bulkAfter, readySince, optionalAfter;
     private int bulkFailures;
-    private boolean bulkSuspended, skipMtuRequest;
-    private boolean reconnectPending, initializingMtu, mtuRequested, navConfirmed;
+    private boolean bulkSuspended;
+    private int mtuTimeouts;
+    private boolean reconnectPending, initializingMtu, mtuRequested, postAuthMtuTried, navConfirmed;
+    private byte[] lastRawWeather;
     private int session;
     private int sequence;
     private long acknowledgedFrames;
@@ -340,7 +342,7 @@ final class WayDialBle {
         retries = 0;
         bulkFailures = 0;
         bulkSuspended = false;
-        skipMtuRequest = false;
+        mtuTimeouts = 0;
         lostAt = -1;
         allowPairing = true;
         preferred = device;
@@ -404,7 +406,7 @@ final class WayDialBle {
         // Do not start any ATT write while our request is in flight.
         initializingMtu = true;
         update("connecting", "Đang chuẩn bị đường truyền BLE…");
-        if ((routeShape || mapCharacteristic != null) && negotiatedMtu <= 23 && !mtuRequested && !skipMtuRequest) {
+        if ((routeShape || mapCharacteristic != null) && negotiatedMtu <= 23 && !mtuRequested && mtuTimeouts < 2) {
             try {
                 mtuRequested = gatt.requestMtu(517);
                 if (mtuRequested) {
@@ -421,10 +423,8 @@ final class WayDialBle {
 
     private void onInitialMtuTimeout() {
         if (!initializingMtu) return;
-        // Some phone stacks never deliver this callback. Try the default MTU rather
-        // than asking the same stack to exchange MTU on each short-lived session.
-        skipMtuRequest = true;
-        Log.w(TAG, "Initial MTU timeout; using default payload and skipping request on recovery");
+        mtuTimeouts++;
+        Log.w(TAG, "Initial MTU timeout (" + mtuTimeouts + "); continuing with default payload");
         finishReady();
     }
 
@@ -443,8 +443,6 @@ final class WayDialBle {
         if (!address.equals(preferences.getString(SCREEN_ADDRESS, ""))) {
             preferences.edit().putString(SCREEN_ADDRESS, address).putString(SCREEN_NAME, preferred.name).apply();
         }
-        try { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
-        catch (RuntimeException ignored) {}
         Log.i(TAG, "GATT initialized mtu=" + negotiatedMtu + " requested=" + mtuRequested);
         update("ready", "BLE đã nối • đang xác nhận gói dẫn đường…");
     }
@@ -525,6 +523,9 @@ final class WayDialBle {
 
     /** Sends a message whose first byte is its kind, replacing an unsent one of that kind. */
     void sendExtra(byte[] message) {
+        if (message != null && message.length > 0 && message[0] == 2) {
+            lastRawWeather = message.length > 1 ? message : null;
+        }
         if (!isReady() || extrasCharacteristic == null) return;
         outbox.put(message[0], BlePolicy.compact(message,negotiatedMtu));
         flush();
@@ -1004,7 +1005,7 @@ final class WayDialBle {
         main.removeCallbacks(mtuTimeout);
         main.removeCallbacks(initialMtuTimeout);
         waitingForBond = false;
-        initializingMtu = mtuRequested = navConfirmed = false;
+        initializingMtu = mtuRequested = postAuthMtuTried = navConfirmed = false;
         bulkAfter = 0;
         writeSucceeded();
         sending = false;
@@ -1243,6 +1244,16 @@ final class WayDialBle {
                     }
                     if (first && upgrade == null) {
                         Log.i(TAG, "First authenticated navigation write acknowledged");
+                        if (negotiatedMtu <= 23 && !postAuthMtuTried && (routeShape || mapCharacteristic != null)) {
+                            postAuthMtuTried = true;
+                            try {
+                                Log.i(TAG, "Retrying MTU 517 after authenticated navigation write");
+                                gatt.requestMtu(517);
+                            } catch (RuntimeException ignored) {}
+                        } else if (negotiatedMtu > 23) {
+                            try { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
+                            catch (RuntimeException ignored) {}
+                        }
                         update("ready", "Đã kết nối " + preferred.name + " • MTU " + negotiatedMtu
                             + (basicMode() ? " • BLE cơ bản" : bulkSuspended ? " • chế độ ổn định (tạm dừng truyền ảnh/bản đồ)" : ""));
                     }
@@ -1293,12 +1304,23 @@ final class WayDialBle {
             main.post(() -> {
                 if (client != gatt) return;
                 Log.i(TAG, "MTU callback status=" + status + " mtu=" + mtu);
+                int previous = negotiatedMtu;
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     negotiatedMtu = Math.max(23, mtu);
-                    if (mtu > 23) skipMtuRequest = false;
+                    if (mtu > 23) {
+                        mtuTimeouts = 0;
+                        try { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
+                        catch (RuntimeException ignored) {}
+                    }
                 }
                 if (initializingMtu) finishReady();
                 else if (upgrade == Upgrade.MTU) startTransfer(status == BluetoothGatt.GATT_SUCCESS ? mtu - 3 : 20);
+                else if (navConfirmed && negotiatedMtu > 23 && previous <= 23) {
+                    if (lastRawWeather != null) outbox.put((byte) 2, BlePolicy.compact(lastRawWeather, negotiatedMtu));
+                    update("ready", "Đã kết nối " + preferred.name + " • MTU " + negotiatedMtu
+                        + (basicMode() ? " • BLE cơ bản" : bulkSuspended ? " • chế độ ổn định (tạm dừng truyền ảnh/bản đồ)" : ""));
+                    flush();
+                }
             });
         }
 
