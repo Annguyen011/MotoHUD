@@ -1,3 +1,9 @@
+## Android 0.16 – Direct directions
+
+- Tap Google Maps after choosing a destination, or enter a name/address in search and tap Chỉ đường bằng Google Maps. The latter works even when local geocoding fails. This is an explicit handoff to Google Maps, then the system HTTPS handler if the app is unavailable. A link can be copied manually if neither opens.
+- A selected pin sends the destination to Google. A manual origin is included for route preview only. Otherwise Maps uses its own location permissions. The driving profile is for cars. Maps calculates and displays the trip on the phone, with no turn feed to the ESP32. Đi với HUD retains native navigation with verified HTTPS. Handoff pauses pending native guidance and retains the selected pin in memory.
+- Test on Android with and without Maps installed, location denied, manual origin, returning from Maps, and while a routing request is in flight. Host tests only check link generation. Device and live routing remain unverified.
+
 ## Android 0.15.0 – TLS and alternative routing
 
 - Android 8–13 uses the system CA store plus six public Mozilla CA roots from Debian ca-certificates (ISRG X1/X2, GTS R1/R4 and Sectigo public server E46/R46) only for the three exact HTTPS route hosts. Android 14+ retains system trust. Review root removals when updating. Certificate, hostname and date checks stay enabled. No private keys or user CAs. The old generic TLS message did not establish a clock error.

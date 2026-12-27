@@ -103,7 +103,6 @@ public final class NavigationService extends Service implements LocationListener
     boolean previewEstimated(){return previewEstimated;}
     boolean isRouting(){return routing;}
     boolean gpsExpired,alternate,useValhalla;
-    boolean offerMaps(){return waitingForFix || gpsExpired || canRetry() || (drive!=null && !previewGuidance);}
 
     DriveApi.Destination destination;
     DriveRoute drive;
@@ -295,6 +294,26 @@ public final class NavigationService extends Service implements LocationListener
                 changed();
             });
         });
+    }
+
+    // Preserve the pin for Back, but prevent a late GPS/network result starting a second trip.
+    void pauseForMaps() {
+        if(destination==null)return;
+        generation++;
+        cancelPreviewRequest();
+        cancelRequest();
+        endGpsWait();
+        needsPreview=false;
+        routing=navigating=gpsExpired=false;
+        inspecting=true;
+        drive=lastKnownRoute=null;
+        previewShape=null;
+        previewGuidance=false;
+        arrivedSince=-1;
+        previewStatus="Đã mở Maps trên điện thoại · HUD tạm dừng";
+        bluetooth.clearScreen();
+        follow();
+        changed();
     }
 
     void cancelDrive() {

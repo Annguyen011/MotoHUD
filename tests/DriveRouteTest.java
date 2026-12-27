@@ -139,6 +139,12 @@ public final class DriveRouteTest {
         check(RouteTls.explain(tls).contains("hết hạn"));
         check(RouteTls.explain(new javax.net.ssl.SSLPeerUnverifiedException("private URL")).contains("danh tính"));
         check(RouteTls.explain(new java.io.IOException())==null);
+        String direct=MapsDirections.url("Đường A & B #1",null);
+        check(direct.contains("destination=%C4%90%C6%B0%E1%BB%9Dng+A+%26+B+%231"));
+        check(direct.endsWith("dir_action=navigate") && !direct.contains("origin="));
+        String planned=MapsDirections.url(MapsDirections.point(end),start);
+        check(planned.contains("destination=10.000000%2C102.000000"));
+        check(planned.endsWith("origin=11.123457%2C101.123457") && !planned.contains("navigate"));
         System.out.println("Standalone route + BLE guidance tests passed");
     }
 }
