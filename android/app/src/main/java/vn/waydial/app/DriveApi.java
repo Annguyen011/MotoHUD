@@ -21,7 +21,7 @@ import org.json.JSONObject;
  * routing (OSRM with automatic failover to routing.openstreetmap.de).
  */
 final class DriveApi {
-    private static final String USER_AGENT = "MotoHUD/0.17 (github.com/Annguyen011/MotoHUD)";
+    private static final String USER_AGENT = "MotoHUD/0.18 (github.com/Annguyen011/MotoHUD)";
     private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ROUTE_BYTES = 6 * 1024 * 1024;
     private static final Object NOMINATIM_LOCK = new Object();
@@ -409,25 +409,12 @@ final class DriveApi {
             "\"costing\":\"%s\"%s,\"alternates\":2,\"format\":\"osrm\",\"shape_format\":\"geojson\"}",
             from.lat,from.lon,to.lat,to.lon,costing,options);
         String url="https://valhalla1.openstreetmap.de/route?json="+java.net.URLEncoder.encode(request,"UTF-8");
-        String label = motorcycle ? (avoidHighways ? "Xe máy · tránh cao tốc" : "Xe máy · Valhalla") : "Valhalla";
+        String label = motorcycle ? (avoidHighways ? "Xe máy · ưu tiên tránh cao tốc" : "Xe máy · Valhalla") : "Valhalla";
         try {
             return parseRoutes(readBody(url,4000,7500,MAX_ROUTE_BYTES,true,token),from,to,label,Double.NaN);
         } catch(CancelledException stop) { throw stop; }
         catch(IOException error) {
-            throw new RouteError("Valhalla · "+describeNetworkError(error),false,true);
-        }
-    }
-
-    /** Motorcycle-first routing: Valhalla motorcycle profile with automatic OSRM/OSM DE fallback. */
-    static ArrayList<DriveRoute> motorcycleRoutes(NavEngine.Point from, Destination to,
-                                                  boolean avoidHighways, boolean preferAlternate,
-                                                  double bearingDeg, CancelToken token) throws IOException {
-        try {
-            return valhalla(from, to, true, avoidHighways, token);
-        } catch (CancelledException stop) {
-            throw stop;
-        } catch (IOException ignored) {
-            return routes(from, to, preferAlternate, bearingDeg, token);
+            throw new RouteError((motorcycle ? "Chưa có tuyến xe máy · " : "Valhalla · ")+describeNetworkError(error),false,true);
         }
     }
 
@@ -453,10 +440,10 @@ final class DriveApi {
             throw new RouteError("Thử lại không giới hạn hướng đi", true, true);
         }
         if ("NoSegment".equals(code)) {
-            throw new RouteError("Không khớp đường ô tô · Ghim lại gần đường", true, true);
+            throw new RouteError("Không khớp đường · Ghim lại gần đường", true, true);
         }
         if ("NoRoute".equals(code)) {
-            throw new RouteError("Không có tuyến ô tô nối hai điểm", false, true);
+            throw new RouteError("Không có tuyến nối hai điểm", false, true);
         }
         if (!"Ok".equals(code)) {
             throw new RouteError("Yêu cầu tuyến bị từ chối (" + code + ")", false, true);
@@ -498,10 +485,10 @@ final class DriveApi {
             try {
                 DriveRoute first = parseOneRoute(list.getJSONObject(0), from, to, label);
                 if (first.endSnapMeters > 1000) {
-                    throw new RouteError("Đích cách đường ô tô hơn 1 km · Ghim tại đường vào", false, false);
+                    throw new RouteError("Đích cách đường hơn 1 km · Ghim tại đường vào", false, false);
                 }
                 if (first.startSnapMeters > maxStartSnap) {
-                    throw new RouteError("Điểm đầu cách đường ô tô quá xa · Di chuyển gần đường hơn", true, false);
+                    throw new RouteError("Điểm đầu cách đường quá xa · Di chuyển gần đường hơn", true, false);
                 }
             } catch (JSONException | IllegalArgumentException ignored) {}
             throw new RouteError("Không có tuyến khả dụng nối hai điểm", false, true);
@@ -521,6 +508,7 @@ final class DriveApi {
             String type = m.getString("type");
             String modifier = m.optString("modifier", "");
             double stepDur = s.optDouble("duration", 0);
+            int previousCount = turns.size();
             JSONArray line = s.getJSONObject("geometry").getJSONArray("coordinates");
             for (int j = 0; j < line.length(); j++) {
                 JSONArray p = line.getJSONArray(j);
@@ -542,6 +530,13 @@ final class DriveApi {
                         turns.add(new DriveRoute.Step(points.size() - 1, turn, displayStreet, instr, stepDur));
                     }
                 }
+            }
+            // Straight continuations still consume time after the preceding turn.
+            if (previousCount > 0 && previousCount == turns.size() && stepDur > 0) {
+                int k = previousCount - 1;
+                DriveRoute.Step prev = turns.get(k);
+                turns.set(k, new DriveRoute.Step(prev.index, prev.turn, prev.street,
+                    prev.instruction, prev.durationSec + stepDur));
             }
         }
         if (points.size() < 2) throw new IllegalArgumentException("Coincident endpoints");

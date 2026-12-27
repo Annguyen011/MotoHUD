@@ -9,8 +9,8 @@ android {
         applicationId = "vn.motohud.waydial"
         minSdk = 26
         targetSdk = 34
-        versionCode = 33
-        versionName = "0.17.0-motohud"
+        versionCode = 34
+        versionName = "0.18.0-motohud"
     }
 
     // Generated from the very same manifest as the lightweight SDK build.

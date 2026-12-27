@@ -24,7 +24,16 @@ final class HudPreviewCard extends View {
     private final Path arrowPath = new Path();
     private LinearGradient bgShader;
 
-    int turn = 2; // 0=straight, 1=left, 2=right, 3=roundabout, 4=arrived
+    private short[] line;
+
+    void setLine(short[] points) {
+        if (!java.util.Arrays.equals(line, points)) {
+            line = points;
+            invalidate();
+        }
+    }
+
+    int turn = 0; // 0=straight, 1=left, 2=right, 3=roundabout, 4=arrived
     String distanceText = "300m";
     String streetText = "Sẵn sàng";
     String nextText = "";
@@ -103,52 +112,55 @@ final class HudPreviewCard extends View {
         c.drawRect(screenRect, paint);
         paint.setShader(null);
 
-        // Subtle perspective map blocks & street grid
+        // Same local half-metre coordinates as the BLE packet. No synthetic streets.
         float mapTop = screenRect.top + sh * 0.34f;
         float mapBot = screenRect.bottom - sh * 0.14f;
-        paint.setColor(0xff182635);
-        c.drawRect(screenRect.left + sw * 0.08f, mapTop + sh * 0.08f, screenRect.left + sw * 0.42f, mapTop + sh * 0.28f, paint);
-        c.drawRect(screenRect.left + sw * 0.58f, mapTop + sh * 0.14f, screenRect.left + sw * 0.90f, mapTop + sh * 0.36f, paint);
-
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(0xff25394d);
-        paint.setStrokeWidth(dp(2.5f));
-        c.drawLine(screenRect.left, mapTop + sh * 0.24f, screenRect.right, mapTop + sh * 0.30f, paint);
-        c.drawLine(screenRect.left + sw * 0.30f, mapTop, screenRect.left + sw * 0.20f, mapBot, paint);
-        c.drawLine(screenRect.left + sw * 0.72f, mapTop, screenRect.left + sw * 0.84f, mapBot, paint);
-
-        // Perspective route ribbon
         float cx = screenRect.centerX();
         float riderY = mapBot - sh * 0.10f;
-        float bendY = mapTop + (mapBot - mapTop) * 0.42f;
-        routePath.reset();
-        routePath.moveTo(cx, riderY);
-        routePath.lineTo(cx, bendY);
-        if (turn == 1 || turn == 5) routePath.lineTo(screenRect.left + sw * 0.14f, bendY - sh * 0.06f);
-        else if (turn == 2 || turn == 6) routePath.lineTo(screenRect.right - sw * 0.14f, bendY - sh * 0.06f);
-        else routePath.lineTo(cx, mapTop + sh * 0.05f);
+        if (guiding && line != null && line.length >= 4) {
+            c.save();
+            c.clipRect(screenRect.left, mapTop, screenRect.right, mapBot);
+            float scale = (riderY - mapTop) / 240f;
+            for (int i = 0; i + 1 < line.length; i += 2) {
+                float dx = line[i], dy = line[i+1];
+                scale = Math.min(scale, sw * .43f / Math.max(1f, Math.abs(dx)));
+                scale = Math.min(scale, (riderY - mapTop) * .93f / Math.max(1f, dy));
+                if (dy < 0) scale = Math.min(scale, (mapBot - riderY) * .85f / -dy);
+            }
+            routePath.reset();
+            routePath.moveTo(cx + line[0]*scale, riderY - line[1]*scale);
+            for (int i = 2; i + 1 < line.length; i += 2)
+                routePath.lineTo(cx + line[i]*scale, riderY - line[i+1]*scale);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setColor(0xff2d7ff9);
+            paint.setStrokeWidth(dp(5f));
+            c.drawPath(routePath, paint);
+            paint.setColor(0xff67b3ff);
+            paint.setStrokeWidth(dp(2.5f));
+            c.drawPath(routePath, paint);
 
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setColor(0xff2d7ff9);
-        paint.setStrokeWidth(dp(5f));
-        c.drawPath(routePath, paint);
-        paint.setColor(0xff67b3ff);
-        paint.setStrokeWidth(dp(2.5f));
-        c.drawPath(routePath, paint);
+            // Rider cursor disc + chevron
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xffffffff);
+            c.drawCircle(cx, riderY, dp(5.5f), paint);
+            paint.setColor(0xff0d7a5f);
+            arrowPath.reset();
+            arrowPath.moveTo(cx, riderY - dp(3.6f));
+            arrowPath.lineTo(cx + dp(3f), riderY + dp(2.8f));
+            arrowPath.lineTo(cx, riderY + dp(1.2f));
+            arrowPath.lineTo(cx - dp(3f), riderY + dp(2.8f));
+            arrowPath.close();
+            c.drawPath(arrowPath, paint);
 
-        // Rider cursor disc + chevron
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xffffffff);
-        c.drawCircle(cx, riderY, dp(5.5f), paint);
-        paint.setColor(0xff0d7a5f);
-        arrowPath.reset();
-        arrowPath.moveTo(cx, riderY - dp(3.6f));
-        arrowPath.lineTo(cx + dp(3f), riderY + dp(2.8f));
-        arrowPath.lineTo(cx, riderY + dp(1.2f));
-        arrowPath.lineTo(cx - dp(3f), riderY + dp(2.8f));
-        arrowPath.close();
-        c.drawPath(arrowPath, paint);
+            c.restore();
+        } else {
+            paint.setColor(0xff8be8ce);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(dp(14));
+            c.drawText(guiding ? (turn == 4 ? "⚑" : "HUD") : clockText, cx, (mapTop+mapBot)*.5f, paint);
+            paint.setTextAlign(Paint.Align.LEFT);
+        }
 
         // Top emerald turn banner inside the miniature LCD147
         bannerRect.set(screenRect.left, screenRect.top, screenRect.right, mapTop);
@@ -159,7 +171,7 @@ final class HudPreviewCard extends View {
         paint.setColor(0xffffffff);
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(dp(15));
-        String glyph = turn == 1 ? "↰" : turn == 2 ? "↱" : turn == 3 ? "↻" : turn == 4 ? "⚑" : turn == 5 ? "↶" : "↑";
+        String glyph = !guiding ? "·" : turn == 1 ? "↰" : turn == 2 ? "↱" : turn == 3 ? "↻" : turn == 4 ? "⚑" : turn == 5 ? "↶" : turn == 6 ? "↷" : "↑";
         c.drawText(glyph, screenRect.left + dp(7), screenRect.top + dp(20), paint);
 
         // Distance & street

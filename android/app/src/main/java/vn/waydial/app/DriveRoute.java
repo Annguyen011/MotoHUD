@@ -34,7 +34,54 @@ final class DriveRoute {
     private final double[] stepEndAlong;
     private final double[] stepCumDuration;
 
+    private long matchedAt = -1;
+    private double lastSpeed;
+    private NavEngine.Fix accepted;
+    private NavEngine.Frame frame;
+    private short[] geometry;
+
+    NavEngine.Frame guidanceFrame() {
+        if (frame == null) frame = road.frame(along);
+        return frame;
+    }
+
+    short[] guidanceShape() {
+        if (arrived) return null;
+        if (geometry == null) geometry = road.shape(along, guidanceFrame());
+        return geometry;
+    }
+    int maneuverIndex;
     double along, error;
+
+    void restart() {
+        along = error = 0;
+        arrived = false;
+        remainingSec = durationSec;
+        matchedAt = -1;
+        accepted = null; frame = null; geometry = null;
+        lastSpeed = 0;
+    }
+
+    // Reject implausible shortcuts across switchbacks, including on the first fix.
+    boolean track(NavEngine.Fix sample, long now) {
+        if (!sample.guidance(now) || sample.time < matchedAt) return false;
+        if (sample == accepted) return true;
+        double speed = Double.isFinite(sample.kmh(now)) ? sample.speed : Double.NaN;
+        double seconds = matchedAt < 0 ? 0 : (sample.time - matchedAt) / 1000.0;
+        double pace = Double.isFinite(speed) ? Math.max(lastSpeed, speed) : Math.max(18, lastSpeed);
+        double reach = matchedAt < 0 ? 85 : Math.max(22, sample.accuracy * 1.5)
+            + seconds * Math.min(75, pace + 8);
+        if (!match(sample, sample.accuracy, speed, sample.bearing, reach)) return false;
+        accepted = sample;
+        matchedAt = sample.time;
+        lastSpeed = Double.isFinite(speed) ? speed : 0;
+        return true;
+    }
+
+    String finishLabel() {
+        return endSnapMeters > 60 ? "Cuối tuyến · Cách đích " + Math.round(endSnapMeters) + " m"
+            : "Đã đến điểm cuối tuyến";
+    }
     int turn, meters;
     int nextTurn = -1, nextMeters;
     String street = "";
@@ -160,10 +207,10 @@ final class DriveRoute {
             return String.format(Locale.US, "Đầu cách đường %.0f m · Đích cách đường %.0f m", startSnapMeters, endSnapMeters);
         }
         if (endSnapMeters > 60) {
-            return String.format(Locale.US, "Đích cách đường ô tô %.0f m · Dừng ở lối vào gần nhất", endSnapMeters);
+            return String.format(Locale.US, "Đích cách đường %.0f m · Dừng ở lối vào gần nhất", endSnapMeters);
         }
         if (startSnapMeters > 35) {
-            return String.format(Locale.US, "Vị trí đầu cách đường ô tô %.0f m", startSnapMeters);
+            return String.format(Locale.US, "Vị trí đầu cách đường %.0f m", startSnapMeters);
         }
         return "";
     }
@@ -172,7 +219,7 @@ final class DriveRoute {
         if (durationSec <= 0 || road.meters <= 0) return 0;
         double clamped = Math.max(0, Math.min(road.meters, pos));
         double totalStepDur = stepCumDuration.length == 0 ? 0 : stepCumDuration[stepCumDuration.length - 1];
-        if (totalStepDur <= 0) return durationSec * (1.0 - clamped / road.meters);
+        if (totalStepDur <= 0 || (steps.get(0).index > 0 && durationSec <= totalStepDur)) return durationSec * (1.0 - clamped / road.meters);
         double firstStart = road.cumulative[Math.max(0, Math.min(road.points.length - 1, steps.get(0).index))];
         if (clamped < firstStart && firstStart > 0.001) {
             double departDur = Math.max(0, durationSec - totalStepDur);
@@ -200,6 +247,10 @@ final class DriveRoute {
     }
 
     boolean match(NavEngine.Point fix, double accuracy, double speedMs, double bearingDeg) {
+        return match(fix, accuracy, speedMs, bearingDeg, 500);
+    }
+
+    private boolean match(NavEngine.Point fix, double accuracy, double speedMs, double bearingDeg, double reach) {
         if (!(accuracy > 0 && accuracy <= 35)) return false;
         boolean useHeading = speedMs >= 2.0 && Double.isFinite(bearingDeg);
         double headingRad = useHeading ? Math.toRadians(bearingDeg) : 0;
@@ -207,13 +258,14 @@ final class DriveRoute {
         double best = Double.POSITIVE_INFINITY, pos = along, bestLateral = Double.POSITIVE_INFINITY;
         double sy = 111195, sx = sy * Math.cos(Math.toRadians(fix.lat));
         for (int i = Math.max(1, road.lowerBound(along - 35)); i < road.points.length; i++) {
-            if (road.cumulative[i - 1] > along + 500) break;
+            if (road.cumulative[i - 1] > along + reach) break;
             NavEngine.Point a = road.points[i - 1], b = road.points[i];
             double x = (a.lon - fix.lon) * sx, y = (a.lat - fix.lat) * sy;
             double dx = (b.lon - a.lon) * sx, dy = (b.lat - a.lat) * sy;
             double segLenSq = dx * dx + dy * dy;
             double t = Math.max(0, Math.min(1, -(x * dx + y * dy) / Math.max(.001, segLenSq)));
             double at = road.cumulative[i - 1] + t * (road.cumulative[i] - road.cumulative[i - 1]);
+            if (at > along + reach || at < along - 35) continue;
             double lateral = Math.hypot(x + t * dx, y + t * dy);
             double penalty = 0;
             if (useHeading && segLenSq > 4.0) {
@@ -231,13 +283,14 @@ final class DriveRoute {
         }
         error = bestLateral;
         if (!Double.isFinite(best) || bestLateral > Math.max(25, accuracy * 1.6)) return false;
-        along = Math.max(along, pos);
+        if (pos > along) { frame = null; geometry = null; along = pos; }
         double left = road.meters - along;
         remainingSec = remainingSecondsAt(along);
         arrived = left <= 15 && accuracy <= 20 && NavEngine.distance(fix, road.points[road.points.length - 1]) <= 20;
         turn = arrived ? 4 : 0;
         meters = arrived ? 0 : (int) Math.ceil(left);
-        street = arrived ? "Đã đến điểm cuối tuyến" : "Đi tiếp đến đích";
+        maneuverIndex = steps.size();
+        street = arrived ? finishLabel() : "Đi tiếp đến đích";
         instruction = street;
         nextTurn = -1;
         nextMeters = 0;
@@ -251,7 +304,7 @@ final class DriveRoute {
                 // from just before to a few metres beyond it.
                 if (gap <= -5 || (step.turn == 0 && gap <= 2)) continue;
                 if (firstFound < 0) {
-                    firstFound = i;
+                    maneuverIndex = firstFound = i;
                     turn = step.turn;
                     meters = Math.max(0, (int) Math.ceil(gap));
                     street = step.street;

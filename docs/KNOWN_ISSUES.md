@@ -1,3 +1,12 @@
+## Android 0.18 • navigation reliability (firmware unchanged)
+
+- A fresh coarse location can load a route. Voice, progress and native HUD turn instructions wait for a fresh fix with reported accuracy ≤35 m. A timeout or implausible jump pauses maneuvers and leaves the route available for inspection. No simulated progress.
+- Motorcycle mode requires Valhalla motorcycle routing. A provider error offers a retry, never a silent switch to car routing. Avoidance is a preference, not a guarantee. Select the profile before starting.
+- The phone's miniature HUD now draws the same simplified local route shape prepared for BLE. It is not a mirrored LCD or proof of map delivery. Check the transfer status for the basemap.
+- GPS projection limits forward jumps using elapsed sample time, speed and uncertainty. This heuristic can still pick a nearby road, especially after signal loss. At a road endpoint more than 60 m from the pin the voice reports the remaining straight-line gap.
+- Host checks: scripts/test-host.sh and a separate tests/RouteTimingTest.java parser test with Android-compatible org.json. No physical testing implied.
+- Device checklist while stationary or with a passenger: verify initial GPS acquisition, signal loss/recovery, route recalculation, a close parallel return leg, muted voice, and BLE basic/full map modes. Verify the phone and LCD together before relying on the ride UI.
+
 ## Background native routing, ESP32 map sync & GuideInfo
 
 - MotoHUD keeps routing, GPS tracking, and OpenFreeMap patch streaming entirely inside the app's foreground `NavigationService` (Google Maps handoff and notification-bridge code removed).
@@ -5,7 +14,7 @@
 - `MainActivity` surfaces an ESP32 map readiness badge (`Bản đồ ESP32` / `BLE cơ bản`) and a 1-tap **"Bật bản đồ ESP32"** action when `basicMode()` is active, plus the battery-optimization exemption prompt on Android 8–15 (including Android 9 / API 28).
 - Extras type `10` (`GuideInfo`, `source = 2` for native MotoHUD routes) continues to send detail turn (`1..20`), scrolling Vietnamese street name, and ETA footer to LCD147 over `9e4d000b`.
 - Portrait LCD147 map rendering (`draw_portrait_map`) trims passed route segments behind the rider chevron, and ESP32 seeds its standalone clock on boot from `max(NVS saved clock_s, build local epoch UTC+7)` so date/time works immediately without BLE (ESP32-S3 has no coin-cell RTC, so a cold power loss resumes from the last saved/build time until BLE syncs exact time).
-- Added motorcycle routing (Valhalla `motorcycle` costing with avoid-highways/tolls option and automatic OSRM/OSM DE fallback), route corridor tile prefetching (up to 256 cached disk tiles) + speed-adaptive map lead, Vietnamese `TextToSpeech` voice guidance (`VoiceCoach`), Extras type `11` (`Prefs`: Rain Lock touch lock + Auto Day/Night Brightness persisted in NVS), and native 1:1 `172×320` renderers for Digital Clock, Weather, and Music.
+- Added motorcycle routing (Valhalla `motorcycle` costing with avoid-highways/tolls option without automatic car fallback as of 0.18), route corridor tile prefetching (up to 256 cached disk tiles) + speed-adaptive map lead, Vietnamese `TextToSpeech` voice guidance (`VoiceCoach`), Extras type `11` (`Prefs`: Rain Lock touch lock + Auto Day/Night Brightness persisted in NVS), and native 1:1 `172×320` renderers for Digital Clock, Weather, and Music.
 - Host tests verify `NavPacket.guideInfo`, firmware `Message::Guide` & `Message::Prefs` decoding, and `Portrait` continuous street scrolling + ETA footer. Live on-road motorcycle routing, Vietnamese TTS audio routing over Bluetooth intercoms, Rain Lock, Auto Brightness, and ESP32 LCD147 map rendering still require physical device testing.
 
 ## Android 0.17 and LCD147 destination marquee

@@ -186,8 +186,9 @@ public final class NavigationService extends Service implements LocationListener
         selectedRouteIndex = index;
         if (navigating && drive != null) {
             drive = routeOptions.get(index);
-            drive.along = 0;
-            drive.arrived = false;
+            drive.restart();
+            if (voice != null) voice.reset();
+            map.prefetchRoute(drive.road);
             lastKnownRoute = drive;
             publishedFix = publishedAt = -1;
             main.removeCallbacks(tick);
@@ -234,7 +235,7 @@ public final class NavigationService extends Service implements LocationListener
     }
     void switchPreview(){
         if(!canSwitchPreview())return;
-        useValhalla=!useValhalla;
+        if (!motorcycleMode) useValhalla=!useValhalla;
         prefetchPreview(destination);
         changed();
     }
@@ -292,7 +293,7 @@ public final class NavigationService extends Service implements LocationListener
             String err = null;
             try {
                 found = moto
-                    ? DriveApi.motorcycleRoutes(start, target, noHwy, backup, Double.NaN, cancel)
+                    ? DriveApi.valhalla(start, target, true, noHwy, cancel)
                     : (independent
                         ? DriveApi.valhalla(start, target, false, noHwy, cancel)
                         : DriveApi.routes(start, target, backup, Double.NaN, cancel));
@@ -324,6 +325,7 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     void cancelDrive() {
+        if (map != null) map.stopPrefetch();
         generation++;
         cancelPreviewRequest();
         if(destinationSource!=null) {
@@ -388,7 +390,7 @@ public final class NavigationService extends Service implements LocationListener
         return visibleSat<0 ? accuracy : accuracy+" · Dùng "+usedSat+"/"+visibleSat+" vệ tinh";
     }
     void startDrive() {
-        if(destination==null || routing) return;
+        if(destination==null || routing || (navigating && drive != null)) return;
         gpsExpired=false;
         // Start immediately with any fresh real LocationManager fix <= 100 m (including indoor/warm-start)
         // instead of stalling 40-60 s waiting for <= 35 m satellite lock.
@@ -423,9 +425,8 @@ public final class NavigationService extends Service implements LocationListener
             DriveRoute chosen = routeOptions.get(Math.max(0, Math.min(routeOptions.size() - 1, selectedRouteIndex)));
             if (NavEngine.distance(chosen.goal, destination) <= 10.0
                 && NavEngine.distance(fix, chosen.road.points[0]) <= Math.max(45, fix.accuracy * 1.8)) {
-                chosen.along = 0;
-                chosen.arrived = false;
-                if (chosen.match(fix, Math.min(fix.accuracy, 35.0), fix.speed, fix.bearing)) {
+                chosen.restart();
+                if (chosen.track(fix, SystemClock.elapsedRealtime())) {
                     cancelPreviewRequest();
                     drive = chosen;
                     lastKnownRoute = chosen;
@@ -456,21 +457,21 @@ public final class NavigationService extends Service implements LocationListener
         final double bearing = (startFix != null && startFix.speed >= 2.5 && Double.isFinite(startFix.bearing))
             ? startFix.bearing : Double.NaN;
         publishedFix=publishedAt=-1; sentTurn=-1;
+        map.stopPrefetch();
         routing=true;
         // Keep lastKnownRoute faintly visible while recalculating so the phone map never blanks out.
         if (drive != null) lastKnownRoute = drive;
         drive=null; previewShape=null; previewGuidance=false;
         final boolean backup=alternate, independent=useValhalla, moto=motorcycleMode, noHwy=avoidHighways;
         final String cacheKey = (moto?"moto:":independent?"valhalla:":"car:")+(noHwy?"nohwy:":"")+routeCacheKey(startFix, goal, bearing, backup);
-        CachedRoute cached = routeCache.get(cacheKey);
+        CachedRoute cached = lastKnownRoute == null ? routeCache.get(cacheKey) : null;
         if (cached != null && SystemClock.elapsedRealtime() - cached.atMs < 120_000L && !cached.options.isEmpty()) {
             routing = false;
             routeOptions.clear();
             routeOptions.addAll(cached.options);
             selectedRouteIndex = 0;
             drive = routeOptions.get(0);
-            drive.along = 0;
-            drive.arrived = false;
+            drive.restart();
             lastKnownRoute = drive;
             map.prefetchRoute(drive.road);
             misses = 0; missAnchor = null;
@@ -498,7 +499,7 @@ public final class NavigationService extends Service implements LocationListener
             boolean network=false;
             try {
                 results = moto
-                    ? DriveApi.motorcycleRoutes(startFix, goal, noHwy, backup, bearing, cancel)
+                    ? DriveApi.valhalla(startFix, goal, true, noHwy, cancel)
                     : (independent
                         ? DriveApi.valhalla(startFix, goal, false, noHwy, cancel)
                         : DriveApi.routes(startFix, goal, backup, bearing, cancel));
@@ -524,6 +525,7 @@ public final class NavigationService extends Service implements LocationListener
                     routeOptions.addAll(found);
                     selectedRouteIndex=0;
                     drive=found.get(0);
+                    if (voice != null) voice.reset();
                     lastKnownRoute=drive;
                     map.prefetchRoute(drive.road);
                     previewStatus=PlaceSearch.durationLabel(drive.durationSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters)+" · "+drive.serverLabel;
@@ -543,12 +545,22 @@ public final class NavigationService extends Service implements LocationListener
         previewGuidance=false; previewShape=null; previewSpeed=speed; nextHint="";
         if(drive!=null) {
             boolean coarseOk = hasCoarseFix() && fix.accuracy <= 100;
-            boolean strictOk = hasFix() && fix.accuracy <= 35;
+            boolean strictOk = fix != null && fix.guidance(now);
             if(!coarseOk) {
                 routeStatus="Đang tìm tín hiệu GPS…"; misses=0; missAnchor=null;
-            } else if(!drive.match(fix, Math.min(fix.accuracy, 35.0), fix.speed, fix.bearing)) {
-                routeStatus=strictOk ? "Lệch tuyến · Chờ xác nhận GPS" : "GPS yếu (±" + Math.round(fix.accuracy) + " m) · Đang bám tuyến";
-                if(strictOk && lastMiss!=fix.time) {
+            } else if (!strictOk) {
+                routeStatus="GPS ±" + Math.round(fix.accuracy) + " m · Tạm dừng báo rẽ";
+                misses=0; missAnchor=null;
+            } else if(!drive.track(fix, now)) {
+                routeStatus="Lệch tuyến · Chờ xác nhận GPS";
+                double gap = NavEngine.distance(fix, drive.road.points[0]);
+                boolean atAccess = drive.along == 0 && drive.startSnapMeters > 25
+                    && gap <= drive.startSnapMeters + 15 && !(fix.speed >= 1.2);
+                if (atAccess) {
+                    routeStatus="Cách đầu tuyến " + Math.round(gap) + " m · Ra đường để bắt đầu";
+                    misses=0; missAnchor=null;
+                }
+                if(!atAccess && lastMiss!=fix.time) {
                     lastMiss=fix.time;
                     if (missAnchor == null) {
                         missAnchor = fix;
@@ -563,26 +575,26 @@ public final class NavigationService extends Service implements LocationListener
                     }
                 }
                 int needed = (fix.speed >= 1.5 || (missAnchor != null && NavEngine.distance(missAnchor, fix) >= 12.0)) ? 3 : 5;
-                if(strictOk && misses>=needed && now>=retryAt) {
+                if(misses>=needed && now>=retryAt) {
                     if (voice != null) voice.sayRerouting();
                     requestRoute();
                 }
             } else {
                 misses=0; missAnchor=null;
-                place=drive.road.frame(drive.along);
-                previewShape=drive.arrived?null:drive.road.shape(drive.along,place);
+                place=drive.guidanceFrame();
+                previewShape=drive.guidanceShape();
                 previewGuidance=true; previewTurn=drive.turn; previewMeters=drive.meters;
                 remainingSec=drive.remainingSec;
                 previewInstruction=drive.instruction;
                 String baseStatus = drive.instruction.isEmpty()?drive.street:drive.instruction;
-                routeStatus=strictOk ? baseStatus : ("GPS ±" + Math.round(fix.accuracy) + " m · " + baseStatus);
+                routeStatus=baseStatus;
                 if(!drive.arrived && drive.nextTurn>=0 && drive.meters<=300 && !drive.nextInstruction.isEmpty()){
                     nextHint="Sau đó: "+drive.nextInstruction+" · "+drive.nextMeters+" m";
                 }
                 previewDetailTurn=turnDetailFromWire(drive.turn);
                 previewStreet=drive.street.isEmpty()?drive.instruction:drive.street;
                 previewEta=drive.arrived?"":(PlaceSearch.durationLabel(drive.remainingSec)+" · "+PlaceSearch.distanceLabel(drive.road.meters-drive.along));
-                if (voice != null) voice.announce(drive.turn, drive.meters, drive.instruction, drive.street, drive.arrived);
+                if (voice != null) voice.announce(drive.maneuverIndex, drive.turn, drive.meters, drive.instruction, drive.street, drive.arrived);
             }
         } else if (routing) {
             routeStatus="Đang tính lại tuyến…";
@@ -592,9 +604,15 @@ public final class NavigationService extends Service implements LocationListener
             if(arrivedSince<0)arrivedSince=now;
             if(now-arrivedSince>=8000){cancelDrive();return;}
         } else arrivedSince=-1;
+        if (!previewGuidance) {
+            previewStreet = previewInstruction = previewEta = "";
+            previewTurn = previewMeters = 0;
+            remainingSec = 0;
+            if (voice != null) voice.interruptGuidance();
+        }
         previewFrame=place;
         DriveRoute labelRoute = shownRoute();
-        previewArea=(motorcycleMode?"Xe máy · ":"Ô tô · ")+(labelRoute!=null?labelRoute.serverLabel:(useValhalla?"Valhalla":alternate?"OSM DE":"OSRM"));
+        previewArea=labelRoute!=null ? labelRoute.serverLabel : motorcycleMode ? "Xe máy · Valhalla" : useValhalla?"Valhalla":alternate?"OSM DE":"OSRM";
         if(!hasCoarseFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place, speed >= 0 ? speed / 36.0 : 0);
         if(previewGuidance){
@@ -603,7 +621,7 @@ public final class NavigationService extends Service implements LocationListener
         } else if(destination!=null){
             bluetooth.guideInfo(0,0,"","");
             bluetooth.destination(destination.label,
-                routing?3:drive==null?4:!hasCoarseFix() || fix.accuracy>100?2:5,null);
+                routing?3:drive==null?4:fix==null || !fix.guidance(now)?2:5,null);
         }
         // Do not rewind the HUD to the same old GPS sample at every heartbeat.
         if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
@@ -615,8 +633,8 @@ public final class NavigationService extends Service implements LocationListener
             publishedAt=now;sentTurn=previewTurn;
         }
         String noticeKey = previewGuidance && drive != null
-            ? (previewTurn + "|" + (previewMeters / 20) + "|" + previewStreet) : "";
-        if (!noticeKey.equals(lastNoticeKey) && now - lastNoticeAt >= 2000) {
+            ? (previewTurn + "|" + (previewMeters / 20) + "|" + previewStreet) : "paused";
+        if (!noticeKey.equals(lastNoticeKey) && (!previewGuidance || "paused".equals(lastNoticeKey) || now - lastNoticeAt >= 2000)) {
             lastNoticeKey = noticeKey;
             lastNoticeAt = now;
             if (running) getSystemService(NotificationManager.class).notify(NOTICE, notification());
@@ -791,6 +809,10 @@ public final class NavigationService extends Service implements LocationListener
             String rem = PlaceSearch.distanceLabel(Math.max(0, drive.road.meters - drive.along));
             String eta = remainingSec > 0 ? " · " + PlaceSearch.durationLabel(remainingSec) : "";
             body = "Còn " + rem + eta + (nextHint.isEmpty() ? "" : " · " + nextHint);
+        }
+        if (navigating && !previewGuidance) {
+            title = "MotoHUD · Tạm dừng báo rẽ";
+            body = routeStatus.isEmpty() ? "Đang cập nhật vị trí và tuyến" : routeStatus;
         }
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_directions)

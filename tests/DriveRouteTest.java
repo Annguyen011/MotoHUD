@@ -131,6 +131,33 @@ public final class DriveRouteTest {
         check(rich.nextTurn==1 && rich.nextMeters>35 && rich.nextMeters<55 && rich.nextInstruction.contains("Phố B"));
         check(rich.remainingSec>70 && rich.remainingSec<95);
         check(rich.snapWarning().contains("120 m"));
+        // Adjacent return lane near the finish must not skip the whole outbound leg.
+        dual.restart();
+        NavEngine.Fix firstSample = new NavEngine.Fix(0,0,7,0,1,0,1000);
+        check(dual.track(firstSample,1000));
+        short[] firstGeometry = dual.guidanceShape();
+        check(firstGeometry != null && dual.track(firstSample,1250) && firstGeometry == dual.guidanceShape());
+        check(!dual.track(new NavEngine.Fix(0,.0001,99,1,1,180,1500),1500));
+        check(dual.track(new NavEngine.Fix(0,.0001,7,0,1,180,2000),2000));
+        check(!dual.arrived && dual.along < 5);
+        check(!dual.track(firstSample,2100));
+        check(!dual.track(new NavEngine.Fix(.001,0,6,2,1,0,2500),2500));
+        check(dual.along < 5);
+        check(dual.track(new NavEngine.Fix(.0001,0,6,6,1,0,3000),3000));
+        check(dual.guidanceShape() != firstGeometry);
+        check(!dual.track(new NavEngine.Fix(.0002,0,6,6,1,0,4000),19000));
+        check(rich.finishLabel().contains("120 m"));
+        rich.restart();
+        check(rich.along == 0 && rich.remainingSec == 100 && !rich.arrived);
+        DriveRoute rounded = new DriveRoute(new double[][]{{0,0},{.001,0},{.002,0}},
+            Arrays.asList(new DriveRoute.Step(1,2,"A","A",60)),60,0,0,"Test",null);
+        double last = 60;
+        for (int i = 0; i <= 100; i++) {
+            double rem = rounded.remainingSecondsAt(rounded.road.meters * i / 100);
+            check(rem <= last && last-rem < 1 && rem >= 0);
+            last = rem;
+        }
+        check(last < .001);
         NavEngine.Fix f=new NavEngine.Fix(0,0,8,10,1,0,2000);
         check(f.kmh(3000)==36 && !f.usable(8000));
         javax.net.ssl.SSLHandshakeException tls=new javax.net.ssl.SSLHandshakeException("private URL");

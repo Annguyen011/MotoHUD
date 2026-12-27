@@ -48,17 +48,22 @@ final class VoiceCoach {
     }
 
     void reset() {
+        lastSpokeAt = 0;
         lastSpokenKey = "";
         if (tts != null) {
             try { tts.stop(); } catch (RuntimeException ignored) {}
         }
     }
 
-    void announce(int turn, int meters, String instruction, String street, boolean arrived) {
+    void interruptGuidance() {
+        if (!lastSpokenKey.isEmpty() && !lastSpokenKey.startsWith("reroute:")) reset();
+    }
+
+    void announce(int maneuverIndex, int turn, int meters, String instruction, String street, boolean arrived) {
         if (!enabled || !ready || tts == null) return;
         long now = SystemClock.elapsedRealtime();
         if (arrived || turn == 4) {
-            speakOnce("arrived", "Bạn đã đến nơi", now, 5000);
+            speakOnce("arrived", instruction, now, 0);
             return;
         }
         int bucket;
@@ -69,7 +74,7 @@ final class VoiceCoach {
 
         String label = (instruction != null && !instruction.isEmpty()) ? instruction : maneuverPhrase(turn);
         if (label.isEmpty()) return;
-        String key = turn + "|" + bucket + "|" + label;
+        String key = maneuverIndex + "|" + turn + "|" + bucket + "|" + label;
         String phrase;
         if (bucket == 0) {
             phrase = label + " ngay bây giờ";
@@ -77,7 +82,7 @@ final class VoiceCoach {
             int rounded = Math.max(20, (meters / 10) * 10);
             phrase = "Còn " + rounded + " mét, " + label;
         }
-        speakOnce(key, phrase, now, 3500);
+        speakOnce(key, phrase, now, bucket == 0 ? 0 : 3500);
     }
 
     void sayRerouting() {

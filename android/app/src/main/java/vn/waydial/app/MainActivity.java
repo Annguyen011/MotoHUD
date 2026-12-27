@@ -829,7 +829,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                 return;
             }
-            if (service == null || !service.canRetry()) { startSelected(); return; }
+            if (service == null || service.motorcycleMode || !service.canRetry()) { startSelected(); return; }
             new AlertDialog.Builder(this).setTitle("Chọn dịch vụ chỉ đường")
                 .setMessage("Valhalla tính tuyến bằng hệ thống khác. Nếu chọn, vị trí và điểm đến sẽ được gửi tới valhalla1.openstreetmap.de cho chuyến này, kể cả khi tính lại tuyến.")
                 .setPositiveButton("Dùng Valhalla", (d, w) -> {
@@ -970,7 +970,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         });
         trip.addView(motoSwitch);
         trip.addView(dividerLine());
-        avoidHwySwitch = styledSwitch("Tránh đường cao tốc / thu phí", options.getBoolean("avoid_hwy", true), (v, on) -> {
+        avoidHwySwitch = styledSwitch("Xe máy · Ưu tiên tránh cao tốc và thu phí", options.getBoolean("avoid_hwy", true), (v, on) -> {
             if (updatingSwitches || service == null) return;
             if (service.avoidHighways != on) service.setAvoidHighways(on);
         });
@@ -1761,6 +1761,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
             updatingSwitches = true;
             try {
                 if (mapOnHudSwitch != null && mapOnHudSwitch.isChecked() != !basicModeOn) mapOnHudSwitch.setChecked(!basicModeOn);
+                if (motoSwitch != null) motoSwitch.setEnabled(!service.navigating);
+                if (avoidHwySwitch != null) avoidHwySwitch.setEnabled(!service.navigating && service.motorcycleMode);
                 if (motoSwitch != null && motoSwitch.isChecked() != service.motorcycleMode) motoSwitch.setChecked(service.motorcycleMode);
                 if (avoidHwySwitch != null && avoidHwySwitch.isChecked() != service.avoidHighways) avoidHwySwitch.setChecked(service.avoidHighways);
                 if (voiceSwitch != null && voiceSwitch.isChecked() != service.voiceEnabled()) voiceSwitch.setChecked(service.voiceEnabled());
@@ -1945,7 +1947,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         setTextIf(searchButton, service.inspecting ? "Đổi điểm đến" : "Bạn muốn đi đâu?");
         boolean canStart = selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton, canStart);
-        setTextIf(driveButton, service.awaitingGps() ? "Kiểm tra GPS" : service.canRetry() ? "Chọn dịch vụ" : service.gpsExpired ? "Thử lại" : "Bắt đầu đi");
+        setTextIf(driveButton, service.awaitingGps() ? "Kiểm tra GPS" : service.canRetry() ? (service.motorcycleMode ? "Thử lại xe máy" : "Chọn dịch vụ") : service.gpsExpired ? "Thử lại" : "Bắt đầu đi");
         driveButton.setEnabled(!updating);
         LinearLayout.LayoutParams cancel = (LinearLayout.LayoutParams) demoButton.getLayoutParams();
         if (cancel.width != (canStart ? dp(78) : 0)) {
@@ -1967,7 +1969,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(speedFab, showChrome && !service.inspecting);
         String[] turns = {"↑  Đi thẳng", "↰  Rẽ trái", "↱  Rẽ phải", "Vòng xuyến", "Đến đích", "Quay đầu", "Quay phải"};
         int turn = Math.max(0, Math.min(6, service.previewTurn()));
-        String turnLine = turns[turn] + (turn == 4 ? "" : service.previewMeters() == 0 && turn != 0 ? " ngay" : " · " + PlaceSearch.distanceLabel(service.previewMeters()));
+        String turnLine = turn == 4 ? "Cuối tuyến" : turns[turn] + (turn == 4 ? "" : service.previewMeters() == 0 && turn != 0 ? " ngay" : " · " + PlaceSearch.distanceLabel(service.previewMeters()));
         show(turnBanner, guidingNow || demo);
         if (guidingNow || demo) {
             setTextIf(bannerMain, turnLine);
@@ -2051,7 +2053,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
             final DriveApi.Destination end = service.destination;
 
             if (service.previewGuidance() && ready) note += "\n" + service.bluetooth.mapStatus();
-            if (service.canSwitchPreview()) {
+            if (service.canSwitchPreview() && service.motorcycleMode) {
+                map(end.label, INK, note, "Thử lại xe máy", v -> {
+                    if (service != null && service.destination == end) service.switchPreview();
+                });
+            } else if (service.canSwitchPreview()) {
                 boolean switchToValhalla = !service.useValhalla;
                 map(end.label, INK, note, switchToValhalla ? "Thử Valhalla" : "Thử OSRM", v -> {
                     if (service == null || service.destination != end || !service.canSwitchPreview()) return;
@@ -2117,7 +2123,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
         String nowClock = formatClock(System.currentTimeMillis());
         int turn = Math.max(0, Math.min(6, service.previewTurn()));
-        String distText = turn == 4 ? "Đến nơi"
+        String distText = turn == 4 ? "Cuối tuyến"
             : (service.previewMeters() == 0 && turn != 0) ? "Ngay"
             : PlaceSearch.distanceLabel(service.previewMeters());
         String streetText = demo ? "Đường mô phỏng"
@@ -2159,7 +2165,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             String idleStreet = service.destination != null ? service.destination.title()
                 : !recent.isEmpty() ? recent.get(0).title() : "ESP32-S3 HUD";
             String idleEta = previewRoute != null ? ("Đến " + formatClock(System.currentTimeMillis() + Math.round(previewRoute.durationSec * 1000.0))) : "";
-            homePreviewCard.update(false, 2, idleDist, idleStreet, "", nowClock, idleEta);
+            homePreviewCard.update(false, 0, idleDist, idleStreet, "", nowClock, idleEta);
 
             DriveApi.Destination quickDest = service.destination != null ? service.destination
                 : (!resumeDismissed && !recent.isEmpty() ? recent.get(0) : null);
@@ -2225,10 +2231,36 @@ public final class MainActivity extends Activity implements NavigationService.Li
             return;
         }
 
+        // Silence stale maneuvers even while the old route remains visible.
+        ridePreviewCard.setLine(guidingNow ? service.previewShape() : null);
+        if (!demo && !guidingNow) {
+            String status = service.routeStatus.isEmpty() ? "Đang xác định vị trí" : service.routeStatus;
+            setTextIf(rideTurnGlyph, "◎");
+            setTextIf(rideDistText, "—");
+            setTextIf(rideActionText, service.canRetry() ? "Chưa có tuyến" : "Đang cập nhật");
+            setTextIf(rideStreetText, status);
+            setTextIf(rideSpeedPill, "— km/h");
+            show(rideNextBar, false);
+            show(rideVoiceBtn, false);
+            setTextIf(rideEtaClock, "--:--");
+            setTextIf(rideEtaSub, "");
+            setTextIf(rideRemainText, status);
+            setTextIf(rideDestText, service.destination == null ? "" : service.destination.title());
+            setTextIf(rideDoneText, "");
+            rideProgress.setProgress(0);
+            ridePreviewCard.update(false, 0, "—", status, "", nowClock, "");
+            setTextIf(rideHudCaption, service.bluetooth.mapStatus());
+            if (!lastUpcomingKey.equals("pause:" + status)) {
+                lastUpcomingKey = "pause:" + status;
+                rideUpcomingList.removeAllViews();
+                rideUpcomingList.addView(upcomingStepRow("◎", status, ""));
+            }
+            return;
+        }
         // Active Guidance Cockpit (Screen 2)
         setTextIf(rideTurnGlyph, turnGlyph(turn));
         setTextIf(rideDistText, distText);
-        setTextIf(rideActionText, demo ? "Mô phỏng dẫn đường" : turnVerb(turn));
+        setTextIf(rideActionText, demo ? "Mô phỏng dẫn đường" : turn == 4 ? "Cuối tuyến" : turnVerb(turn));
         setTextIf(rideStreetText, streetText);
         int spd = service.previewSpeed();
         setTextIf(rideSpeedPill, spd < 0 ? "-- km/h" : (Math.round(spd / 10f) + " km/h"));
@@ -2254,26 +2286,26 @@ public final class MainActivity extends Activity implements NavigationService.Li
             setTextIf(rideDestText, "Tới " + (service.destination != null ? service.destination.title() : "điểm đến"));
             setTextIf(rideDoneText, "Đã đi " + PlaceSearch.distanceLabel(doneM));
         } else {
-            int p = demo ? 420 : 120;
+            int p = 0;
             if (rideProgress.getProgress() != p) rideProgress.setProgress(p);
             setTextIf(rideEtaClock, demo ? "DEMO" : nowClock);
             setTextIf(rideEtaSub, demo ? "  chế độ thử" : "  đang tìm tuyến");
             setTextIf(rideRemainText, demo ? "ESP32-S3" : (service.routeStatus.isEmpty() ? "Đang tính…" : "Chờ GPS"));
             setTextIf(rideDestText, demo ? "Tuyến mô phỏng trực tiếp"
                 : service.destination != null ? ("Tới " + service.destination.title()) : "Đang dẫn đường");
-            setTextIf(rideDoneText, demo ? "30 FPS" : "");
+            setTextIf(rideDoneText, demo ? "Dữ liệu mô phỏng" : "");
         }
 
         ridePreviewCard.update(true, turn, distText, streetText, nextShort, nowClock,
             etaClock.isEmpty() ? "" : ("Đến " + etaClock));
         setTextIf(rideHudCaption, ready
-            ? ("ESP32-S3 · MTU " + service.bluetooth.mtu() + "\n" + (basicModeOn ? "Chỉ mũi tên" : "Đồng bộ trực tiếp"))
+            ? ("ESP32-S3 · MTU " + service.bluetooth.mtu() + "\n" + service.bluetooth.mapStatus())
             : busy ? "ESP32-S3\nĐang kết nối…" : "ESP32-S3\nChưa kết nối");
 
         // Upcoming 2-3 maneuvers list on right side of Screen 2
         StringBuilder uk = new StringBuilder();
         if (drv != null && !demo) {
-            uk.append(Math.round(drv.along / 25.0)).append('|').append(drv.steps.size());
+            uk.append(System.identityHashCode(drv)).append('|').append(drv.maneuverIndex).append('|').append(Math.round(drv.along / 25.0)).append('|').append(drv.steps.size());
         } else {
             uk.append(demo ? "DEMO" : "WAIT").append('|').append(turn);
         }
@@ -2283,7 +2315,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             rideUpcomingList.removeAllViews();
             if (drv != null && !demo && drv.steps != null) {
                 int added = 0;
-                for (int i = 0; i < drv.steps.size() && added < 3; i++) {
+                for (int i = drv.maneuverIndex; i < drv.steps.size() && added < 3; i++) {
                     DriveRoute.Step st = drv.steps.get(i);
                     double stAlong = (st.index >= 0 && st.index < drv.road.cumulative.length) ? drv.road.cumulative[st.index] : 0;
                     double deltaM = stAlong - drv.along;

@@ -79,7 +79,7 @@ final class MapSource {
 
     private void centerOn(NavEngine.Point wanted, double minMove) {
         long now = SystemClock.elapsedRealtime();
-        if (drawing || now - failedAt < RETRY_MS) return;
+        if (worker.isShutdown() || drawing || now - failedAt < RETRY_MS) return;
         if (center != null && NavEngine.distance(center, wanted) < minMove) return;
         drawing = true;
         int id = nextId();
@@ -89,6 +89,7 @@ final class MapSource {
             catch (IOException | JSONException | RuntimeException error) { Log.w("WayDialMap", "No map patch", error); }
             MapPatch result = patch;
             main.post(() -> {
+                if (worker.isShutdown()) return;
                 drawing = false;
                 if (result == null) {
                     failedAt = SystemClock.elapsedRealtime();
@@ -128,6 +129,8 @@ final class MapSource {
             }
         });
     }
+
+    void stopPrefetch() { prefetchGen++; }
 
     void close() {
         prefetchGen++;
