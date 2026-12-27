@@ -2,10 +2,13 @@
 mod bluetooth;
 #[cfg(target_os = "espidf")]
 mod ota;
+#[cfg(target_os = "espidf")]
+mod sdcard;
 
 #[cfg(target_os = "espidf")]
 mod device {
     use crate::bluetooth::{self, Link, Swiper};
+    use crate::sdcard::{self, SdCmd, SdPins};
     use anyhow::{anyhow, Result};
     use esp_idf_svc::{
         hal::{
@@ -90,6 +93,15 @@ mod device {
 
         let link = Arc::new(Mutex::new(Link::default()));
         let swiper = bluetooth::start(Arc::clone(&link))?;
+        let sd = sdcard::start(SdPins {
+            slot: peripherals.sdmmc1,
+            cmd: pins.gpio15,
+            clk: pins.gpio16,
+            d0: pins.gpio17,
+            d1: pins.gpio18,
+            d2: pins.gpio13,
+            d3: pins.gpio14,
+        })?;
         confirm_boot();
 
         // Poll AXS5106L register 0x01 (14 bytes). A failed touch controller
@@ -141,6 +153,8 @@ mod device {
         let mut last_frame = None;
         let mut last_map_id = None;
         let mut last_scroll_paint = 0;
+        let mut last_sd_tick = 0u64;
+        let mut pending_shot = false;
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
@@ -149,11 +163,57 @@ mod device {
                 heartbeat_at=now;
                 let internal=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) };
                 let psram=unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) };
-                log::info!("LCD147 alive internal={} psram={} sent={} window_ms={} rows={} render_ms={} spi_ms={}",
-                    internal,psram,sent,elapsed,rows,render_ms,spi_ms);
+                let sd_info = sd.info();
+                log::info!("LCD147 alive internal={} psram={} sd={}mb odo={}m sent={} window_ms={} rows={} render_ms={} spi_ms={}",
+                    internal,psram,sd_info.sd_total_mb,sd_info.odometer_m,sent,elapsed,rows,render_ms,spi_ms);
                 sent=0; rows=0; render_ms=0; spi_ms=0;
             }
-            let (mut state, reboot, map) = link.lock().unwrap().snapshot(now);
+            let sd_info = sd.info();
+            let (mut state, reboot, map, sd_action) = {
+                let mut guard = link.lock().unwrap();
+                guard.sync_sd_faces(sd_info.sd_faces_count, sd_info.sd_face_active);
+                let action = guard.take_sd_action();
+                let (st, rb, mp) = guard.snapshot(now);
+                (st, rb, mp, action)
+            };
+            state.sd = sd_info;
+            match sd_action {
+                1 => pending_shot = true,
+                2 => sd.send(SdCmd::ResetOil),
+                3 => sd.send(SdCmd::ResetTrip),
+                4 => sd.send(SdCmd::CycleFace),
+                _ => {}
+            }
+            if now.saturating_sub(last_sd_tick) >= 1000 {
+                last_sd_tick = now;
+                let nav = state.navigation.unwrap_or_default();
+                let t = waydial_firmware::faces::Time::new(state.faces.now);
+                let mut hhmm = *b"--:--";
+                if t.known {
+                    hhmm[0] = b'0' + ((t.hour / 10) % 10) as u8;
+                    hhmm[1] = b'0' + (t.hour % 10) as u8;
+                    hhmm[3] = b'0' + ((t.minute / 10) % 10) as u8;
+                    hhmm[4] = b'0' + (t.minute % 10) as u8;
+                }
+                let street = state
+                    .guide
+                    .as_deref()
+                    .map(|g| g.street.clone())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| state.waze.as_deref().map(|w| w.next_street.clone()))
+                    .unwrap_or_default();
+                sd.send(SdCmd::Tick {
+                    now_ms: now,
+                    speed_tenths: nav.speed_tenths,
+                    has_speed: nav.has(SPEED),
+                    demo: nav.has(waydial_firmware::navigation::DEMO),
+                    limit_kmh: if nav.has(LIMIT) { nav.speed_limit } else { 0 },
+                    turn: nav.maneuver as u8,
+                    dist_m: nav.meters,
+                    clock_hhmm: hhmm,
+                    street,
+                });
+            }
             if !matches!(state.view, View::Map | View::Bike) {
                 state.travelled_dm = 0;
             }
@@ -185,10 +245,13 @@ mod device {
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;
+                let sd_wp = (state.view == View::Clock && state.sd.sd_face_active > 0)
+                    .then(|| sd.wallpaper())
+                    .flatten();
                 let free = state.update == Update::Idle && state.passkey.is_none() && !state.lighting;
                 let native_face = free && (
                     matches!(state.view, View::Map | View::Bike | View::Turn)
-                    || (state.view == View::Clock && state.faces.dial == waydial_firmware::faces::Dial::Digital && state.faces.now.is_some())
+                    || (state.view == View::Clock && (sd_wp.is_some() || (state.faces.dial == waydial_firmware::faces::Dial::Digital && state.faces.now.is_some())))
                     || (!state.navigation.is_some_and(|n| n.has(GUIDANCE)) && matches!(state.view, View::Weather | View::Music))
                 );
                 let scene = free && state.view == View::Bike && frame.is_some_and(|index| {
@@ -201,7 +264,14 @@ mod device {
                 if !native_face && state.faces.launcher.is_none() && !(state.faces.panel && free) {
                     screen::paint(&mut canvas, state.clone(), scene, map.as_deref(), now);
                 }
-                portrait.compose(&canvas, &state, map.as_deref(), scene, now);
+                portrait.compose_with_sd(&canvas, &state, map.as_deref(), scene, now, sd_wp.as_ref().map(|(w, _)| w.as_slice()));
+                if pending_shot && !state.faces.panel {
+                    pending_shot = false;
+                    sd.send(SdCmd::SaveScreenshot {
+                        now_ms: now,
+                        pixels: portrait.pixels.clone(),
+                    });
+                }
                 portrait.touch_feedback(feedback);
                 let can_cache = (native_face && state.view != View::Bike)
                     || state.faces.launcher.is_some()

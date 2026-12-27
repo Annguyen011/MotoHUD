@@ -55,6 +55,10 @@ pub struct Link {
     phone_battery: Option<u8>,
     phone: Option<Arc<(u8,String)>>,
     panel_until: u64,
+    panel_page: u8,
+    sd_action: u8,
+    sd_faces_count: u16,
+    sd_face_active: u16,
     launcher_until:u64,
     preview_until:u64,
     touch_view: Option<View>,
@@ -287,11 +291,22 @@ impl Link {
                 lighting: self.lighting(now),
                 rain_lock: self.rain_lock,
                 auto_bright: self.auto_bright,
+                panel_page: self.panel_page,
+                sd: Default::default(),
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
             },
             self.ota.reboot_due(now),
             map.cloned(),
         )
+    }
+
+    pub fn take_sd_action(&mut self) -> u8 {
+        std::mem::replace(&mut self.sd_action, 0)
+    }
+
+    pub fn sync_sd_faces(&mut self, faces_count: u16, face_active: u16) {
+        self.sd_faces_count = faces_count;
+        self.sd_face_active = face_active;
     }
 
     fn lighting(&self, now: u64) -> bool {
@@ -489,9 +504,18 @@ impl Swiper {
         }
         let now = millis();
         if now<state.launcher_until {state.launcher_until=0;return;}
-        if now<state.panel_until {state.panel_until=0;return;}
+        if now<state.panel_until {
+            if matches!(swipe, Swipe::Left | Swipe::Right) {
+                state.panel_page = if state.panel_page == 0 { 1 } else { 0 };
+                state.panel_until = now + 12000;
+            } else {
+                state.panel_until = 0;
+            }
+            return;
+        }
         if swipe==Swipe::Down && !state.lighting(now) {
-            state.panel_until=now+5000;
+            state.panel_page = 0;
+            state.panel_until = now + 12000;
             return;
         }
         if swipe == Swipe::Up {
@@ -526,7 +550,37 @@ impl Swiper {
         if state.rain_lock { return; }
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
-        if free && now<state.panel_until {state.panel_until=0;return;}
+        if free && now < state.panel_until {
+            // Interactive 2-page Status & SD Trip Dashboard
+            if y >= 175 {
+                if state.panel_page == 0 {
+                    if x < 120 {
+                        // Switch to Page 1: Hành trình & Thẻ SD
+                        state.panel_page = 1;
+                        state.panel_until = now + 12000;
+                    } else {
+                        // Capture screenshot of underlying HUD screen to SD
+                        state.panel_until = 0;
+                        state.sd_action = 1;
+                    }
+                } else if x < 120 {
+                    // Back to Page 0: Trạng thái
+                    state.panel_page = 0;
+                    state.panel_until = now + 12000;
+                } else {
+                    // Reset oil-change counter on SD
+                    state.sd_action = 2;
+                    state.panel_until = now + 12000;
+                }
+            } else if state.panel_page == 1 && (70..=125).contains(&y) {
+                // Tap the Trip card to reset current session trip
+                state.sd_action = 3;
+                state.panel_until = now + 12000;
+            } else {
+                state.panel_until = 0;
+            }
+            return;
+        }
         if free && state.lighting(now) {
             state.lit_at = Some(now);
             state.manual_light_until = now + 1_800_000;
@@ -565,6 +619,17 @@ impl Swiper {
                     return;
                 }
                 View::Clock => {
+                    // If SD wallpapers exist, cycle through them after the built-in dials.
+                    let at_last_builtin = matches!(state.dial, Dial::Photo)
+                        || (matches!(state.dial, Dial::Rings) && state.picture.is_none());
+                    if state.sd_faces_count > 0 && (state.sd_face_active > 0 || at_last_builtin) {
+                        state.quick_at = Some(now);
+                        state.sd_action = 4; // cycle SD wallpaper (wraps back to 0 -> Digital)
+                        if state.sd_face_active >= state.sd_faces_count {
+                            state.dial = Dial::Digital;
+                        }
+                        return;
+                    }
                     let dial=match state.dial {
                         Dial::Digital=>Dial::Analog,
                         Dial::Analog=>Dial::Rings,

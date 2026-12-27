@@ -74,6 +74,18 @@ impl Portrait {
         let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool, now: u64){
+        self.compose_with_sd(logical, state, map, has_scene, now, None);
+    }
+
+    pub fn compose_with_sd(
+        &mut self,
+        logical: &Framebuffer,
+        state: &DisplayState,
+        map: Option<&MapTexture>,
+        has_scene: bool,
+        now: u64,
+        sd_wallpaper: Option<&[Rgb565]>,
+    ) {
         self.now = now;
         self.scrolling=false;
         if state.destination.is_none() { self.pin_label.clear(); }
@@ -107,35 +119,99 @@ impl Portrait {
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
             self.pixels.fill(BG);
             self.plate(64,7,108,11,2,RIM);
-            self.centered(Face::Small,"TRẠNG THÁI",86,28,160,CYAN);
-            self.card_framed(6,44,166,122,14,DIAL,if state.connected{ACTIVE}else{RIM});
+            if state.panel_page == 1 {
+                // Page 2: HÀNH TRÌNH · THẺ SD (Trip Computer, Oil Countdown & Blackbox)
+                let head = if state.sd.recording { "● REC · HÀNH TRÌNH" } else { "HÀNH TRÌNH · SD" };
+                self.centered(Face::Small, head, 86, 26, 164, if state.sd.recording { RED } else { ACTIVE });
+
+                // ODO + Session Trip card
+                self.card_framed(6, 40, 166, 114, 14, DIAL, ACTIVE);
+                let odo = crate::trip::format_km(state.sd.odometer_m);
+                self.centered(Face::Small, "ODO TỔNG", 86, 56, 148, MUTED);
+                self.centered(Face::Medium, &odo, 86, 77, 150, WHITE);
+                let trip = crate::trip::format_km(state.sd.trip_m);
+                let mins = state.sd.trip_sec / 60;
+                self.centered(Face::Small, &format!("Chuyến {trip} · {mins}p"), 86, 100, 150, CYAN);
+
+                // 2-column telemetry: Max speed + Oil change countdown
+                self.card_framed(6, 122, 83, 188, 12, DIAL, RIM);
+                self.centered(Face::Small, "Max km/h", 44, 138, 70, MUTED);
+                let vmax = state.sd.trip_max_kmh.max(state.sd.best_kmh);
+                self.centered(Face::Medium, &format!("{vmax}"), 44, 161, 70, WHITE);
+                self.centered(Face::Small, &format!("TB {}", state.sd.avg_kmh()), 44, 178, 70, CYAN);
+
+                let oil_km = state.sd.oil_rem_km;
+                let oil_col = if oil_km <= 0 { RED } else if oil_km <= 150 { AMBER } else { ACTIVE };
+                self.card_framed(89, 122, 166, 188, 12, DIAL, if oil_km <= 150 { oil_col } else { RIM });
+                self.centered(Face::Small, "Thay nhớt", 127, 138, 70, MUTED);
+                let oil_val = if oil_km <= 0 { "THAY!".into() } else { format!("{oil_km}km") };
+                self.centered(Face::Medium, &oil_val, 127, 161, 70, oil_col);
+                self.centered(Face::Small, "Chu kỳ 1500", 127, 178, 70, MUTED);
+
+                // SD Storage & Blackbox summary card
+                self.card_framed(6, 196, 166, 250, 12, DIAL, RIM);
+                let sd_line1 = if state.sd.sd_ready {
+                    let gb = (state.sd.sd_total_mb + 512) / 1024;
+                    if gb > 0 {
+                        format!("SD {gb}GB · {} chuyến", state.sd.trips_count)
+                    } else {
+                        format!("SD {}MB · {} chuyến", state.sd.sd_total_mb, state.sd.trips_count)
+                    }
+                } else {
+                    "Chưa gắn thẻ SD FAT32".into()
+                };
+                self.centered(Face::Small, &sd_line1, 86, 214, 152, if state.sd.sd_ready { ACTIVE } else { AMBER });
+                let sd_line2 = format!("Ảnh nền: {} · Chụp: {}", state.sd.sd_faces_count, state.sd.shots_count);
+                self.centered(Face::Small, &sd_line2, 86, 235, 152, MUTED);
+
+                // Bottom action buttons: Back to Status | Reset Oil
+                self.card_framed(6, 260, 83, 308, 12, DIAL, RIM);
+                self.centered(Face::Small, "‹ Trạng thái", 44, 284, 72, WHITE);
+                self.card_framed(89, 260, 166, 308, 12, GREEN, ACTIVE);
+                self.centered(Face::Small, "Reset nhớt", 127, 284, 72, WHITE);
+                return;
+            }
+            // Page 0: TRẠNG THÁI + Quick SD actions
+            self.centered(Face::Small,"TRẠNG THÁI",86,26,160,CYAN);
+            self.card_framed(6,40,166,108,14,DIAL,if state.connected{ACTIVE}else{RIM});
             let info=state.faces.phone.as_deref();
             let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
-            self.centered_scrolled(Face::Medium,model,86,71,150,WHITE);
-            self.centered(Face::Small,if state.connected{"● BLE đã kết nối"}else{"○ Mở app MotoHUD"},86,102,150,
+            self.centered_scrolled(Face::Medium,model,86,64,150,WHITE);
+            self.centered(Face::Small,if state.connected{"● BLE đã kết nối"}else{"○ Mở app MotoHUD"},86,91,150,
                 if state.connected{ACTIVE}else{AMBER});
             // 2-column telemetry cards: Phone Battery + Brightness
             let pin=state.faces.phone_battery.map(|b|format!("{b}%")).unwrap_or_else(||"--".into());
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.card_framed(6,130,83,196,12,DIAL,RIM);
-            self.centered(Face::Small,"Pin ĐT",44,148,70,MUTED);
-            self.centered(Face::Medium,&pin,44,174,70,ACTIVE);
-            self.card_framed(89,130,166,196,12,DIAL,RIM);
-            self.centered(Face::Small,"Độ sáng",127,148,70,MUTED);
-            self.centered(Face::Medium,&format!("{pct}%"),127,174,70,CYAN);
-            // Network + Date/Time card
-            let net=match info.map(|p|p.0){
-                Some(1)=>"Mạng chưa xác thực",Some(2)=>"Wi-Fi",Some(3)=>"4G / Di động",
-                Some(4)=>"Có Internet",_=>"Chưa rõ mạng",
+            self.card_framed(6,116,83,178,12,DIAL,RIM);
+            self.centered(Face::Small,"Pin ĐT",44,132,70,MUTED);
+            self.centered(Face::Medium,&pin,44,158,70,ACTIVE);
+            self.card_framed(89,116,166,178,12,DIAL,RIM);
+            self.centered(Face::Small,"Độ sáng",127,132,70,MUTED);
+            self.centered(Face::Medium,&format!("{pct}%"),127,158,70,CYAN);
+            // SD card + Network + Date/Time card
+            self.card_framed(6,186,166,250,12,DIAL,if state.sd.sd_ready { ACTIVE } else { RIM });
+            let sd_badge = if state.sd.sd_ready {
+                let gb = (state.sd.sd_total_mb + 512) / 1024;
+                let cap = if gb > 0 { format!("{gb}GB") } else { format!("{}MB", state.sd.sd_total_mb) };
+                format!("SD {cap} · ODO {}", crate::trip::format_km(state.sd.odometer_m))
+            } else {
+                match info.map(|p|p.0){
+                    Some(1)=>"Mạng chưa xác thực".into(),Some(2)=>"Wi-Fi · Không thẻ SD".into(),
+                    Some(3)=>"4G · Không thẻ SD".into(),Some(4)=>"Internet · Không SD".into(),
+                    _=>"Chưa gắn thẻ SD".into(),
+                }
             };
-            self.card_framed(6,204,166,272,12,DIAL,RIM);
-            self.centered(Face::Small,net,86,225,152,WHITE);
+            self.centered(Face::Small,&sd_badge,86,206,152,if state.sd.sd_ready { ACTIVE } else { WHITE });
             let t = crate::faces::Time::new(state.faces.now);
             let dt = if t.known {
                 format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month)
             } else { "Đang chờ giờ".into() };
-            self.centered(Face::Small,&dt,86,251,152,ACTIVE);
-            self.centered(Face::Small,"Vuốt lên để đóng",86,296,164,MUTED);
+            self.centered(Face::Small,&dt,86,231,152,CYAN);
+            // Bottom 2 action buttons: Trip/SD Dashboard | Capture BMP Screenshot
+            self.card_framed(6,260,83,308,12,GREEN,ACTIVE);
+            self.centered(Face::Small,"Hành trình ›",44,284,72,WHITE);
+            self.card_framed(89,260,166,308,12,DIAL,CYAN);
+            self.centered(Face::Small,if state.sd.sd_ready {"Chụp SD"} else {"Không SD"},127,284,72,if state.sd.sd_ready {CYAN} else {MUTED});
             return;
         }
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
@@ -169,20 +245,31 @@ impl Portrait {
             } else {
                 self.native_map(state,nav,map,(state.view==View::Bike && has_scene).then_some(logical));
             }
+            self.shot_toast(state, now);
             return;
         }
         if state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
             let nav = state.navigation.unwrap_or_default();
+            if state.view == View::Clock {
+                if let Some(wp) = sd_wallpaper.filter(|p| p.len() >= crate::trip::PORTRAIT_PIXELS) {
+                    self.native_sd_wallpaper(state, wp);
+                    self.shot_toast(state, now);
+                    return;
+                }
+            }
             if state.view == View::Clock && state.faces.dial == crate::faces::Dial::Digital && state.faces.now.is_some() {
                 self.native_digital_clock(state);
+                self.shot_toast(state, now);
                 return;
             }
             if !nav.has(GUIDANCE) && state.view == View::Weather {
                 self.native_weather(state);
+                self.shot_toast(state, now);
                 return;
             }
             if !nav.has(GUIDANCE) && state.view == View::Music {
                 self.native_music(state);
+                self.shot_toast(state, now);
                 return;
             }
         }
@@ -387,11 +474,57 @@ impl Portrait {
             self.centered(Face::Small, if state.auto_bright { "Tự sáng Ngày/Đêm" } else { "Chạm giữa: Đổi mặt" }, 86, 196, 144, MUTED);
         }
 
-        // Bottom smart hint card
-        self.card_framed(12, 226, 160, 266, 12, DIAL, RIM);
-        self.centered(Face::Small, "Vuốt trái/phải · Đổi app", 86, 246, 142, WHITE);
+        // Bottom smart hint / ODO & Oil reminder card
+        let oil_warn = state.sd.sd_ready && state.sd.oil_rem_km <= 150;
+        self.card_framed(12, 226, 160, 266, 12, DIAL, if oil_warn { AMBER } else { RIM });
+        let mid_hint = if oil_warn {
+            if state.sd.oil_rem_km <= 0 {
+                "⚠ ĐẾN HẠN THAY NHỚT!".into()
+            } else {
+                format!("Nhớt còn {} km", state.sd.oil_rem_km)
+            }
+        } else if state.sd.sd_ready {
+            format!("SD · ODO {}", crate::trip::format_km(state.sd.odometer_m))
+        } else {
+            "Vuốt trái/phải · Đổi app".into()
+        };
+        self.centered(Face::Small, &mid_hint, 86, 246, 142, if oil_warn { AMBER } else if state.sd.sd_ready { ACTIVE } else { WHITE });
         self.card_framed(16, 274, 156, 312, 12, GREEN, ACTIVE);
         self.centered(Face::Small, "Chạm đáy · Menu", 86, 293, 134, WHITE);
+    }
+
+    fn native_sd_wallpaper(&mut self, state: &DisplayState, wp: &[Rgb565]) {
+        self.pixels.copy_from_slice(&wp[..crate::trip::PORTRAIT_PIXELS]);
+        // Dim top & bottom glass bands for crisp readability over any photo
+        let w = WIDTH as usize;
+        for y in 0..84 {
+            for x in 0..w {
+                self.pixels[y * w + x] = blend(BLACK, self.pixels[y * w + x], 150);
+            }
+        }
+        for y in 262..HEIGHT as usize {
+            for x in 0..w {
+                self.pixels[y * w + x] = blend(BLACK, self.pixels[y * w + x], 165);
+            }
+        }
+        let t = crate::faces::Time::new(state.faces.now);
+        if t.known {
+            self.centered(Face::Giant, &format!("{:02}:{:02}", t.hour, t.minute), 86, 36, 160, WHITE);
+            let date = t.date();
+            self.centered(Face::Small, &date, 86, 68, 156, ACTIVE);
+        } else {
+            self.centered(Face::Medium, "MotoHUD SD", 86, 40, 156, WHITE);
+        }
+        let sub = format!("Ảnh SD {}/{} · ODO {}", state.sd.sd_face_active, state.sd.sd_faces_count.max(1), crate::trip::format_km(state.sd.odometer_m));
+        self.centered(Face::Small, &sub, 86, 280, 158, WHITE);
+        self.centered(Face::Small, "Chạm giữa đổi ảnh · Đáy Menu", 86, 302, 158, CYAN);
+    }
+
+    fn shot_toast(&mut self, state: &DisplayState, now: u64) {
+        if now < state.sd.shot_flash_until {
+            self.card_framed(16, 6, 156, 36, 10, GREEN, ACTIVE);
+            self.centered(Face::Small, &format!("✓ Lưu shot_{:04}.bmp", state.sd.shots_count), 86, 21, 134, WHITE);
+        }
     }
 
     fn native_weather(&mut self, state: &DisplayState) {

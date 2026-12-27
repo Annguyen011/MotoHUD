@@ -19,6 +19,7 @@ pin configuration, not the behavior of the new Rust driver.
 | TP reset | 47, low 200 ms then high 300 ms |
 | TP INT | 48 (polled, not used by new driver) |
 | TP address | 0x63, register 0x01, 14-byte report |
+| TF / SDMMC | Slot 1, CLK=16, CMD=15, D0=17, D1=18, D2=13, D3=14 (4-bit → 1-bit fallback, FAT32, never auto-formats) |
 
 The new `main.rs` uses mipidsi ST7789; JD9853-specific panel initialization
 and exact orientation/colors still require hardware verification. If screen

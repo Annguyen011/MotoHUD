@@ -11,3 +11,4 @@ pub mod text;
 pub mod touch;
 pub mod views;
 pub mod portrait;
+pub mod trip;

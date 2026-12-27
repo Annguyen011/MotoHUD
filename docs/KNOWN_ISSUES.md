@@ -371,3 +371,9 @@ Panel orientation and bus behavior still require physical verification.
 Commit d298271 passed host library tests but failed the ESP32 build with E0061
 and E0624. esp-idf-hal 0.48 requires Pull::Up in PinDriver::input for GPIO48.
 Rebuild before upload. The earlier 0.5.0 ELF can still exist after a failed build.
+
+### LCD147 MicroSD trip computer, blackbox CSV, wallpapers & screenshots
+
+- Host-tested (`cargo test`, 71 passed) and cross-compiled (`esp-build`, 77.00% of 4 MiB OTA slot), not yet physically verified with a live FAT32 MicroSD card on the board.
+- Uses verified LCD147 SDMMC slot 1 pins (`CLK=16, CMD=15, D0=17, D1=18, D2=13, D3=14`) with 4-bit → 1-bit fallback and `CONFIG_FATFS_LFN_HEAP=y`. Never auto-formats the card; requires a FAT32 partition.
+- Bench check after flashing: insert a FAT32 card, swipe down to open Status → tap `Hành trình ›` to confirm capacity (`SD XXGB`), test `Chụp SD` and verify `/sdcard/motohud/shots/shot_0001.bmp`, and drop a 24-bit `.bmp` into `/sdcard/motohud/faces/` to test clock wallpaper cycling.

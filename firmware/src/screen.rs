@@ -181,6 +181,10 @@ pub struct DisplayState {
     /// Touch locked against raindrop ghost touches, and day/night auto-brightness enabled.
     pub rain_lock: bool,
     pub auto_bright: bool,
+    /// Status panel page: 0 = Status/Quick actions, 1 = Trip computer & SD card stats.
+    pub panel_page: u8,
+    /// Persistent SD card & trip computer snapshot.
+    pub sd: crate::trip::SdHudInfo,
     /// Metres ridden since the last packet at its speed, in decimetres, so the map scrolls
     /// smoothly between packets instead of jumping about once a second.
     pub travelled_dm: u16,
