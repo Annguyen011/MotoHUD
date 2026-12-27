@@ -10,6 +10,24 @@ final class DemoTrack {
     static int cameraDistance(double along) {
         return along < CAMERA_AT ? (int)Math.ceil(CAMERA_AT-along) : 0;
     }
+    // Quadratic fillets at intersections. Keep the street grid and turn signs
+    // anchored to the original corners, and drive the same curve on both screens.
+    static float[][] rounded(){
+        java.util.ArrayList<float[]> path=new java.util.ArrayList<>();
+        path.add(COURSE[0]);
+        for(int i=1;i<COURSE.length-1;i++){
+            float[] a=COURSE[i-1],b=COURSE[i],c=COURSE[i+1];
+            for(int j=0;j<=8;j++){
+                float t=j/8f,u=1-t;
+                float[] point=new float[2];
+                for(int k=0;k<2;k++)point[k]=b[k]+14*(u*u*Math.signum(a[k]-b[k])+t*t*Math.signum(c[k]-b[k]));
+                path.add(point);
+            }
+        }
+        path.add(COURSE[COURSE.length-1]);
+        return path.toArray(new float[0][]);
+    }
+    static int cornerIndex(int i){return 5+9*(i-1);}
     private DemoTrack() {}
     static int turnAt(int corner) {
         if(corner>=COURSE.length-1)return 0;

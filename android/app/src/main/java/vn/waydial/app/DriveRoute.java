@@ -25,6 +25,13 @@ final class DriveRoute {
         this.steps=steps;
     }
 
+    static String address(NavEngine.Point from, NavEngine.Point to, boolean alternate) {
+        String base=alternate?"https://routing.openstreetmap.de/routed-car":"https://router.project-osrm.org";
+        return base+String.format(java.util.Locale.US,
+            "/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=false&steps=true&geometries=geojson&generate_hints=false",
+            from.lon,from.lat,to.lon,to.lat);
+    }
+
     static int maneuver(String type,String modifier) {
         if(type.equals("roundabout") || type.equals("rotary") || type.equals("roundabout turn")) return 3;
         if(modifier.equals("uturn")) return 5;
@@ -57,8 +64,10 @@ final class DriveRoute {
         street=arrived?"Đã đến điểm cuối tuyến":"Đi tiếp đến đích";
         if(!arrived) for(Step step:steps) {
             double gap=road.cumulative[step.index]-along;
-            if(gap<=2) continue;
-            turn=step.turn; meters=(int)Math.ceil(gap); street=step.street; break;
+            // Keep a turn through the actual junction, even if GPS jumps
+            // from just before to a few metres beyond it.
+            if(gap<=-5 || (step.turn==0 && gap<=2))continue;
+            turn=step.turn; meters=Math.max(0,(int)Math.ceil(gap)); street=step.street; break;
         }
         return true;
     }

@@ -179,9 +179,28 @@ final class WayDialBle {
     private enum Kind { NAV, TAPS, EXTRA, VEHICLE, MAP, PICTURE }
     private Kind sentKind = Kind.NAV;
     /** Newest patch, sent again after a reconnect; shownMap is the one the screen holds now. */
-    private MapPatch latestMap, shownMap;
+    private MapPatch latestMap, shownMap, poseMap;
+    boolean mapChanged(){return shownMap!=null && shownMap!=poseMap;}
+    MapPatch hudPatch(){return showsMap()?shownMap:null;}
     private MapPatch sentMap;
-    private static final int MAP_UNPACK_MS = 600;
+    private static final int MAP_UNPACK_MS = 1800;
+    private boolean supportsAck;
+    private MapPatch received,failedMap;
+    private int resends;
+    private void mapResult(int id,boolean ok){
+        if(latestMap==null || latestMap.id!=id || !showsMap())return;
+        supportsAck=true;
+        if(ok){
+            received=latestMap;shownMap=latestMap;failedMap=null;
+            report();
+        }else if(mapChunk==mapChunks)retryMap(latestMap);
+        else failedMap=latestMap;
+    }
+    private void retryMap(MapPatch sent){
+        if(latestMap!=sent || sent==received || !showsMap())return;
+        if(resends++<1){failedMap=null;mapChunk=0;flush();}
+        else{failedMap=sent;report();}
+    }
     /** The phone's stored service list has been dropped once since the app started. */
     private boolean servicesRefreshed;
     private int mapChunk, mapChunks, mapBytes;
@@ -436,8 +455,13 @@ final class WayDialBle {
         // Older firmware rejects anything longer than 20 bytes.
         if (!basicMode()) {
             if (routeShape && guidance) packet = NavPacket.fitRoute(packet, shape, negotiatedMtu);
-            if (shownMap != null && frame != null)
-                packet = BlePolicy.fit(packet, NavPacket.withPose(packet, shownMap.pose(frame)), negotiatedMtu);
+            if (shownMap != null && frame != null){
+                byte[] pose=shownMap.pose(frame);
+                if(pose!=null) {
+                    byte[] extended=NavPacket.withPose(packet,pose);
+                    if(extended.length<=negotiatedMtu-3){packet=extended;poseMap=shownMap;}
+                }
+            }
             if (signDetail && roadSigns && roadAlerts != 0)
                 packet = NavPacket.withSign(packet, sign, signMeters, negotiatedMtu);
         }
@@ -514,6 +538,8 @@ final class WayDialBle {
         if (latestMap == null) return "Chờ dữ liệu nền bản đồ";
         if (latestMap.data.length > Math.min(48*1024, MAP_MAX_CHUNKS*(Math.min(480, negotiatedMtu-3)-MAP_HEADER)))
             return "Nền bản đồ quá lớn · Chỉ gửi tuyến";
+        if(failedMap==latestMap && latestMap!=null)return "HUD chưa xác nhận nền · Kết nối lại";
+        if(shownMap!=null && shownMap==latestMap && received==shownMap)return "HUD đã giải nén bản đồ";
         if (shownMap != latestMap) return "Đang gửi bản đồ · " + mapChunk + "/" + mapChunks + " gói";
         return "Đã gửi nền bản đồ tới HUD";
     }
@@ -612,11 +638,13 @@ final class WayDialBle {
     /** Sends a map patch between navigation packets, which always go first. */
     void discardMap() {
         latestMap = null;
-        shownMap = null;
+        shownMap = null;poseMap=null;
         mapChunk = 0;
     }
 
     void sendMap(MapPatch patch) {
+        if(latestMap==patch && failedMap==null && (shownMap==patch || mapChunk>0))return;
+        received=failedMap=null;resends=0;
         latestMap = patch;
         mapChunk = 0;
         flush();
@@ -649,11 +677,13 @@ final class WayDialBle {
             if (sentMap == latestMap && ++mapChunk == mapChunks) {
                 bulkFailures = 0;
                 MapPatch sent = latestMap;
-                // The screen unpacks a patch beside its drawing; name it only once it is ready.
-                BluetoothGatt client = gatt;
-                main.postDelayed(() -> {
-                    if (client == gatt && !basicMode() && sent == latestMap && mapChunk > 0 && mapChunk == mapChunks && mapCharacteristic != null) shownMap = sent;
-                }, MAP_UNPACK_MS);
+                BluetoothGatt client=gatt;
+                if(failedMap==sent){main.post(()->retryMap(sent));}
+                else main.postDelayed(()->{
+                    if(client!=gatt || !showsMap() || sent!=latestMap || received==sent || mapChunk!=mapChunks)return;
+                    if(supportsAck)retryMap(sent);
+                    else {shownMap=sent;report();} // older firmware
+                },MAP_UNPACK_MS);
             }
         } else {
             // The turn matters more than the map: carry on without it on this connection.
@@ -977,6 +1007,7 @@ final class WayDialBle {
         shownVehicle = -1;
         extrasCharacteristic = null;
         tapSwitch = null;
+        received=failedMap=poseMap=null;resends=0;supportsAck=false;
         outbox.clear();extraState[2]=extraState[3]="Chưa gửi";
         lastDestination=null; clockStatus="Chưa đồng bộ"; dialStatus="";
         picture = null;
@@ -1224,7 +1255,14 @@ final class WayDialBle {
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt client, BluetoothGattCharacteristic characteristic, byte[] value) {
-            if (!TAPS.equals(characteristic.getUuid()) || value == null || value.length != 1) return;
+            if (!TAPS.equals(characteristic.getUuid()) || value==null)return;
+            if(value.length==3 && value[0]==0x51){
+                int id=value[1]&255;
+                boolean ok=value[2]==1;
+                main.post(()->{if(client==gatt && isReady())mapResult(id,ok);});
+                return;
+            }
+            if(value.length!=1)return;
             final int code=value[0]&255;
             main.post(()->{
                 if(client!=gatt || !isReady())return;

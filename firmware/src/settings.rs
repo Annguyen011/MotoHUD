@@ -29,6 +29,13 @@ const VIEWS: [(View, &str, &str); 6] = [
 impl View {
     pub const COUNT: usize = VIEWS.len();
 
+    // A 2 x 3 launcher within the AXS5106L logical square.
+    pub fn launcher(x:i32,y:i32)->Option<Self>{
+        if !(4..236).contains(&x) || !(4..236).contains(&y) || (116..124).contains(&x)
+            || !(4..76).contains(&(y%80)){return None;}
+        Self::from_wire((2*(y/80)+x/120) as u8)
+    }
+
     pub fn from_wire(value: u8) -> Option<Self> {
         VIEWS.get(usize::from(value)).map(|v| v.0)
     }
@@ -61,7 +68,7 @@ impl View {
         for _ in 0..Self::COUNT {
             if idle && matches!(next,Self::Clock|Self::Music|Self::Weather) {return next;}
             if demo && matches!(next,Self::Map|Self::Turn|Self::Bike) {return next;}
-            if !idle && !demo {return next;}
+            if !idle && !demo && matches!(next,Self::Map|Self::Turn|Self::Bike) {return next;}
             next=next.swiped(swipe);
         }
         self
@@ -242,6 +249,11 @@ mod tests {
 
     #[test]
     fn skips_hidden_views() {
+        for i in 0..6 {
+            assert_eq!(View::launcher(60+(i%2)*120,40+(i/2)*80),View::from_wire(i as u8));
+        }
+        assert_eq!(View::launcher(120,0),None);
+        assert_eq!(View::Bike.visible_swipe(Swipe::Left,false,false),View::Map);
         assert_eq!(View::Clock.visible_swipe(Swipe::Right,true,false),View::Music);
         assert_eq!(View::Music.visible_swipe(Swipe::Left,true,false),View::Clock);
         assert_eq!(View::Bike.visible_swipe(Swipe::Left,false,true),View::Map);

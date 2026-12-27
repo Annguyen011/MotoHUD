@@ -74,6 +74,21 @@ impl Portrait {
         let _=Text::with_text_style(s,Point::new(i32::from(WIDTH)/2,y),MonoTextStyle::new(font,ink),style).draw(self);
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool){
+        if let Some(selected)=state.faces.launcher {
+            self.pixels.fill(BG);
+            self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
+            self.centered(Face::Small,"Chạm để chọn",86,55,164,MUTED);
+            for i in 0..6usize {
+                let x=3+86*(i%2);
+                let y=77+57*(i/2);
+                let on=i==selected as usize;
+                self.plate(x,y,x+80,y+51,9,if on{GREEN}else{DIAL});
+                self.centered(Face::Small,["01","02","03","04","05","06"][i],x as i32+40,y as i32+14,76,ACTIVE);
+                self.centered(Face::Small,["Bản đồ","Chỉ đường","Xe 3D","Đồng hồ","Thời tiết","Nhạc"][i],x as i32+40,y as i32+34,78,WHITE);
+            }
+            self.centered(Face::Small,"Vuốt để đóng",86,282,160,CYAN);
+            return;
+        }
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
             self.pixels.fill(BG);
             self.plate(64,7,108,11,2,RIM);
@@ -99,6 +114,14 @@ impl Portrait {
             let nav=state.navigation.unwrap_or_default();
             if let Some(pin)=state.destination.as_deref() {
                 self.destination_card(pin,map);
+            } else if !nav.has(GUIDANCE) && !nav.has(DEMO) && (!nav.has(SPEED)||nav.speed_tenths<40)
+                && (state.view==View::Turn || nav.pose.is_none()) {
+                self.pixels.fill(BG);
+                self.centered(Face::Small,"ĐÃ CHỌN",86,63,160,ACTIVE);
+                self.centered(Face::Medium,state.view.label(),86,115,164,WHITE);
+                self.centered(Face::Small,"Chọn đích trên app",86,170,166,CYAN);
+                self.centered(Face::Small,"hoặc chạy demo",86,196,164,MUTED);
+                self.centered(Face::Small,"Chạm đáy · Tiện ích",86,287,168,WHITE);
             } else if state.navigation.is_none() {
                 self.waiting(state,nav);
             } else if state.view==View::Turn {
@@ -130,7 +153,7 @@ impl Portrait {
             return;
         }
         if state.view == View::Clock {
-            self.centered(Face::Small,concat!("HUD ",env!("CARGO_PKG_VERSION")),86,23,160,ACTIVE);
+            self.centered(Face::Small,"Chạm đáy · Tiện ích",86,23,166,ACTIVE);
             self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
             let link=state.faces.phone_battery.map(|b|format!("Pin ĐT {b}% · BLE"))
                 .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Chờ kết nối".to_owned()});
@@ -251,7 +274,11 @@ impl Portrait {
             if nav.maneuver==Maneuver::Arrived {
                 self.centered(Face::Medium,"Đã đến nơi",106,38,117,WHITE);
             } else {
-                self.number(&views::metres(nav.meters),106,37,116,WHITE);
+                if nav.meters==0 && matches!(nav.maneuver,Maneuver::Left|Maneuver::Right|Maneuver::UTurnLeft|Maneuver::UTurnRight){
+                    self.centered(Face::Medium,"Ngay",106,37,116,ACTIVE);
+                }else{
+                    self.number(&views::metres(nav.meters),106,37,116,WHITE);
+                }
             }
             self.centered(Face::Small,self.street(state,nav),86,62,164,CYAN);
         } else {

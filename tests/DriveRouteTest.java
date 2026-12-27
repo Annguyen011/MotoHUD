@@ -15,6 +15,16 @@ public final class DriveRouteTest {
         DriveRoute trip=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001},{.002,.001}},
             Arrays.asList(new DriveRoute.Step(1,2,"A"),new DriveRoute.Step(2,1,"B")));
         double corner=trip.road.cumulative[1];
+        check(Math.abs(Math.toDegrees(NavEngine.shortArc(Math.toRadians(1-359)))-2)<.001);
+        check(Math.abs(Math.toDegrees(NavEngine.shortArc(Math.toRadians(359-1)))+2)<.001);
+        java.util.Locale.setDefault(java.util.Locale.FRANCE);
+        NavEngine.Point start=new NavEngine.Point(11.123456789,101.123456789);
+        NavEngine.Point end=new NavEngine.Point(10,102);
+        check(DriveRoute.address(start,end,false).startsWith("https://router.project-osrm.org/route/v1/driving/101.123457,11.123457;102.000000,10.000000?"));
+        check(DriveRoute.address(start,end,true).startsWith("https://routing.openstreetmap.de/routed-car/route/v1/driving/"));
+        DriveRoute hold=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001}},trip.steps.subList(0,1));
+        check(hold.match(hold.road.at(corner+2),5) && hold.turn==2 && hold.meters==0);
+        check(hold.match(hold.road.at(corner+7),5) && hold.turn==0);
         double[][] line=new double[40000][2];
         for(int i=0;i<line.length;i++)line[i][1]=i*.0001;
         DriveRoute longTrip=new DriveRoute(line,java.util.Collections.emptyList());

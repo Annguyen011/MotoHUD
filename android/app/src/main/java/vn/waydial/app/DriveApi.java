@@ -54,12 +54,39 @@ final class DriveApi {
     static final class RouteError extends IOException {
         RouteError(String reason){super(reason);}
     }
-    static DriveRoute route(NavEngine.Point from,Destination to) throws Exception {
-        String url="https://router.project-osrm.org/route/v1/driving/"+from.lon+","+from.lat+";"+to.lon+","+to.lat
-            +"?overview=false&steps=true&geometries=geojson";
-        JSONObject response=get(url);
-        if(!"Ok".equals(response.optString("code")))throw new RouteError("Không có tuyến ô tô phù hợp · Chọn lại điểm");
-
+    private static JSONObject request(String address) throws Exception {
+        java.net.URL url=new java.net.URL(address);
+        javax.net.ssl.HttpsURLConnection conn=(javax.net.ssl.HttpsURLConnection)url.openConnection();
+        try {
+            conn.setConnectTimeout(5500);conn.setReadTimeout(9500);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent","MotoHUD/0.13 (github.com/Annguyen011/MotoHUD)");
+            conn.setRequestProperty("Accept","application/json");
+            int status=conn.getResponseCode();
+            if(status==429)throw new RouteError("Máy chủ giới hạn lượt tìm · Chờ rồi thử lại (429)");
+            if(status!=200 && status!=400)throw new RouteError("Máy chủ tuyến trả HTTP "+status+" · Thử máy chủ khác");
+            try(java.io.InputStream in=status==400?conn.getErrorStream():conn.getInputStream();
+                java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                if(in==null)throw new RouteError("Máy chủ không trả dữ liệu · HTTP "+status);
+                byte[] buf=new byte[8192];
+                for(int n;(n=in.read(buf))!=-1;){
+                    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException();
+                    if(out.size()+n>5*1024*1024)throw new RouteError("Tuyến quá dài · Chia nhỏ hành trình");
+                    out.write(buf,0,n);
+                }
+                JSONObject json;
+                try{json=new JSONObject(out.toString("UTF-8"));}
+                catch(org.json.JSONException bad){throw new RouteError("Phản hồi không phải dữ liệu tuyến · HTTP "+status);}
+                String code=json.optString("code");
+                if("NoSegment".equals(code))throw new RouteError("Không khớp đường · Ghim lại ở lối vào");
+                if("NoRoute".equals(code))throw new RouteError("Không có tuyến ô tô nối hai điểm");
+                if(!"Ok".equals(code)||status!=200)throw new RouteError("Yêu cầu tuyến bị từ chối · HTTP "+status);
+                return json;
+            }
+        } finally {conn.disconnect();}
+    }
+    static DriveRoute route(NavEngine.Point from,Destination to,boolean alternate) throws Exception {
+        JSONObject response=request(DriveRoute.address(from,to,alternate));
         JSONArray steps=response.getJSONArray("routes").getJSONObject(0).getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
         ArrayList<double[]> points=new ArrayList<>();
         ArrayList<DriveRoute.Step> turns=new ArrayList<>();
@@ -72,16 +99,18 @@ final class DriveApi {
                 double lat=p.getDouble(1),lon=p.getDouble(0);
                 double[] last=points.isEmpty()?null:points.get(points.size()-1);
                 if(last==null || last[0]!=lat || last[1]!=lon) points.add(new double[]{lat,lon});
-                if(points.size()>40000) throw new IOException();
+                if(points.size()>40000) throw new RouteError("Quá nhiều điểm · Chia nhỏ hành trình");
                 if(j==0 && !type.equals("depart") && !type.equals("arrive")) {
                     String street=s.optString("name","");
                     int exit=m.optInt("exit",0);
                     int turn=DriveRoute.maneuver(type,m.optString("modifier",""));
                     if(turn==3 && exit>0) street="Lối ra "+exit+" "+street;
-                    turns.add(new DriveRoute.Step(points.size()-1,turn,street));
+                    if(turn!=0 || type.equals("fork") || type.equals("merge"))
+                        turns.add(new DriveRoute.Step(points.size()-1,turn,street));
                 }
             }
         }
+        if(points.size()<2)throw new RouteError("Hai điểm trùng nhau trên đường · Chọn lại đích");
         DriveRoute result=new DriveRoute(points.toArray(new double[0][]),turns);
         if(NavEngine.distance(to,result.road.points[result.road.points.length-1])>100) throw new RouteError("Đích cách đường ô tô hơn 100 m · Ghim tại cổng hoặc đường vào");
         if(NavEngine.distance(from,result.road.points[0])>Math.max(25,from instanceof NavEngine.Fix?((NavEngine.Fix)from).accuracy*1.6:25))

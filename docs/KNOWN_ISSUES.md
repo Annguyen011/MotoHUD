@@ -1,3 +1,10 @@
+## MotoHUD 0.13 / LCD147 0.8
+
+- OSRM requests use fixed decimal longitude,latitude. The app separates HTTP, DNS, TLS, timeout, no segment and no route errors. On failure choose the alternative server in the retry dialog. This sends the same location and destination to routing.openstreetmap.de for this trip. Both public endpoints use car profiles and can share infrastructure. Neither guarantees availability. No real coordinates in test requests.
+- Select a driving mode in Settings for an explicit demo prompt when idle. Tap the bottom edge of the parked clock to open the 2×3 HUD launcher. Driving selections preview for 10 s then return to clock when parked. Active navigation takes priority. Weather and music still require their data sources.
+- In full BLE guidance the phone follows the same transmitted 448 m patch and course as the HUD. Phone view is top-down and HUD perspective. Outside the patch the phone uses the normal browsing map. The HUD reports decode via TAPS [0x51,id,ok]. With no observed decode support a 1.8 s legacy fallback applies. A missing or negative confirmation on a supporting connection permits one resend. Basic mode cannot share textures.
+- Check RSSI, BLE status, repeated turns, Wi-Fi handoff, the six touch cells and outdoor routing before use. Host tests do not verify radio, server availability or physical orientation.
+
 ## MotoHUD 0.12.0 / LCD147 0.7.0
 
 - GPS, network and fused providers are registered independently where available. Start requires a fix at most 5 seconds old within 35 m. GPS wait ends after 30 s. OSRM has a 20 s deadline with late result rejection. Failed network requests can retry on validated connectivity with a fresh fix. Test Android 9 indoors, outdoors, after Wi-Fi handover and with data disabled. Opening external Google Maps passes the destination and exits MotoHUD navigation. The external app does not supply its route to this HUD.

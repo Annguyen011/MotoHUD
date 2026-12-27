@@ -45,7 +45,9 @@ final class MapSource {
     private NavEngine.Point center;
     private boolean drawing;
     private long failedAt = -RETRY_MS;
-    private int nextId = (int) (System.nanoTime() & 255);
+    private static final java.util.concurrent.atomic.AtomicInteger serial=
+        new java.util.concurrent.atomic.AtomicInteger((int)System.nanoTime());
+    static int nextId(){return serial.getAndIncrement()&255;}
 
     MapSource(Context context, Consumer<MapPatch> ready) {
         this(context,ready,"map14");
@@ -65,7 +67,7 @@ final class MapSource {
         if (drawing || now - failedAt < RETRY_MS) return;
         if (center != null && NavEngine.distance(center, wanted) < MOVE_METERS) return;
         drawing = true;
-        int id = nextId++;
+        int id = nextId();
         worker.submit(() -> {
             MapPatch patch = null;
             try { patch = MapPatch.draw(id, wanted, this::tile); }

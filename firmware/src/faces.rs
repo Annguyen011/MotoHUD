@@ -482,6 +482,7 @@ impl Picture {
 pub struct Faces {
     pub phone_battery: Option<u8>,
     pub panel: bool,
+    pub launcher:Option<View>,
     pub phone: Option<Arc<(u8,String)>>,
     pub dial: Dial,
     pub now: Option<u32>,

@@ -374,7 +374,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         mapDetail=add(navigation,text("",13,MUTED,false));
         mapAction=add(navigation,button("",false,v->{}));
         LinearLayout actions=add(navigation,new LinearLayout(this));
-        driveButton=button("Đi đến đây",true,v->startSelected());
+        driveButton=button("Đi đến đây",true,v->{
+            if(service==null || !service.canRetry()){startSelected();return;}
+            final boolean next=!service.alternate;
+            String host=next?"routing.openstreetmap.de":"router.project-osrm.org";
+            new AlertDialog.Builder(this).setTitle("Tính lại đường đi")
+                .setMessage("Đổi máy chủ sẽ gửi vị trí và điểm đến tới "+host+" cho tuyến này. Cả hai dùng tuyến ô tô.")
+                .setPositiveButton("Đổi máy chủ",(d,w)->{
+                    if(service!=null && service.canRetry()){service.alternate=next;startSelected();}
+                }).setNeutralButton("Thử lại",(d,w)->startSelected()).setNegativeButton("Đóng",null).show();
+        });
         driveButton.setSingleLine(); driveButton.setPadding(dp(4),0,dp(4),0);
         driveButton.setTypeface(Typeface.DEFAULT_BOLD);
         actions.addView(driveButton,new LinearLayout.LayoutParams(0,dp(54),1));
@@ -486,18 +495,36 @@ public final class MainActivity extends Activity implements NavigationService.Li
         for (int i=0;i<screens.length;i++) {
             if (i % 2 == 0) displayRow = add(hudDisplay, new LinearLayout(this));
             final int selection=i;
-            Button choice=button(screens[i], i==0, v -> {
-                if(selection==4 || selection==5){utility(selection);return;}
-                if (service != null && service.bluetooth.chooseView(selection)) {
-                    android.widget.Toast.makeText(this,"Đã yêu cầu màn "+screens[selection]+". Kiểm tra trên HUD.",android.widget.Toast.LENGTH_SHORT).show();
+            Button choice=button(screens[i], false, v -> {
+                if(service==null)return;
+                if(selection>=3){
+                    if(service.destination!=null){
+                        android.widget.Toast.makeText(this,"Đóng tuyến để mở tiện ích",android.widget.Toast.LENGTH_SHORT).show();return;
+                    }
+                    if(service.demoActive())service.stopDemo();
+                    if(selection>=4)utility(selection);
+                    else service.bluetooth.chooseView(3);
+                    return;
                 }
+                if(!service.bluetooth.chooseView(selection))return;
+                if(service.destination==null && !service.demoActive() && !service.previewGuidance()){
+                    new AlertDialog.Builder(this).setTitle(screens[selection])
+                        .setMessage("Đã chọn chế độ lái. Khi chờ, HUD tự trở về đồng hồ. Xem thử bằng tuyến mô phỏng?")
+                        .setNegativeButton("Để sau",null).setPositiveButton("Chạy demo",(d,w)->{
+                            if(service!=null && service.destination==null && !service.previewGuidance()){
+                                showPage(true);service.startDemo();
+                            }
+                        }).show();
+                }else showPage(true);
             });
+            choice.setPadding(dp(3),dp(6),dp(3),dp(6));choice.setTextSize(15);
+            choice.setMinHeight(dp(54));
             hudViews[i]=choice;
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);
             if (i%2==1) lp.leftMargin=dp(8);
             displayRow.addView(choice,lp);
         }
-        add(hudDisplay, text("BLE cơ bản hỗ trợ thời tiết và nhạc. Tắt BLE cơ bản nếu cần truyền ảnh và bản đồ.", 13, MUTED, false));
+        add(hudDisplay, text("Chạm cạnh dưới đồng hồ trên HUD để mở 6 tiện ích. BLE cơ bản hỗ trợ thời tiết và nhạc. Tắt BLE cơ bản nếu cần truyền ảnh và bản đồ.", 13, MUTED, false));
 
         LinearLayout source = card(page);
         add(source, text("Nguồn chỉ đường", 18, INK, true));
@@ -746,7 +773,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"Chờ GPS…":(service.canRetry() || service.gpsExpired)?"Thử lại":"Đi đến đây");
+        driveButton.setText(service.awaitingGps()?"Chờ GPS…":service.canRetry()?"Thử máy chủ khác":service.gpsExpired?"Thử lại":"Đi đến đây");
         driveButton.setEnabled(!updating && !service.awaitingGps());
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
         if(cancel.width!=(canStart?dp(78):0)){
@@ -766,7 +793,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         speedTitle.setText(speed<0?"-- km/h":Math.round(speed/10f)+" km/h");
         String[] turns={"↑  Đi thẳng","↰  Rẽ trái","↱  Rẽ phải","Vòng xuyến","Đến đích","Quay trái","Quay phải"};
         int turn=Math.max(0,Math.min(6,service.previewTurn()));
-        navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":" · "+service.previewMeters()+" m"):
+        navTitle.setText(service.previewGuidance()?turns[turn]+(turn==4?"":service.previewMeters()==0 && turn!=0?" ngay":" · "+service.previewMeters()+" m"):
             service.hasFix()?"Đang theo dõi GPS":"Chờ GPS");
         preview.destination=service.destination;
         preview.upcoming=service.drive!=null && service.previewGuidance() && !service.drive.arrived
@@ -850,6 +877,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 note=String.format(java.util.Locale.US,"Còn %.1f km · %s",(service.drive.road.meters-service.drive.along)/1000, note);
             final DriveApi.Destination end=service.destination;
             boolean fallback=service.offerMaps();
+            if(service.previewGuidance() && ready)note+="\n"+service.bluetooth.mapStatus();
             map(end.label,INK,note,fallback?"Mở Google Maps ngoài app":null,v->{
                 Uri uri=Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+end.lat+","+end.lon);
                 try{startActivity(new Intent(Intent.ACTION_VIEW,uri));service.cancelDrive();}

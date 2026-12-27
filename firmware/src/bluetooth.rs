@@ -51,6 +51,8 @@ pub struct Link {
     phone_battery: Option<u8>,
     phone: Option<Arc<(u8,String)>>,
     panel_until: u64,
+    launcher_until:u64,
+    preview_until:u64,
     touch_view: Option<View>,
     idle_touch: bool,
     demo_touch: bool,
@@ -77,6 +79,7 @@ enum HudInput {
     Light(u8),
     /// A tap for WayDial to act on.
     Button(u8),
+    MapReady(u32,u8,bool),
     Subscribed { generation: u32, peer: u16 },
     Chunk { generation: u32, serial: u32, peer: u16, at: u64, bytes: Vec<u8> },
 }
@@ -135,12 +138,12 @@ fn saved_picture() -> Option<Picture> {
 
 /// Zlib data from the phone.
 enum Packed {
-    Map(u8, Vec<u8>),
+    Map(u32,u8, Vec<u8>),
     Picture(Vec<u8>),
 }
 
 /// Unpacks patches on their own thread, so neither the radio nor the picture waits for them.
-fn start_unpacking(link: Arc<Mutex<Link>>) -> anyhow::Result<Sender<Packed>> {
+fn start_unpacking(link: Arc<Mutex<Link>>, feedback:std::sync::mpsc::SyncSender<HudInput>) -> anyhow::Result<Sender<Packed>> {
     let (sender, patches) = channel::<Packed>();
     // Built here because the thread has a small stack.
     let mut decoder = new_decoder();
@@ -151,8 +154,8 @@ fn start_unpacking(link: Arc<Mutex<Link>>) -> anyhow::Result<Sender<Packed>> {
             let mut pictures = 0;
             for packed in patches {
                 let started = millis();
-                let (id, bytes) = match packed {
-                    Packed::Map(id, bytes) => (id, bytes),
+                let (epoch,id, bytes) = match packed {
+                    Packed::Map(epoch,id, bytes) => (epoch,id, bytes),
                     Packed::Picture(bytes) => {
                         pictures += 1;
                         let picture = Picture::decode(pictures, &bytes, &mut decoder).map(Arc::new);
@@ -172,11 +175,15 @@ fn start_unpacking(link: Arc<Mutex<Link>>) -> anyhow::Result<Sender<Packed>> {
                     texture.is_some(),
                     millis() - started
                 );
-                if texture.is_some() {
-                    let mut state = link.lock().unwrap();
+                let usable=texture.is_some();
+                let mut state=link.lock().unwrap();
+                if state.generation!=epoch || state.peer.is_none(){continue;}
+                if usable {
                     state.maps.swap(0, 1);
                     state.maps[0] = texture;
                 }
+                drop(state);
+                let _=feedback.try_send(HudInput::MapReady(epoch,id,usable));
             }
         })?;
     Ok(sender)
@@ -198,14 +205,20 @@ impl Link {
             .filter(|(_,at)| now.saturating_sub(*at)<12000 && !demo
                 && !navigation.is_some_and(|n| n.has(waydial_firmware::navigation::GUIDANCE)))
             .map(|(p,_)|Arc::clone(p));
-        let view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
+        let mut view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
+        let parked=destination.is_none() && View::Map.for_display(navigation)==View::Clock;
+        if !parked || self.passkey.is_some() || self.ota.update()!=Update::Idle {
+            self.launcher_until=0;self.preview_until=0;
+        }
+        if now<self.preview_until {view=self.view;}
         // Touch task only needs the visible mode, never a second render snapshot.
         self.touch_view=destination.is_none().then_some(view);
-        self.idle_touch=View::Map.for_display(navigation)==View::Clock;
+        self.idle_touch=parked;
         self.demo_touch=demo;
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             phone_battery:self.phone_battery,
+            launcher:(now<self.launcher_until).then_some(self.view),
             panel: now<self.panel_until && self.passkey.is_none() && self.ota.update()==Update::Idle,
             phone: if now<self.panel_until {self.phone.clone()} else {None},
             dial: self.dial,
@@ -433,6 +446,7 @@ impl Swiper {
             return;
         }
         let now = millis();
+        if now<state.launcher_until {state.launcher_until=0;return;}
         if now<state.panel_until {state.panel_until=0;return;}
         if swipe==Swipe::Down && !state.lighting(now) {
             state.panel_until=now+5000;
@@ -469,6 +483,23 @@ impl Swiper {
             if changed {
                 let _ = self.queue.send(HudInput::Light(level));
             }
+            return;
+        }
+        if free && now<state.launcher_until {
+            if let Some(view)=View::launcher(x,y){
+                if self.queue.try_send(HudInput::Swiped(view)).is_ok(){
+                    state.launcher_until=0;
+                    state.show(view);
+                    state.preview_until=now+10000;
+                    if view==View::Weather && state.peer.is_some(){
+                        let _=self.queue.try_send(HudInput::Button(0x44));
+                    }
+                }
+            }
+            return;
+        }
+        if free && state.idle_touch && state.touch_view.is_some() && y>=227 {
+            state.launcher_until=now+12000;
             return;
         }
         if free && waydial_firmware::touch::center_tap(x,y,state.quick_at,now) {
@@ -592,7 +623,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.destination = None;
         state.hud = None;
         state.song = None;
-        state.phone_battery=None;state.phone=None;state.panel_until=0;
+        state.phone_battery=None;state.phone=None;state.panel_until=0;state.launcher_until=0;state.preview_until=0;
         state.weather=None;
         state.incoming_picture = Parts::default();
         state.incoming_map = Assembler::default();
@@ -721,7 +752,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         )
         .lock()
         .set_value(&[FEATURE_SIGN_DETAIL]);
-    let unpacker = start_unpacking(Arc::clone(&link))?;
+    let unpacker = start_unpacking(Arc::clone(&link),queue.clone())?;
     let map_unpacker = unpacker.clone();
     let map_link = Arc::clone(&link);
     map.lock().on_write(move |args| {
@@ -730,7 +761,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             return;
         }
         if let Some(patch) = state.incoming_map.push(args.recv_data()) {
-            let _ = map_unpacker.send(Packed::Map(patch.0, patch.1));
+            let _ = map_unpacker.send(Packed::Map(state.generation,patch.0, patch.1));
         }
     });
     // Authenticated, read-only diagnostics. Report only fresh HLP data, no position.
@@ -797,6 +828,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 let _ = chosen.try_send(HudInput::Dial(dial));
             }
             Some(Message::View(view)) => {
+                state.launcher_until=0;
+                if state.idle_touch {state.preview_until=now+10000;}
                 // Same save/schema path as a swipe, no new GATT characteristic.
                 if state.view != view && chosen.try_send(HudInput::Swiped(view)).is_ok() {
                     state.show(view);
@@ -907,6 +940,16 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::Light(level) => {
                     let saved = store(c"light", level);
                     log::info!("Brightness {level} chosen, saved {saved:?}");
+                    continue;
+                }
+                HudInput::MapReady(epoch,id,ok) => {
+                    let peer={
+                        let s=link.lock().unwrap();
+                        s.peer.filter(|_|s.generation==epoch)
+                    };
+                    if let Some(conn)=peer{
+                        let _=taps.lock().notify_with(&[0x51,id,u8::from(ok)],conn);
+                    }
                     continue;
                 }
                 HudInput::Button(code) => {

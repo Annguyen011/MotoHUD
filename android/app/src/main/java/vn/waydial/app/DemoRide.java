@@ -2,7 +2,7 @@ package vn.waydial.app;
 
 /** Fictional closed test course, never passed to any location/network provider. */
 final class DemoRide {
-    static final float[][] COURSE = DemoTrack.COURSE;
+    static final float[][] COURSE = DemoTrack.rounded();
     static final NavEngine.Point CENTER = new NavEngine.Point(0,0);
     private static final double DEG_PER_METER = 180.0 / (Math.PI * 6378137);
     private final NavEngine.Route route;
@@ -38,11 +38,13 @@ final class DemoRide {
         boolean arrived = along >= route.meters-1;
         int turn=0, meters=0;
         if (arrived) turn=4;
-        else for (int i=1;i<route.cumulative.length;i++) {
-            if (route.cumulative[i] > along) {
-                meters=(int)Math.ceil(route.cumulative[i]-along);
-                turn=DemoTrack.turnAt(i);
-                break;
+        else {
+            meters=(int)Math.ceil(route.meters-along);
+            for(int i=1;i<DemoTrack.COURSE.length-1;i++){
+                double gap=route.cumulative[DemoTrack.cornerIndex(i)]-along;
+                if(gap<=-6)continue;
+                meters=Math.max(0,(int)Math.ceil(gap));
+                turn=DemoTrack.turnAt(i);break;
             }
         }
         return new Frame(place, route.shape(along, place), turn, meters, arrived?0:324, arrived?0:DemoTrack.SPEED_LIMIT, DemoTrack.cameraDistance(along),

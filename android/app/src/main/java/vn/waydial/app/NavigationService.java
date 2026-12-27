@@ -91,7 +91,7 @@ public final class NavigationService extends Service implements LocationListener
     private long publishedFix=-1, publishedAt=-1;
     private int sentTurn=-1;
     boolean awaitingGps(){return waitingForFix;}
-    boolean gpsExpired;
+    boolean gpsExpired,alternate;
     boolean offerMaps(){return waitingForFix || gpsExpired || canRetry() || (drive!=null && !previewGuidance);}
 
     DriveApi.Destination destination;
@@ -125,7 +125,7 @@ public final class NavigationService extends Service implements LocationListener
             if(liveMap!=null)bluetooth.sendMap(liveMap);
         }
         destinationSource=null; destinationMap=null;
-        cancelRequest();gpsExpired=false;
+        cancelRequest();gpsExpired=false;alternate=false;
         arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
         routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
         previewShape=null; previewGuidance=false;
@@ -174,7 +174,8 @@ public final class NavigationService extends Service implements LocationListener
         final DriveApi.Destination goal=destination;
         publishedFix=publishedAt=-1; sentTurn=-1;
         routing=true; drive=null; previewShape=null; previewGuidance=false;
-        routeStatus="Đang tính tuyến ô tô…";
+        final boolean backup=alternate;
+        routeStatus=backup?"Đang tính tuyến · OSM DE":"Đang tính tuyến · OSRM";
         changed();
         deadline=()->{
             if(token!=generation || !routing)return;
@@ -187,9 +188,12 @@ public final class NavigationService extends Service implements LocationListener
             DriveRoute result=null;
             String reason="Không đọc được tuyến · Chọn điểm trên đường";
             boolean network=false;
-            try { result=DriveApi.route(start,goal); }
+            try { result=DriveApi.route(start,goal,backup); }
             catch(DriveApi.RouteError e){reason=e.getMessage();}
-            catch(java.io.IOException e){reason="Không liên lạc được OSRM · Kiểm tra Internet hoặc thử lại";network=true;}
+            catch(java.net.UnknownHostException dns){reason="Không phân giải được tên máy chủ · DNS";network=true;}
+            catch(javax.net.ssl.SSLException tls){reason="Lỗi chứng chỉ TLS · Kiểm tra ngày giờ điện thoại";}
+            catch(java.net.SocketTimeoutException slow){reason="Máy chủ phản hồi chậm · Thử máy chủ khác";network=true;}
+            catch(java.io.IOException e){reason="Lỗi kết nối · "+e.getClass().getSimpleName();network=true;}
             catch(Exception invalid){/* Never log coordinates. */}
             final DriveRoute route=result;
             final String message=reason;
@@ -200,7 +204,7 @@ public final class NavigationService extends Service implements LocationListener
                 routing=false;drive=route;misses=0;
                 recoverOnline=retryNetwork && extras.network()==1;
                 retryAt=SystemClock.elapsedRealtime()+10000;
-                routeStatus=route==null?message:"Đang xác định vị trí";
+                routeStatus=route==null?(backup?"OSM DE · ":"OSRM · ")+message:"Đang xác định vị trí";
                 main.removeCallbacks(tick);main.post(tick);changed();
             });
         });
@@ -229,14 +233,14 @@ public final class NavigationService extends Service implements LocationListener
             if(now-arrivedSince>=8000){cancelDrive();return;}
         } else arrivedSince=-1;
         previewFrame=place;
-        previewArea="Ô tô · OSRM";
+        previewArea=alternate?"Ô tô · OSM DE":"Ô tô · OSRM";
         if(!hasFix()){previewFrame=null;place=null;}
         if(place!=null && bluetooth.showsMap()) map.update(place);
         if(previewGuidance)bluetooth.destination(null,0,null);
         else if(destination!=null)bluetooth.destination(destination.label,
             routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
         // Do not rewind the HUD to the same old GPS sample at every heartbeat.
-        if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn
+        if(!previewGuidance || fix==null || fix.time!=publishedFix || sentTurn!=previewTurn || bluetooth.mapChanged()
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
             boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
             bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
@@ -250,8 +254,12 @@ public final class NavigationService extends Service implements LocationListener
 
     boolean canRetry(){return navigating && !routing && drive==null;}
     boolean showingPin(){return inspecting || (navigating && drive==null);}
-    MapPatch displayMap(){return showingPin()?destinationMap:previewMap();}
-    private int demoSerial;
+    MapPatch displayMap(){
+        if(demo!=null)return demo.patch;
+        if(showingPin())return destinationMap;
+        return bluetooth.hudPatch();
+    }
+
     boolean demoActive() { return demo != null; }
     MapPatch previewMap() { return demo != null ? demo.patch : liveMap; }
     NavEngine.Frame previewFrame() { return previewFrame; }
@@ -271,7 +279,7 @@ public final class NavigationService extends Service implements LocationListener
     void startDemo() {
         if (destination!=null || demo != null || "updating".equals(screen.optString("state"))) return;
         long now = SystemClock.elapsedRealtime();
-        demo = new DemoRide(now, (liveMap == null ? 123 : liveMap.id + 128) + demoSerial++);
+        demo = new DemoRide(now, MapSource.nextId());
         DemoRide.Frame initial = demo.at(now);
         previewFrame = initial.place; previewShape = initial.shape;
         previewTurn = initial.maneuver; previewMeters = initial.meters;
@@ -475,7 +483,7 @@ public final class NavigationService extends Service implements LocationListener
                 sample.cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0,
                 sample.shape, sample.place, sample.cameraMeters > 0 ? 6 : 0, sample.cameraMeters);
             changed();
-            main.postDelayed(tick, 350);
+            main.postDelayed(tick, 180);
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();

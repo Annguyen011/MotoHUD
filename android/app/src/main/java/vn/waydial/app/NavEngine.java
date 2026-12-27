@@ -7,6 +7,8 @@ final class NavEngine {
     static final long MAX_FIX_AGE = 5000;
     private static final double EARTH_METERS = 6371008.8;
 
+    static double shortArc(double angle){return Math.atan2(Math.sin(angle),Math.cos(angle));}
+
     static class Point {
         final double lat, lon;
 

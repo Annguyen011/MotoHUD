@@ -28,6 +28,13 @@ public final class NavPacketTest {
         require(NavPacket.destination(dest,2,-1,100)[2]==0);
         byte[] noGps=NavPacket.encode(1,2,false,0,0,-1,0,0);
         require(noGps[1]==0);
+        float[][] curve=DemoTrack.rounded();
+        require(curve.length==29 && curve[0][1]==368 && curve[28][0]==352);
+        for(int i=1;i<=3;i++){
+            int at=DemoTrack.cornerIndex(i);
+            require(Math.abs(curve[at][0]-DemoTrack.COURSE[i][0])<4);
+            require(Math.abs(curve[at][1]-DemoTrack.COURSE[i][1])<4);
+        }
         require(DemoTrack.turnAt(1)==2 && DemoTrack.turnAt(2)==1 && DemoTrack.turnAt(3)==2);
         require(DemoTrack.along(-5,476)==0);
         require(DemoTrack.SPEED_LIMIT==50 && DemoTrack.cameraDistance(0)==300);
