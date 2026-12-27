@@ -1,4 +1,9 @@
-//! Finds swipes and taps in the samples of the CST816 touch panel.
+//! Swipes and taps in logical 240x240 coordinates, including AXS5106L.
+pub fn center_tap(x:i32,y:i32,last:Option<u64>,now:u64)->bool {
+    // Leave edge contacts and palms out of the quick action zone.
+    (44..196).contains(&x) && (48..192).contains(&y)
+        && last.map_or(true,|at|now.saturating_sub(at)>=450)
+}
 
 /// Far enough not to be a tap or a shaky glove, short enough for a quick flick on 240 pixels.
 const DISTANCE: i32 = 45;
@@ -83,6 +88,19 @@ mod tests {
             .iter()
             .filter_map(|&(now, x, y)| swipes.sample(now, [1, 0x80 | (x >> 8) as u8, x as u8, (y >> 8) as u8, y as u8]))
             .collect()
+    }
+
+    #[test]
+    fn quick_tap_ignores_edges_bounce_and_drag(){
+        assert!(center_tap(120,120,None,0));
+        assert!(!center_tap(5,120,None,50));
+        assert!(!center_tap(120,120,Some(10),300));
+        assert!(center_tap(120,120,Some(10),460));
+        let mut s=Swipes::default();
+        s.sample(0,[1,0,120,0,120]);
+        assert_eq!(s.sample(40,[1,0,60,0,120]),Some(Swipe::Left));
+        s.sample(60,[0,0,60,0,120]);
+        assert_eq!(s.tapped(60),None);
     }
 
     #[test]

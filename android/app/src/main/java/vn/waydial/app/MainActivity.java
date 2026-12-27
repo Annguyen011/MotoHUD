@@ -48,13 +48,50 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private Button mapTab, deviceTab, demoButton, connectionButton;
     private TextView locationTitle, speedTitle, navTitle, demoLabel;
     private Button searchButton;
-    private int searchId;
-    private final java.util.concurrent.ExecutorService searches=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile int searchId;
+    private java.util.concurrent.Future<?> pendingSearch;
+    private final ArrayList<DriveApi.Destination> recent=new ArrayList<>();
+    private final android.util.LruCache<String,ArrayList<DriveApi.Destination>> hits=new android.util.LruCache<>(12);
+    private boolean stayAwake;
+    private static String normalized(String q){
+        return java.text.Normalizer.normalize(q.toLowerCase(java.util.Locale.ROOT),java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+","").replace('đ','d').trim();
+    }
+    private void placeRow(LinearLayout rows,AlertDialog dialog,DriveApi.Destination place,boolean history){
+        String[] parts=place.label.split(", ",2);
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10),dp(10),dp(10),dp(10));
+        row.setBackground(face(false));
+        android.widget.ImageView pin=new android.widget.ImageView(this);
+        pin.setImageResource(history?android.R.drawable.ic_menu_recent_history:android.R.drawable.ic_menu_mylocation);
+        pin.setColorFilter(ACCENT);
+        row.addView(pin,new LinearLayout.LayoutParams(dp(26),dp(26)));
+        LinearLayout lines=column();
+        lines.setPadding(dp(12),0,dp(6),0);
+        TextView title=text(parts[0],16,INK,true);
+        title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lines.addView(title);
+        if(parts.length>1)lines.addView(text(parts[1],13,MUTED,false));
+        if(service!=null && service.hasFix() && service.previewFrame()!=null && !service.demoActive()){
+            double meters=NavEngine.distance(service.previewFrame().origin,place);
+            String length=meters<1000?Math.round(meters)+" m":String.format(java.util.Locale.US,"%.1f km",meters/1000);
+            lines.addView(text(length+" · đường thẳng",12,ACCENT,true));
+        }
+        row.addView(lines,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(text("›",24,ACCENT,true));
+        row.setOnClickListener(v->{dialog.dismiss();choosePin(place);});
+        add(rows,row);
+    }
+    private final java.util.concurrent.ExecutorService searches=java.util.concurrent.Executors.newFixedThreadPool(2);
 
     private String previousQuery="";
 
     private void choosePin(DriveApi.Destination place) {
         if(service==null || service.demoActive() || service.navigating || (service.destination!=null && !service.inspecting))return;
+        recent.removeIf(old->NavEngine.distance(old,place)<2 && old.label.equals(place.label));
+        recent.add(0,place);
+        if(recent.size()>6)recent.remove(recent.size()-1);
         preview.recenter();
         service.selectPlace(place);
     }
@@ -63,26 +100,44 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout panel=column();
         panel.setPadding(dp(18),dp(20),dp(18),dp(12));
         panel.setBackground(shape(CARD,24));
-        panel.addView(text("Bạn muốn đến đâu?",22,INK,true));
+        LinearLayout heading=new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(text("Tìm điểm đến",22,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button erase=button("Xóa gần đây",false,null);
+        erase.setTextSize(13);heading.addView(erase);
+        panel.addView(heading);
         LinearLayout bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(shape(PAGE,20));
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);
-        input.setHint("Tên quán, đường, tọa độ");
+        input.setHint("Địa chỉ, quán, tọa độ");
         input.setHintTextColor(MUTED);
         input.setTextColor(INK);
         input.setTextSize(16);
         input.setBackground(null);
         input.setPadding(dp(14),0,dp(6),0);
-        input.setText(previousQuery);
+        input.setText(recent.isEmpty()?previousQuery:"");
         input.setSelectAllOnFocus(true);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         bar.addView(input,new LinearLayout.LayoutParams(0,dp(54),1));
         Button go=button("Tìm",true,null);
         bar.addView(go,new LinearLayout.LayoutParams(dp(68),dp(50)));
         add(panel,bar);
+        android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips=new LinearLayout(this);
+        strip.addView(chips);
+        for(String q:new String[]{"Trạm xăng","Cà phê","Sửa xe","Bãi đỗ xe","Nhà thuốc"}){
+            Button chip=button(q,false,v->{input.setText(q+" ");input.setSelection(input.length());input.requestFocus();});
+            chip.setTextSize(14);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(6);
+            chips.addView(chip,lp);
+        }
+        add(panel,strip);
         TextView status=add(panel,text("Thêm quận hoặc thành phố để tìm chính xác hơn.",14,MUTED,false));
+        Button sort=button("Gần nhất trong kết quả",false,null);
+        sort.setTextSize(14);add(panel,sort);show(sort,false);
         ScrollView scroll=new ScrollView(this);
         LinearLayout rows=column();
         scroll.addView(rows);
@@ -90,20 +145,46 @@ public final class MainActivity extends Activity implements NavigationService.Li
         TextView notice=text("Photon nhận từ khóa khi bấm Tìm. OSRM nhận GPS và điểm đến khi bắt đầu dẫn đường.",12,MUTED,false);
         panel.addView(notice);
         AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
-        add(panel,button("Đóng",false,v->dialog.dismiss()));
-        dialog.setOnDismissListener(d->searchId++);
+        Button back=button("‹",false,v->dialog.dismiss());
+        back.setContentDescription("Đóng tìm kiếm");
+        back.setTextSize(25);back.setPadding(0,0,0,0);
+        heading.addView(back,0,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        heading.getChildAt(1).setPadding(dp(10),0,0,0);
+        Runnable local=()->{
+            searchId++;
+            if(pendingSearch!=null)pendingSearch.cancel(true);
+            rows.removeAllViews();
+            show(sort,false);
+            show(erase,!recent.isEmpty() || hits.size()>0);
+            String key=normalized(input.getText().toString());
+            for(DriveApi.Destination place:recent)
+                if(normalized(place.label).contains(key))placeRow(rows,dialog,place,true);
+            status.setText(rows.getChildCount()>0?"Gần đây · Chạm để xem bản đồ":"Thêm quận hoặc thành phố rồi bấm Tìm");
+        };
+        input.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable s){local.run();}
+        });
+        erase.setOnClickListener(v->{recent.clear();hits.evictAll();previousQuery="";input.setText("");local.run();});
+        local.run();
+        dialog.setOnDismissListener(d->{searchId++;if(pendingSearch!=null)pendingSearch.cancel(true);});
         go.setOnClickListener(v->{
             String query=input.getText().toString().trim();
             if(query.isEmpty()){input.setError("Nhập điểm đến");return;}
+            if(pendingSearch!=null)pendingSearch.cancel(true);
             previousQuery=query;
             final int id=++searchId;
             rows.removeAllViews();
+            show(sort,false);
             status.setText("Đang tìm…");
             android.view.inputmethod.InputMethodManager im=getSystemService(android.view.inputmethod.InputMethodManager.class);
             if(im!=null)im.hideSoftInputFromWindow(input.getWindowToken(),0);
-            searches.execute(()->{
-                ArrayList<DriveApi.Destination> list=null;
-                try { list=DriveApi.search(query); } catch(Exception unavailable) { /* No private queries in logs. */ }
+            String key=query.toLowerCase(java.util.Locale.ROOT);
+            pendingSearch=searches.submit(()->{
+                if(id!=searchId)return;
+                ArrayList<DriveApi.Destination> list=hits.get(key);
+                try { if(list==null)list=DriveApi.search(query); } catch(Exception unavailable) { /* No private queries in logs. */ }
                 final ArrayList<DriveApi.Destination> results=list;
                 runOnUiThread(()->{
                     if(id!=searchId || !dialog.isShowing() || isDestroyed() || isFinishing())return;
@@ -112,26 +193,26 @@ public final class MainActivity extends Activity implements NavigationService.Li
                         status.setText(results==null?"Kiểm tra mạng và thử lại":"Thử thêm tên quận hoặc thành phố");
                         return;
                     }
+                    hits.put(key,results);show(erase,true);
                     if(results.size()==1 && visible && service!=null){
                         dialog.dismiss();choosePin(results.get(0));return;
                     }
                     status.setText(results.size()+" địa điểm · Chạm để xem trên bản đồ");
-                    int index=0;
-                    for(DriveApi.Destination place:results) {
-                        String[] parts=place.label.split(", ",2);
-                        LinearLayout item=column();
-                        item.setBackground(face(false));
-                        item.setPadding(dp(14),dp(12),dp(14),dp(12));
-                        TextView title=text((++index)+"   "+parts[0],16,INK,true);
-                        item.addView(title);
-                        if(parts.length>1)item.addView(text(parts[1],13,MUTED,false));
-                        if(service!=null && service.previewFrame()!=null && !service.demoActive()){
-                            double km=NavEngine.distance(service.previewFrame().origin,place)/1000;
-                            item.addView(text(String.format(java.util.Locale.US,"%.1f km · đường thẳng",km),13,ACCENT,true));
-                        }
-                        item.setOnClickListener(t->{dialog.dismiss();choosePin(place);});
-                        add(rows,item);
+                    if(service!=null && service.hasFix() && service.previewFrame()!=null && !service.demoActive()){
+                        final NavEngine.Point origin=service.previewFrame().origin;
+                        sort.setSelected(false);sort.setText("Gần nhất trong kết quả");
+                        show(sort,true);
+                        sort.setOnClickListener(v->{
+                            boolean near=!sort.isSelected();sort.setSelected(near);
+                            sort.setText(near?"Trở lại thứ tự ban đầu":"Gần nhất trong kết quả");
+                            ArrayList<DriveApi.Destination> ordered=new ArrayList<>(results);
+                            if(near)ordered.sort(java.util.Comparator.comparingDouble(d->NavEngine.distance(origin,d)));
+                            rows.removeAllViews();
+                            for(DriveApi.Destination d:ordered)placeRow(rows,dialog,d,false);
+                            scroll.scrollTo(0,0);
+                        });
                     }
+                    for(DriveApi.Destination place:results)placeRow(rows,dialog,place,false);
                     scroll.scrollTo(0,0);
                 });
             });
@@ -273,6 +354,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout page = column();
         page.setPadding(dp(16), dp(2), dp(16), dp(20));
 
+        android.content.SharedPreferences options=getSharedPreferences("appearance",MODE_PRIVATE);
+        stayAwake=options.getBoolean("awake",false);
+        LinearLayout trip=card(page);
+        add(trip,text("Khi dẫn đường",19,INK,true));
+        android.widget.Switch wake=new android.widget.Switch(this);
+        wake.setText("Giữ sáng điện thoại");wake.setTextSize(16);wake.setTextColor(INK);
+        wake.setMinHeight(dp(48));wake.setChecked(stayAwake);
+        wake.setOnCheckedChangeListener((v,on)->{
+            stayAwake=on;
+            options.edit().putBoolean("awake",on).apply();
+            changed();
+        });
+        add(trip,wake);
+        add(trip,text("Chỉ giữ sáng khi MotoHUD đang mở và có tuyến thật.",13,MUTED,false));
         LinearLayout style=card(page);
         add(style,text("Cá nhân hóa",21,INK,true));
         add(style,text("Màu nút và tuyến đường trên điện thoại",14,MUTED,false));
@@ -389,7 +484,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         add(musicCard, text("Android chỉ cho MotoHUD biết bài đang phát khi có quyền truy cập thông báo. MotoHUD chỉ sử dụng metadata của bài đang phát.", 15, MUTED, false));
         add(musicCard, button("Mở cài đặt quyền", true, v -> allowMusic()));
 
-        TextView hint = text("Vuốt trái hoặc phải trên đồng hồ để đổi màn: bản đồ, chỉ đường, xe 3D, đồng hồ, thời tiết, nhạc.", 14, MUTED, false);
+        TextView hint = text("Chạm giữa HUD để đổi mặt đồng hồ khi chờ hoặc chuyển bản đồ và mũi tên khi dẫn đường. Vuốt ngang để đổi màn. Vuốt lên để chỉnh sáng, vuốt xuống để đóng.", 14, MUTED, false);
         hint.setPadding(dp(4), dp(20), dp(4), 0);
         page.addView(hint);
         TextView credit = text("Bản đồ: OpenFreeMap © OpenMapTiles, dữ liệu © OpenStreetMap. Thời tiết: Open-Meteo.com (CC BY 4.0).", 12, MUTED, false);
@@ -398,6 +493,21 @@ public final class MainActivity extends Activity implements NavigationService.Li
         TextView thanks=text("MotoHUD · mã nguồn dựa trên WayDial (MIT) — trungtranchplay.",12,MUTED,false);
         page.addView(thanks);
 
+        // Prioritize connection, road view and clock. Leave optional tools collapsed.
+        page.removeView(watch);page.addView(watch,0);
+        page.removeView(hudDisplay);page.addView(hudDisplay,1);
+        page.removeView(style);page.removeView(vehicle);page.removeView(source);page.removeView(musicCard);
+        int optionalAt=page.indexOfChild(hint);
+        LinearLayout more=column();
+        more.addView(style);more.addView(vehicle);
+        if(Build.VERSION.SDK_INT>=29)more.addView(source);
+        more.addView(musicCard);show(more,false);
+        Button advanced=button("Tùy chọn khác  ＋",false,v->{
+            boolean open=more.getVisibility()!=View.VISIBLE;
+            show(more,open);
+            ((Button)v).setText(open?"Thu gọn  −":"Tùy chọn khác  ＋");
+        });
+        page.addView(advanced,optionalAt);page.addView(more,optionalAt+1);
         settingsScroll=new ScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.addView(page);
@@ -466,6 +576,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private void showPage(boolean maps) {
         show(home,maps); show(settingsScroll,!maps);
+        if(service!=null)changed();
         mapTab.setBackground(face(maps)); mapTab.setTextColor(maps?Color.WHITE:INK);
         deviceTab.setBackground(face(!maps)); deviceTab.setTextColor(!maps?Color.WHITE:INK);
     }
@@ -536,17 +647,19 @@ public final class MainActivity extends Activity implements NavigationService.Li
         boolean known = service.bluetooth.knowsScreen();
         boolean busy = "scanning".equals(state) || "connecting".equals(state) || "pairing".equals(state);
 
-        watchTitle.setText(updating ? "Đang cập nhật đồng hồ" : ready ? "Đồng hồ đã kết nối"
-            : known ? "Đang chờ đồng hồ" : "Chưa có đồng hồ");
-        watchTitle.setTextColor(ready ? GOOD : INK);
-        watchDetail.setText(!hasBluetooth() ? "Cần quyền Thiết bị ở gần để nối đồng hồ."
-            : screen.optString("message", ""));
-        int percent = service.bluetooth.updatePercent();
-        progress.setVisibility(updating ? View.VISIBLE : View.GONE);
-        progress.setIndeterminate(percent < 0);
-        if (percent >= 0) progress.setProgress(percent);
-        show(update, maintenanceOpen && known && !updating);
-        update.setEnabled(screen.optBoolean("canUpdate") && !service.demoActive());
+        if(settingsScroll.getVisibility()==View.VISIBLE){
+            watchTitle.setText(updating ? "Đang cập nhật đồng hồ" : ready ? "Đồng hồ đã kết nối"
+                : known ? "Đang chờ đồng hồ" : "Chưa có đồng hồ");
+            watchTitle.setTextColor(ready ? GOOD : INK);
+            watchDetail.setText(!hasBluetooth() ? "Cần quyền Thiết bị ở gần để nối đồng hồ."
+                : screen.optString("message", ""));
+            int percent = service.bluetooth.updatePercent();
+            progress.setVisibility(updating ? View.VISIBLE : View.GONE);
+            progress.setIndeterminate(percent < 0);
+            if (percent >= 0) progress.setProgress(percent);
+            show(update, maintenanceOpen && known && !updating);
+            update.setEnabled(screen.optBoolean("canUpdate") && !service.demoActive());
+        }
         connectionButton.setText(ready?"●  HUD đã nối":busy?"Đang kết nối":"Kết nối HUD");
         connectionButton.setTextColor(ready?GOOD:INK);
         boolean demo=service.demoActive();
@@ -584,50 +697,52 @@ public final class MainActivity extends Activity implements NavigationService.Li
         if(service.showingPin()) {
             navTitle.setText("Điểm đến"); speedTitle.setText(""); locationTitle.setText("Xem trước");
         }
-        update.setAlpha(update.isEnabled() ? 1f : .45f);
-        show(connect, !ready && !updating && hasBluetooth());
-        connect.setEnabled(!busy);
-        connect.setText("scanning".equals(state) ? "Đang tìm…" : known ? "Nối lại HUD" : "Tìm đồng hồ");
-        basicBle.setEnabled(!updating);
-        basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
-        hudMapStatus.setText(service.bluetooth.mapStatus());
-        for (Button choice : hudViews) choice.setEnabled(service.bluetooth.canChooseView());
-        wazeDetail.setText(Build.VERSION.SDK_INT<29?"Dẫn đường trực tiếp bằng OSRM. Waze Mod cần Android 10 trở lên.":service.waze.status());
-        show(wazeConnect,Build.VERSION.SDK_INT>=29 && !service.navigating);
-        wazeConnect.setText(service.waze.enabled() ? "Chọn / cấp quyền lại Waze Mod" : "Kết nối Waze Mod");
-        show(wazeDisconnect, service.waze.enabled());
-        show(forget, known && !updating);
-        for (int i = 0; i < vehicles.length; i++) {
-            boolean chosen = i == service.bluetooth.vehicle();
-            if (vehicles[i].isSelected() == chosen && vehicles[i].getTag() != null) continue;
-            vehicles[i].setTag(chosen);
-            vehicles[i].setSelected(chosen);
-            vehicles[i].setTextColor(chosen ? Color.WHITE : INK);
-            vehicles[i].setBackground(face(chosen));
+        if(settingsScroll.getVisibility()==View.VISIBLE){
+            update.setAlpha(update.isEnabled() ? 1f : .45f);
+            show(connect, !ready && !updating && hasBluetooth());
+            connect.setEnabled(!busy);
+            connect.setText("scanning".equals(state) ? "Đang tìm…" : known ? "Nối lại HUD" : "Tìm đồng hồ");
+            basicBle.setEnabled(!updating);
+            basicBle.setText(service.bluetooth.basicMode() ? "BLE cơ bản: Bật" : "BLE cơ bản: Tắt");
+            hudMapStatus.setText(service.bluetooth.mapStatus());
+            for (Button choice : hudViews) choice.setEnabled(service.bluetooth.canChooseView());
+            wazeDetail.setText(Build.VERSION.SDK_INT<29?"Dẫn đường trực tiếp bằng OSRM. Waze Mod cần Android 10 trở lên.":service.waze.status());
+            show(wazeConnect,Build.VERSION.SDK_INT>=29 && !service.navigating);
+            wazeConnect.setText(service.waze.enabled() ? "Chọn / cấp quyền lại Waze Mod" : "Kết nối Waze Mod");
+            show(wazeDisconnect, service.waze.enabled());
+            show(forget, known && !updating);
+            for (int i = 0; i < vehicles.length; i++) {
+                boolean chosen = i == service.bluetooth.vehicle();
+                if (vehicles[i].isSelected() == chosen && vehicles[i].getTag() != null) continue;
+                vehicles[i].setTag(chosen);
+                vehicles[i].setSelected(chosen);
+                vehicles[i].setTextColor(chosen ? Color.WHITE : INK);
+                vehicles[i].setBackground(face(chosen));
+            }
+            clockDetail.setText(service.bluetooth.clockReport());
+            int dial = service.bluetooth.dial(), sent = service.bluetooth.picturePercent();
+            for (int i = 0; i < dials.length; i++) {
+                if (dials[i].getTag() != null && dials[i].isSelected() == (i == dial)) continue;
+                dials[i].setTag(i);
+                dials[i].setSelected(i == dial);
+                GradientDrawable frame = shape(SOFT, 16);
+                if (i == dial) frame.setStroke(dp(3), ACCENT);
+                dials[i].setBackground(frame);
+            }
+            dialDetail.setText(ready && !service.bluetooth.hasFaces() ? "HUD chưa hỗ trợ đổi mặt; tính năng này là tùy chọn."
+                : sent < 0 ? "Chọn mặt hiển thị khi dừng xe. Khi có tuyến, HUD tự chuyển sang dẫn đường."
+                : ready ? "Đang nạp ảnh vào đồng hồ: " + sent + "%" : "Ảnh sẽ được nạp khi đồng hồ kết nối.");
+            show(musicCard, !Music.allowed(this));
+            devices.removeAllViews();
+            JSONArray found = screen.optJSONArray("devices");
+            for (int i = 0; !known && found != null && i < found.length(); i++) {
+                JSONObject item = found.optJSONObject(i);
+                String address = item.optString("address");
+                add(devices, button(item.optString("name") + " · " + address.substring(Math.max(0, address.length() - 5)), false,
+                    v -> { if (service != null) service.bluetooth.select(address); }));
+            }
         }
-        clockDetail.setText(service.bluetooth.clockReport());
-        int dial = service.bluetooth.dial(), sent = service.bluetooth.picturePercent();
-        for (int i = 0; i < dials.length; i++) {
-            if (dials[i].getTag() != null && dials[i].isSelected() == (i == dial)) continue;
-            dials[i].setTag(i);
-            dials[i].setSelected(i == dial);
-            GradientDrawable frame = shape(SOFT, 16);
-            if (i == dial) frame.setStroke(dp(3), ACCENT);
-            dials[i].setBackground(frame);
-        }
-        dialDetail.setText(ready && !service.bluetooth.hasFaces() ? "HUD chưa hỗ trợ đổi mặt; tính năng này là tùy chọn."
-            : sent < 0 ? "Chọn mặt hiển thị khi dừng xe. Khi có tuyến, HUD tự chuyển sang dẫn đường."
-            : ready ? "Đang nạp ảnh vào đồng hồ: " + sent + "%" : "Ảnh sẽ được nạp khi đồng hồ kết nối.");
-        show(musicCard, !Music.allowed(this));
-        devices.removeAllViews();
-        JSONArray found = screen.optJSONArray("devices");
-        for (int i = 0; !known && found != null && i < found.length(); i++) {
-            JSONObject item = found.optJSONObject(i);
-            String address = item.optString("address");
-            add(devices, button(item.optString("name") + " · " + address.substring(Math.max(0, address.length() - 5)), false,
-                v -> { if (service != null) service.bluetooth.select(address); }));
-        }
-        if (updating) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (updating || (stayAwake && service.navigating && service.drive!=null)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         if (demo) {
@@ -811,6 +926,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     @Override protected void onDestroy() {
         if (service != null) service.detach(this);
         searchId++; searches.shutdownNow();
+        if(preview!=null)preview.release();
         if (bound) unbindService(link);
         super.onDestroy();
     }

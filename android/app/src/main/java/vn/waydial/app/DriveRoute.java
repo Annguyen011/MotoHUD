@@ -37,8 +37,7 @@ final class DriveRoute {
         if(!(accuracy>0 && accuracy<=35)) return false;
         double best=Double.POSITIVE_INFINITY, pos=along;
         double sy=111195, sx=sy*Math.cos(Math.toRadians(fix.lat));
-        for(int i=1;i<road.points.length;i++) {
-            if(road.cumulative[i]<along-35) continue;
+        for(int i=Math.max(1,road.lowerBound(along-35));i<road.points.length;i++) {
             if(road.cumulative[i-1]>along+500) break;
             NavEngine.Point a=road.points[i-1], b=road.points[i];
             double x=(a.lon-fix.lon)*sx, y=(a.lat-fix.lat)*sy;

@@ -1216,7 +1216,15 @@ final class WayDialBle {
 
         @Override public void onCharacteristicChanged(BluetoothGatt client, BluetoothGattCharacteristic characteristic, byte[] value) {
             if (!TAPS.equals(characteristic.getUuid()) || value == null || value.length != 1) return;
-            main.post(() -> { if (client == gatt && isReady()) tapped.accept(value[0]); });
+            final int code=value[0]&255;
+            main.post(()->{
+                if(client!=gatt || !isReady())return;
+                if(code>=0x40 && code<=0x43){
+                    preferences.edit().putInt(DIAL_KEY,code-0x40).apply();
+                    dialStatus="Đã đổi mặt trên HUD";
+                    report();
+                } else tapped.accept(code);
+            });
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt client, BluetoothGattCharacteristic characteristic) {

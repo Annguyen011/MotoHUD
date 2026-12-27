@@ -34,7 +34,15 @@ final class DriveApi {
                 String value=p.optString(key,"").trim();
                 if(!value.isEmpty()) parts.add(value);
             }
-            if(!parts.isEmpty()) found.add(new Destination(c.getDouble(1),c.getDouble(0),String.join(", ",parts)));
+            if(parts.isEmpty())continue;
+            Destination candidate=new Destination(c.getDouble(1),c.getDouble(0),String.join(", ",parts));
+            boolean duplicate=false;
+            for(Destination prior:found){
+                if(prior.label.equalsIgnoreCase(candidate.label) && NavEngine.distance(prior,candidate)<10){
+                    duplicate=true;break;
+                }
+            }
+            if(!duplicate)found.add(candidate);
         }
         return found;
     }

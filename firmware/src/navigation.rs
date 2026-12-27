@@ -281,6 +281,7 @@ pub struct Receiver {
     latest: Option<(Navigation, u64)>,
     // Signed shortest arc in 1/65536 turns, from target back to displayed bearing.
     yaw_offset: i32,
+    yaw_slope: f32,
     shift: (f32, f32),
     ease_ms: u64,
 }
@@ -296,6 +297,8 @@ impl Receiver {
             }
         }
         let mut offset=0;
+        let mut slope=0.0;
+        let mut interval=0;
         let mut shift=(0.0,0.0);
         if let Some((old,at))=self.latest {
             if old.session==packet.session && old.has(DEMO)==packet.has(DEMO)
@@ -303,6 +306,8 @@ impl Receiver {
                 && now.saturating_sub(at)<EXPIRY_MS {
                 if let (Some(from),Some(to))=(old.pose,packet.pose) {
                     let age=now.saturating_sub(at);
+                    interval=age;
+                    slope=self.yaw_rate(age);
                     if from.id==to.id && age<1500 {
                         let (x,y)=from.position();
                         let (tx,ty)=to.position();
@@ -321,7 +326,14 @@ impl Receiver {
         }
         self.shift=shift;
         self.yaw_offset=offset;
-        self.ease_ms=(180+offset.unsigned_abs() as u64*480/16384).min(720);
+        let angle_ms=180+offset.unsigned_abs() as u64*480/16384;
+        // Spread small turns over the observed update cadence. Never let an
+        // old velocity overshoot the target or carry a turn into a reversal.
+        self.ease_ms=angle_ms.max(interval.min(1000)*3/5).min(720);
+        self.yaw_slope=if slope*(offset as f32)<0.0 {
+            let limit=2.0*offset.unsigned_abs() as f32/self.ease_ms as f32;
+            slope.clamp(-limit,limit)
+        }else{0.0};
         self.latest = Some((packet, now));
         true
     }
@@ -332,10 +344,19 @@ impl Receiver {
         (self.shift.0*k,self.shift.1*k)
     }
 
+    // Derivative of the cubic below, in signed bearing units per millisecond.
+    fn yaw_rate(&self,age:u64)->f32 {
+        if age>=self.ease_ms {return 0.0;}
+        let t=age as f32/self.ease_ms as f32;
+        -6.0*t*(1.0-t)*self.yaw_offset as f32/self.ease_ms as f32
+            +self.yaw_slope*(1.0-t)*(1.0-3.0*t)
+    }
+
     fn remaining_yaw(&self, age:u64) -> i32 {
         if self.yaw_offset==0 || age>=self.ease_ms { return 0; }
         let t=age as f32/self.ease_ms as f32;
-        (self.yaw_offset as f32 * (1.0-t*t*(3.0-2.0*t))).round() as i32
+        (self.yaw_offset as f32 * (1.0-t*t*(3.0-2.0*t))
+            +self.yaw_slope*age as f32*(1.0-t)*(1.0-t)).round() as i32
     }
 
     /// Render-only pose. Keep the raw packet for sequencing, expiry and alerts.
@@ -407,6 +428,26 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_turn_keeps_velocity_and_stops_at_target(){
+        let mut rx=Receiver::default();
+        let pkt=|sequence,deg:f32|Navigation{sequence,session:4,flags:GUIDANCE,
+            pose:Some(MapPose::new(1,(80.0,80.0),deg.to_radians())),..Default::default()};
+        rx.accept(pkt(1,0.0),0);
+        rx.accept(pkt(2,45.0),300);
+        let before=rx.yaw_rate(150);
+        assert!(before>0.0);
+        rx.accept(pkt(3,90.0),450);
+        assert!((before-rx.yaw_rate(0)).abs()<0.01);
+        let mut last=0.0;
+        for t in (450..1200).step_by(10) {
+            let heading=rx.displayed(t).unwrap().pose.unwrap().heading().to_degrees();
+            assert!(heading>=last && heading<=90.01);
+            last=heading;
+        }
+        assert!((last-90.0).abs()<0.01);
+    }
+
+    #[test]
     fn camera_uses_short_arc_and_never_blends_sessions() {
         let mut rx=Receiver::default();
         let packet=|seq,deg:f32| Navigation{flags:GUIDANCE,session:1,sequence:seq,
@@ -417,7 +458,7 @@ mod tests {
         let start=rx.displayed(850).unwrap();
         assert!((start.pose.unwrap().heading().to_degrees()-350.0).abs()<0.1);
         assert!(start.route.points().nth(1).unwrap().0>33.0);
-        let mid=rx.displayed(990).unwrap().pose.unwrap().heading().to_degrees();
+        let mid=rx.displayed(1105).unwrap().pose.unwrap().heading().to_degrees();
         assert!(mid<3.0 || mid>357.0);
         assert_eq!(rx.displayed(1600),Some(packet(2,10.0)));
         let new=Navigation{session:2,..packet(1,180.0)};

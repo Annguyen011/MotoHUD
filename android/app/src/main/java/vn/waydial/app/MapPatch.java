@@ -147,11 +147,15 @@ final class MapPatch {
     Bitmap preview(int[] palette) throws IOException {
         int[] pixels = new int[SIZE * SIZE];
         try (InflaterInputStream in = new InflaterInputStream(new ByteArrayInputStream(data))) {
-            for (int i = 0; i < pixels.length; i += 2) {
-                int value = in.read();
-                if (value < 0) throw new IOException("Short map");
-                pixels[i] = palette[value >>> 4];
-                pixels[i+1] = palette[value & 15];
+            byte[] block=new byte[4096];
+            for(int i=0;i<pixels.length;){
+                int n=in.read(block,0,Math.min(block.length,(pixels.length-i)/2));
+                if(n<=0)throw new IOException("Short map");
+                for(int j=0;j<n;j++){
+                    int value=block[j]&255;
+                    pixels[i++]=palette[value>>>4];
+                    pixels[i++]=palette[value&15];
+                }
             }
             if (in.read() != -1) throw new IOException("Oversized map");
         }

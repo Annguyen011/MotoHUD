@@ -47,6 +47,8 @@ pub struct Link {
     light: u8,
     /// When the brightness panel was last touched, while it is open.
     lit_at: Option<u64>,
+    quick_at: Option<u64>,
+    touch_view: Option<View>,
     passkey: Option<u32>,
     navigation: Receiver,
     incoming_map: Assembler,
@@ -192,6 +194,8 @@ impl Link {
                 && !navigation.is_some_and(|n| n.has(waydial_firmware::navigation::GUIDANCE)))
             .map(|(p,_)|Arc::clone(p));
         let view = if destination.is_some(){View::Map}else{self.view.for_display(navigation)};
+        // Touch task only needs the visible mode, never a second render snapshot.
+        self.touch_view=destination.is_none().then_some(view);
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
             dial: self.dial,
@@ -449,7 +453,36 @@ impl Swiper {
             }
             return;
         }
-        let shown = free && state.view == View::Music && state.song.is_some();
+        if free && waydial_firmware::touch::center_tap(x,y,state.quick_at,now) {
+            let Some(visible)=state.touch_view else {return;};
+            match visible {
+                View::Clock => {
+                    let dial=match state.dial {
+                        Dial::Digital=>Dial::Analog,
+                        Dial::Analog=>Dial::Rings,
+                        Dial::Rings if state.picture.is_some()=>Dial::Photo,
+                        _=>Dial::Digital,
+                    };
+                    if self.queue.try_send(HudInput::Dial(dial)).is_ok(){
+                        state.quick_at=Some(now);
+                        state.dial=dial;
+                        // LCD147 extension on the existing authenticated tap channel.
+                        let _=self.queue.try_send(HudInput::Button(0x40 + dial as u8));
+                    }
+                    return;
+                }
+                View::Map | View::Bike | View::Turn => {
+                    let next=if visible==View::Turn { View::Map } else { View::Turn };
+                    if self.queue.try_send(HudInput::Swiped(next)).is_ok(){
+                        state.quick_at=Some(now);
+                        state.show(next);
+                    }
+                    return;
+                }
+                _=>{}
+            }
+        }
+        let shown = free && state.touch_view==Some(View::Music) && state.song.is_some();
         drop(state);
         if let Some(code) = button(x, y).filter(|_| shown) {
             let _ = self.queue.send(HudInput::Button(code));
@@ -850,7 +883,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::Button(code) => {
                     let peer = link.lock().unwrap().peer;
                     let told = peer.map(|peer| taps.lock().notify_with(&[code], peer));
-                    log::info!("Music button {code} told: {told:?}");
+                    log::info!("HUD touch {code} told: {told:?}");
                     continue;
                 }
                 HudInput::Subscribed { generation, peer } => {

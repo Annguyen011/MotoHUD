@@ -7,6 +7,19 @@ public final class DriveRouteTest {
         DriveRoute trip=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001},{.002,.001}},
             Arrays.asList(new DriveRoute.Step(1,2,"A"),new DriveRoute.Step(2,1,"B")));
         double corner=trip.road.cumulative[1];
+        double[][] line=new double[40000][2];
+        for(int i=0;i<line.length;i++)line[i][1]=i*.0001;
+        DriveRoute longTrip=new DriveRoute(line,java.util.Collections.emptyList());
+        NavEngine.Route r=longTrip.road;
+        check(r.lowerBound(-1)==0 && r.lowerBound(r.meters+1)==line.length);
+        check(r.lowerBound(r.cumulative[39000])==39000);
+        longTrip.along=r.cumulative[39000];
+        check(longTrip.match(r.points[39005],6));
+        check(Math.abs(longTrip.along-r.cumulative[39005])<.1);
+        check(r.shape(longTrip.along,r.frame(longTrip.along)).length<=32);
+        NavEngine.Route dup=new NavEngine.Route(new double[][]{{0,0},{0,0},{0,.001}});
+        check(dup.lowerBound(0)==0 && dup.lowerBound(.1)==2);
+        check(Double.isFinite(dup.frame(0).heading));
         double previous=0;
         for(int i=-12;i<=12;i++){
             NavEngine.Frame frame=trip.road.frame(corner+i);

@@ -79,11 +79,20 @@ final class NavEngine {
 
         static final int SHAPE_POINTS = 16;
 
+        // First vertex at or beyond the requested distance, including repeated vertices.
+        int lowerBound(double distance) {
+            int lo=0, hi=cumulative.length;
+            while(lo<hi) {
+                int mid=(lo+hi)>>>1;
+                if(cumulative[mid]<distance)lo=mid+1; else hi=mid;
+            }
+            return lo;
+        }
+
         /** Point at a distance along the route. */
         private Point at(double along) {
             along = Math.max(0, Math.min(meters, along));
-            int i = 0;
-            while (i < points.length - 2 && cumulative[i + 1] < along) i++;
+            int i = Math.max(0,lowerBound(along)-1);
             double span = cumulative[i + 1] - cumulative[i];
             double t = span < .001 ? 0 : (along - cumulative[i]) / span;
             Point a = points[i], b = points[i + 1];
@@ -113,8 +122,8 @@ final class NavEngine {
             if (to - from < 2) return null;
             java.util.ArrayList<Point> list = new java.util.ArrayList<>();
             list.add(at(from));
-            for (int i = 0; i < points.length; i++) {
-                if (cumulative[i] > from && cumulative[i] < to) list.add(points[i]);
+            for (int i=lowerBound(from); i<points.length && cumulative[i]<to; i++) {
+                if(cumulative[i]>from) list.add(points[i]);
             }
             list.add(at(to));
             Point origin = frame.origin;

@@ -191,7 +191,12 @@ mod device {
             }
             // Include drawing and transfer in the budget. Always yield to BLE.
             let spent = bluetooth::millis().saturating_sub(now);
-            FreeRtos::delay_ms(33u64.saturating_sub(spent).max(1) as u32);
+            // A moving map already produces distinct frames. Keep idle polling
+            // light and always yield after slow SPI transfers.
+            let busy=last_state.as_ref().is_some_and(|s| matches!(s.view,View::Map|View::Bike)
+                && !s.lighting && s.destination.is_none() && s.navigation.is_some());
+            let budget=if busy {25u64}else{33u64};
+            FreeRtos::delay_ms(budget.saturating_sub(spent).max(1) as u32);
         }
     }
 

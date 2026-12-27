@@ -16,8 +16,16 @@ final class MapPreview extends View {
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final ScaleGestureDetector scaleDetector;
-    private MapPatch patch;
+    private MapPatch patch,requested;
     private Bitmap bitmap;
+    private final java.util.concurrent.ExecutorService decoder=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile int generation;
+    void release(){
+        generation++;
+        decoder.shutdownNow();
+        bitmap=null;
+    }
     private NavEngine.Frame frame;
     private short[] route;
     private boolean demo;
@@ -50,12 +58,27 @@ final class MapPreview extends View {
     }
     void show(MapPatch next, NavEngine.Frame place, short[] path, boolean demo) {
         this.demo=demo; this.frame=place; this.route=path;
-        if (next!=patch) {
-            patch=next; drawScale=0;
-            if (bitmap!=null) bitmap.recycle();
-            bitmap=null;
-            if (next!=null) try { bitmap=next.preview(PALETTE); } catch (IOException ignored) {}
-            recenter();
+        if (next!=requested) {
+            requested=next;
+            int request=++generation;
+            boolean continuous=next!=null && patch!=null && bitmap!=null && !demo && !inspecting
+                && frame!=null && NavEngine.distance(next.center,patch.center)<MapPatch.SIZE/2;
+            if(!continuous){bitmap=null;patch=null;drawScale=0;recenter();}
+            if(next!=null && !decoder.isShutdown())decoder.execute(()->{
+                if(request!=generation)return;
+                try{
+                    Bitmap decoded=next.preview(PALETTE);
+                    ui.post(()->{
+                        if(request!=generation){decoded.recycle();return;}
+                        patch=next;bitmap=decoded;drawScale=0;
+                        postInvalidateOnAnimation();
+                    });
+                }catch(IOException ignored){
+                    ui.post(()->{
+                        if(request==generation){bitmap=null;patch=null;drawScale=0;invalidate();}
+                    });
+                }
+            });
         }
         invalidate();
     }
