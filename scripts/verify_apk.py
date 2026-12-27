@@ -15,8 +15,8 @@ def verify(path: Path) -> None:
         with archive.open("classes.dex") as dex:
             if not dex.read(8).startswith(b"dex\n"):
                 raise ValueError("APK classes.dex has invalid magic")
-        if "assets/hanoi.wdh" in names and archive.getinfo("assets/hanoi.wdh").compress_type != zipfile.ZIP_STORED:
-            raise ValueError("Offline Hanoi data must be uncompressed for openFd")
+        if "assets/hanoi.wdh" in names:
+            raise ValueError("Unexpected legacy road package")
     print(f"APK structure OK: {path.stat().st_size:,} bytes")
 
 if __name__ == "__main__":

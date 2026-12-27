@@ -9,8 +9,8 @@ android {
         applicationId = "vn.motohud.waydial"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "0.10.0-motohud"
+        versionCode = 27
+        versionName = "0.11.0-motohud"
     }
 
     // Generated from the very same manifest as the lightweight SDK build.
@@ -22,9 +22,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    androidResources {
-        noCompress += "wdh"
-    }
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     buildTypes {
         debug {
             isMinifyEnabled = false

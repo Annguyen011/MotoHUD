@@ -35,6 +35,16 @@ final class Music {
         @Override public void onSessionDestroyed() { repick(); }
     };
     private boolean following, repeat;
+    private long checkAt;
+    private String detail="Chưa có bài hát";
+    String status(){
+        if(!allowed(context))return "Cần quyền truy cập thông báo";
+        if(!following)return "Chờ đồng bộ với trình phát";
+        return detail;
+    }
+    boolean available(){return following && player!=null && player.getMetadata()!=null;}
+    boolean isPlaying(){return available() && playing(player);}
+    void sync(){told=null;checkAt=0;tick();}
     private MediaController player;
     /** What the screen was told last: the message without its position, and where the song then was. */
     private byte[] told;
@@ -58,18 +68,24 @@ final class Music {
 
     /** Called about once a second while the screen is connected. */
     void tick() {
-        if (!following && allowed(context)) {
+        if(!allowed(context)){
+            if(following){stop();send.accept(new byte[]{3});}
+            return;
+        }
+        if (!following && sessions!=null) {
             try {
                 sessions.addOnActiveSessionsChangedListener(changed, access, main);
                 following = true;
                 repick();
             } catch (SecurityException denied) { Log.w("WayDial", "No access to the player", denied); }
         }
-        refresh();
+        long now=SystemClock.elapsedRealtime();
+        if(now>=checkAt){checkAt=now+5000;repick();}
+        else refresh();
     }
 
     void stop() {
-        if (following) sessions.removeOnActiveSessionsChangedListener(changed);
+        if (following) try {sessions.removeOnActiveSessionsChangedListener(changed);}catch(SecurityException ignored){}
         following = repeat = false;
         use(null);
         told = null;
@@ -144,6 +160,7 @@ final class Music {
         MediaMetadata song = now == null ? null : now.getMetadata();
         long at = SystemClock.elapsedRealtime();
         if (song == null) {
+            detail="Mở ứng dụng nhạc và phát một bài trên điện thoại";
             if (told == null || told.length > 1) send.accept(told = new byte[] {3});
             return;
         }
@@ -154,9 +171,12 @@ final class Music {
         ByteBuffer out = ByteBuffer.allocate(300).order(ByteOrder.LITTLE_ENDIAN);
         out.put((byte) 3).put((byte) ((playing ? PLAYING : 0) | (repeat ? REPEATS : 0) | (seeks(now) ? SEEKS : 0)))
             .put((byte) volume).putInt(0).putInt((int) (duration(now) / 1000));
-        Extras.put(out, text(song, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE));
-        Extras.put(out, text(song, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST,
-            MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE));
+        String title=text(song,MediaMetadata.METADATA_KEY_DISPLAY_TITLE,MediaMetadata.METADATA_KEY_TITLE);
+        String artist=text(song,MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_ALBUM_ARTIST,
+            MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        if(title.isEmpty())title=now.getPackageName();
+        detail=(playing?"Đang phát · ":"Tạm dừng · ")+title+(artist.isEmpty()?"":" · "+artist)+" · "+volume+"%";
+        Extras.put(out,title);Extras.put(out,artist);
         byte[] message = Arrays.copyOf(out.array(), out.position());
         long expected = toldPosition + (playing ? at - toldAt : 0);
         if (Arrays.equals(message, told) && Math.abs(expected - position) < 2000) return;
@@ -181,7 +201,13 @@ final class Music {
     }
 
     void tap(int code) {
-        if (player == null) return;
+        if(!allowed(context)){tick();return;}
+        if(player==null)sync();
+        if(player==null)return;
+        try { control(code); } catch(SecurityException denied){stop();}
+    }
+
+    private void control(int code) {
         MediaController.TransportControls controls = player.getTransportControls();
         switch (code) {
             case BACK: controls.skipToPrevious(); break;

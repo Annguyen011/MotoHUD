@@ -27,6 +27,38 @@ final class Extras {
     private static final int SUN = 0, PARTLY = 1, CLOUD = 2, RAIN = 3, STORM = 4, FOG = 5, NIGHT = 6;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WayDialBle screen;
+    private final android.os.BatteryManager battery;
+    private long batteryAt,manualAt=-10000;
+    private int request;
+    private DriveApi.Destination town;
+    private String detail="Chờ vị trí · Hoặc chọn thành phố";
+    private String issue="";
+    private final Runnable changed;
+    private Location latest;
+    private boolean disposed;
+
+    String weatherStatus(){
+        String age=weather==null?"":" · "+((SystemClock.elapsedRealtime()-weatherAt)/60000)+" phút trước";
+        return (asking?"Đang tải…\n":"")+detail+age+(issue.isEmpty()?"":"\n"+issue);
+    }
+    void select(DriveApi.Destination target,Location gps){
+        town=target;request++;asking=false;askAt=0;
+        weather=null;weatherAt=-STALE_MS;issue="";
+        detail=target==null?"Chờ vị trí · Hoặc chọn thành phố":target.label;
+        if(connected)screen.sendExtra(new byte[]{2});
+        manualAt=-10000;
+        refresh(gps);
+    }
+    void refresh(Location gps){
+        long now=SystemClock.elapsedRealtime();
+        if(asking || now-manualAt<10000)return;
+        if(town==null && gps==null){issue="Bật vị trí hoặc chọn thành phố";changed.run();return;}
+        manualAt=now;
+        if(town!=null)ask(town.lat,town.lon);else ask(gps.getLatitude(),gps.getLongitude());
+        changed.run();
+    }
+    void destroy(){disposed=true;request++;stop();music.stop();}
+
     final Music music;
     private boolean connected, asking;
     private long clockAt;
@@ -34,16 +66,31 @@ final class Extras {
     private byte[] weather;
     private long weatherAt = -STALE_MS, askAt;
 
-    Extras(Context context, WayDialBle screen) {
+    Extras(Context context, WayDialBle screen,Runnable changed) {
+        this.changed=changed;
+        battery=context.getSystemService(android.os.BatteryManager.class);
         this.screen = screen;
         music = new Music(context, screen::sendExtra);
-        screen.onTap(music::tap);
+        screen.onTap(code->{
+            if(code==0x44)refresh(latest);
+            else music.tap(code);
+        });
     }
 
     /** Called about once a second while the screen is connected. */
     void tick(Location place) {
         long now = SystemClock.elapsedRealtime();
-        if (!connected && weather != null && now - weatherAt < STALE_MS) screen.sendExtra(weather);
+        latest=place;
+        if(weather!=null && now-weatherAt>=STALE_MS){
+            weather=null;detail="Dự báo đã hết hạn";screen.sendExtra(new byte[]{2});
+        }
+        if(!connected && weather!=null)screen.sendExtra(weather);
+        if(!connected || now>=batteryAt){
+            batteryAt=now+60000;
+            int percent=battery==null?-1:battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if(percent>=0 && percent<=100)screen.sendExtra(new byte[]{8,(byte)percent});
+        }
+        if(!connected)music.stop();
         long clock = System.currentTimeMillis();
         int zone = TimeZone.getDefault().getOffset(clock);
         if (!connected || zone != offset || now - clockAt > CLOCK_MS) {
@@ -53,7 +100,10 @@ final class Extras {
         }
         connected = true;
         music.tick();
-        if (place != null && !asking && now >= askAt && now - weatherAt > WEATHER_MS) ask(place.getLatitude(), place.getLongitude());
+        if(!asking && now>=askAt && now-weatherAt>=WEATHER_MS){
+            if(town!=null)ask(town.lat,town.lon);
+            else if(place!=null)ask(place.getLatitude(),place.getLongitude());
+        }
     }
 
     void stop() {
@@ -64,21 +114,37 @@ final class Extras {
 
     private void ask(double lat, double lon) {
         asking = true;
-        String place = Places.near(lat, lon);
-        new Thread(() -> {
-            byte[] answer = null;
-            try { answer = pack(new JSONObject(fetch(lat, lon)), place); }
-            catch (java.io.IOException | JSONException | RuntimeException error) { Log.w("WayDial", "No weather: " + error); }
-            byte[] found = answer;
-            main.post(() -> {
-                asking = false;
-                askAt = SystemClock.elapsedRealtime() + RETRY_MS;
-                if (found == null) return;
-                weather = found;
-                weatherAt = SystemClock.elapsedRealtime();
-                if (connected) screen.sendExtra(found);
+        final int id=++request;
+        String place=town==null?Places.near(lat,lon):town.label.split(", ",2)[0];
+        issue="";
+        new Thread(()->{
+            byte[] answer=null;
+            String note="";
+            try{
+                byte[] packed=pack(new JSONObject(fetch(lat,lon)),place);
+                int at=16+(packed[15]&255);
+                String skyName=new String(packed,at+1,packed[at]&255,StandardCharsets.UTF_8);
+                note=place+" · "+packed[2]+" °C · "+skyName+"\n"
+                    +packed[3]+"–"+packed[4]+" °C · Mưa "+(packed[5]&255)+"%";
+                answer=packed;
+            }catch(java.io.IOException|JSONException|RuntimeException error){
+                Log.w("MotoHUD","Weather unavailable: "+error.getClass().getSimpleName());
+            }
+            final byte[] found=answer;
+            final String summary=note;
+            main.post(()->{
+                if(disposed || id!=request)return;
+                asking=false;
+                askAt=SystemClock.elapsedRealtime()+RETRY_MS;
+                if(found==null)issue="Không tải được dự báo · Kiểm tra mạng và thử lại";
+                else{
+                    detail=summary;issue="";weather=found;
+                    weatherAt=SystemClock.elapsedRealtime();
+                    if(connected)screen.sendExtra(found);
+                }
+                changed.run();
             });
-        }, "WayDialWeather").start();
+        },"MotoHUDWeather").start();
     }
 
     /** One decimal, about 11 km: enough for the weather, and no more than it needs to know. */
@@ -162,7 +228,7 @@ final class Extras {
     static void put(ByteBuffer out, String text) {
         // The screen's letters are whole, not a letter and a separate accent.
         String whole = Normalizer.normalize(text, Normalizer.Form.NFC).trim();
-        int end = whole.length();
+        int end = whole.offsetByCodePoints(0,Math.min(120,whole.codePointCount(0,whole.length())));
         while (whole.substring(0, end).getBytes(StandardCharsets.UTF_8).length > 120) end = whole.offsetByCodePoints(end, -1);
         byte[] bytes = whole.substring(0, end).getBytes(StandardCharsets.UTF_8);
         out.put((byte) bytes.length).put(bytes);

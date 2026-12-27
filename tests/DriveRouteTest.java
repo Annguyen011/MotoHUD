@@ -4,6 +4,9 @@ import java.util.Arrays;
 public final class DriveRouteTest {
     static void check(boolean ok) {if(!ok)throw new AssertionError();}
     public static void main(String[] args) {
+        if(Campus.match("VKU")!=3 || Campus.match("ĐH Việt Hàn")!=3 ||
+           Campus.match("470 Tran Dai Nghia")!=1 || Campus.match("vku khu V")!=2 ||
+           Campus.match("Việt Nam")!=0) throw new AssertionError("VKU search");
         DriveRoute trip=new DriveRoute(new double[][]{{0,0},{.001,0},{.001,.001},{.002,.001}},
             Arrays.asList(new DriveRoute.Step(1,2,"A"),new DriveRoute.Step(2,1,"B")));
         double corner=trip.road.cumulative[1];

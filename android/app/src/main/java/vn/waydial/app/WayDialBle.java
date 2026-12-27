@@ -135,6 +135,13 @@ final class WayDialBle {
     private byte[] picture;
     private int pictureChunk;
     private byte[] sentExtra;
+    private final String[] extraState={"","","Chưa gửi","Chưa gửi"};
+    String extraStatus(int kind) {
+        if(!isReady())return "Chưa kết nối HUD";
+        if(!hasFaces())return "Thiếu kênh dữ liệu HUD";
+        if(outbox.containsKey((byte)kind))return "Đang gửi";
+        return extraState[kind];
+    }
     private byte[] lastDestination;
     private long destinationSentAt;
     private String clockStatus="Chưa đồng bộ";
@@ -485,11 +492,11 @@ final class WayDialBle {
     /** Sends a message whose first byte is its kind, replacing an unsent one of that kind. */
     void sendExtra(byte[] message) {
         if (!isReady() || extrasCharacteristic == null) return;
-        outbox.put(message[0], message);
+        outbox.put(message[0], BlePolicy.compact(message,negotiatedMtu));
         flush();
     }
 
-    boolean canChooseView() { return isReady() && !basicMode() && extrasCharacteristic != null && upgrade == null; }
+    boolean canChooseView() { return isReady() && extrasCharacteristic != null && upgrade == null; }
 
     boolean chooseView(int view) {
         if (!canChooseView() || view < 0 || view > 5) return false;
@@ -552,7 +559,7 @@ final class WayDialBle {
     private byte[] nextExtra() {
         if(extrasCharacteristic==null)return null;
         for(byte[] message:outbox.values()){
-            if(basicMode() && message[0]!=1 && message[0]!=4 && message[0]!=7)continue;
+            if(basicMode() && message[0]==5)continue;
             if(message.length<=Math.max(23,negotiatedMtu)-3)return message;
         }
         return null;
@@ -581,6 +588,8 @@ final class WayDialBle {
             case TAPS: tapSwitch = null; break;
             case EXTRA:
                 outbox.values().remove(sentExtra);
+                if(sentExtra[0]==2 || sentExtra[0]==3)
+                    extraState[sentExtra[0]]=done?"Đã ghi BLE":"Lỗi ghi BLE "+status;
                 if(sentExtra[0]==1)clockStatus=done?"Đã ghi giờ qua BLE":"Ghi giờ lỗi BLE "+status;
                 if(sentExtra[0]==4)dialStatus=done?"Đã ghi mặt qua BLE":"Ghi mặt lỗi BLE "+status;
                 if(sentExtra[0]==1 || sentExtra[0]==4)report();
@@ -818,12 +827,12 @@ final class WayDialBle {
         byte[] bytes = queued;
         BluetoothGattCharacteristic target = packetCharacteristic;
         byte[] extra = nextExtra();
-        if(queued==null && basicMode() && extra==null)return;
+        if(queued==null && basicMode() && extra==null && tapSwitch==null)return;
         if (bytes != null) kind = Kind.NAV;
         else if (now < optionalAfter) {
             main.postDelayed(retryWrite, optionalAfter - now);
             return;
-        } else if (!basicMode() && tapSwitch != null) {
+        } else if (tapSwitch != null) {
             kind = Kind.TAPS;
             bytes = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
         } else if (extra != null) {
@@ -968,7 +977,7 @@ final class WayDialBle {
         shownVehicle = -1;
         extrasCharacteristic = null;
         tapSwitch = null;
-        outbox.clear();
+        outbox.clear();extraState[2]=extraState[3]="Chưa gửi";
         lastDestination=null; clockStatus="Chưa đồng bộ"; dialStatus="";
         picture = null;
         shownMap = null;

@@ -347,7 +347,7 @@ pub fn paint(c: &mut Framebuffer, state: &DisplayState) {
     match state.view {
         View::Weather => match &data.weather {
             Some(w) => weather(c, w),
-            None => nothing(c, "Chưa có thời tiết", "Mở WayDial trên điện thoại"),
+            None => nothing(c, "Chưa có thời tiết", "Chọn nơi trong MotoHUD"),
         },
         View::Music => match &data.song {
             Some(song) => music(c, song, data.position),
@@ -431,12 +431,12 @@ pub struct Hour {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Weather {
     sky: Sky,
-    temperature: i8,
+    pub(crate) temperature: i8,
     low: i8,
     high: i8,
-    rain: u8,
+    pub(crate) rain: u8,
     hours: [Hour; 3],
-    place: String,
+    pub(crate) place: String,
     name: String,
 }
 
@@ -449,8 +449,8 @@ pub struct Song {
     /// Seconds.
     pub position: u32,
     pub duration: u32,
-    title: String,
-    artist: String,
+    pub(crate) title: String,
+    pub(crate) artist: String,
 }
 
 /// The rider's picture. Compared by its number, not pixel by pixel.
@@ -480,6 +480,7 @@ impl Picture {
 /// Everything these views show, as it is this second.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Faces {
+    pub phone_battery: Option<u8>,
     pub dial: Dial,
     pub now: Option<u32>,
     pub weather: Option<Arc<Weather>>,
@@ -493,6 +494,8 @@ pub struct Faces {
 pub enum Message<'a> {
     /// Seconds since 1970 on the rider's own clock.
     Time(u32),
+    Battery(u8),
+    ClearWeather,
     Weather(Weather),
     Song(Option<Song>),
     Dial(Dial),
@@ -515,6 +518,8 @@ impl<'a> Message<'a> {
         let (&kind, data) = data.split_first()?;
         Some(match kind {
             1 => Self::Time(u32::from_le_bytes(data.try_into().ok()?)).filter_time()?,
+            8 if data.len()==1 && data[0]<=100 => Self::Battery(data[0]),
+            2 if data.is_empty() => Self::ClearWeather,
             2 => {
                 let (&[sky, temperature, low, high, rain], rest) = data.split_first_chunk()?;
                 let (hours, rest) = rest.split_first_chunk::<9>()?;
@@ -679,6 +684,9 @@ mod tests {
 
     #[test]
     fn reads_what_the_phone_sends() {
+        assert_eq!(Message::decode(&[8,83]),Some(Message::Battery(83)));
+        assert_eq!(Message::decode(&[8,101]),None);
+        assert_eq!(Message::decode(&[2]),Some(Message::ClearWeather));
         assert_eq!(Message::decode(&[7,0]),Some(Message::Destination(None)));
         assert_eq!(Message::decode(&[7,1,1,255,b'A']),Some(Message::Destination(Some((1,Some(255),"A".into())))));
         for bad in [&[7,1][..], &[7,1,1,0,0xff], &[7,6,0,0,b'A']] {assert_eq!(Message::decode(bad),None);}

@@ -18,14 +18,18 @@ final class DriveApi {
         return new JSONObject(new String(MapSource.download(url),"UTF-8"));
     }
 
-    static ArrayList<Destination> search(String input) throws Exception {
+    static ArrayList<Destination> search(String input,String bias) throws Exception {
         ArrayList<Destination> found=new ArrayList<>();
+        int campuses=Campus.match(input);
+        for(int i=0;i<2;i++)if((campuses & (1<<i))!=0)
+            found.add(new Destination(Campus.LAT[i],Campus.LON[i],Campus.LABEL[i]+", Đại học Việt Hàn, Đà Nẵng · Tâm khuôn viên"));
+        if(!found.isEmpty())return found;
         String[] coords=input.trim().split("\\s*,\\s*");
         if(coords.length==2) try {
             found.add(new Destination(Double.parseDouble(coords[0]),Double.parseDouble(coords[1]),input));
             return found;
         } catch(IllegalArgumentException ignored) {}
-        JSONArray list=get("https://photon.komoot.io/api/?limit=7&q="+URLEncoder.encode(input,"UTF-8")).getJSONArray("features");
+        JSONArray list=get("https://photon.komoot.io/api/?limit=18"+bias+"&q="+URLEncoder.encode(input,"UTF-8")).getJSONArray("features");
         for(int i=0;i<list.length();i++) {
             JSONObject item=list.getJSONObject(i), p=item.getJSONObject("properties");
             JSONArray c=item.getJSONObject("geometry").getJSONArray("coordinates");

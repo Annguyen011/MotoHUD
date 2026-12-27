@@ -1,3 +1,10 @@
+## MotoHUD 0.11.0 / LCD147 0.6.0
+
+- Online OpenFreeMap viewport, temporary tile cache, explicit Photon search with optional rounded 0.01-degree location bias, and OSRM driving routes. Demo stays synthetic. No Hanoi road pack, inferred Waze road line, local speed limit or sign fallback. Existing files on the PC are left untouched.
+- VKU campus search aliases and labels use OpenStreetMap contributors (ODbL) at https://www.openstreetmap.org/#map=17/15.97504/108.25236 and https://www.openstreetmap.org/#map=17/15.97256/108.24884 . These are campus centers. Long-press an access road for a specific entrance. Coverage depends on tile data and label collisions.
+- Weather uses rounded coordinates via Open-Meteo. The selected place lasts for this service session. Music controls require notification access and an Android media session. Phone battery is separate from HUD power. In basic BLE mode, maps remain disabled and strings may be shortened.
+- On-device check pending. Test both campuses, pan across tile boundaries, inspect online route, cancel, refresh weather from the HUD, play/pause and reconnect with a long UTF-8 title. Check GPS and BLE permissions and compare reported phone battery. No APK or board test implied by host tests.
+
 # Known issues / release gates
 
 - This is the first LCD147 candidate from WayDial; the development environment

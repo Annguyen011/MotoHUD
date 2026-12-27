@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** One OpenMapTiles vector tile, reduced to the shapes the round screen can show. No labels. */
+/** Geometry for both screens. Phone labels stay off the BLE wire. */
 final class MapTile {
     /** Pixel values of a map patch; the firmware holds the matching colours. */
     static final int LAND = 0, GREEN = 1, WATER = 2, BUILDING = 3, PATH = 4, MINOR = 5, MIDDLE = 6, MAJOR = 7,
@@ -36,9 +36,18 @@ final class MapTile {
         }
     }
 
+    static final class Label {
+        final float x,y;
+        final String title;
+        final int rank;
+        Label(float x,float y,String title,int rank){this.x=x;this.y=y;this.title=title;this.rank=rank;}
+    }
+    final List<Label> labels=new ArrayList<>();
     private final List<Shape> shapes = new ArrayList<>();
 
-    MapTile(byte[] data) throws IOException {
+    private final boolean collectLabels;
+    MapTile(byte[] data,boolean collectLabels) throws IOException {
+        this.collectLabels=collectLabels;
         try {
             Reader tile = new Reader(data, 0, data.length);
             while (tile.next()) {
@@ -96,20 +105,44 @@ final class MapTile {
 
     private void feature(String layer, int extent, List<String> keys, List<String> values, Reader feature) throws IOException {
         int type = 0;
-        String kindName = "";
+        String kindName = "",title="",vi="";
         Reader geometry = null;
         while (feature.next()) {
             if (feature.field == 2 && feature.wire == 2) {
                 Reader tags = feature.message();
                 while (tags.more()) {
                     int key = (int) tags.varint(), value = (int) tags.varint();
-                    if ("class".equals(keys.get(key))) kindName = values.get(value);
+                    String tag=keys.get(key);
+                    if ("class".equals(tag)) kindName = values.get(value);
+                    else if("name".equals(tag))title=values.get(value);
+                    else if("name:vi".equals(tag))vi=values.get(value);
                 }
             } else if (feature.field == 3 && feature.wire == 0) type = (int) feature.varint();
             else if (feature.field == 4 && feature.wire == 2) geometry = feature.message();
             else feature.skip();
         }
         if (geometry == null) return;
+        if(!vi.isEmpty())title=vi;
+        boolean road="transportation_name".equals(layer);
+        boolean poi="poi".equals(layer) || "place".equals(layer);
+        if(collectLabels && !title.isEmpty() && title.length()<=180 && labels.size()<5000 && (road || poi)){
+            float x=-1,y=-1;
+            if(type==1 && geometry.more()){
+                int command=(int)geometry.varint();
+                if((command&7)==1 && (command>>>3)>0){
+                    x=geometry.signed()/(float)extent;y=geometry.signed()/(float)extent;
+                }
+            }else if(type==LINE){
+                Path line=path(geometry,extent);
+                android.graphics.PathMeasure m=new android.graphics.PathMeasure(line,false);
+                float[] xy=new float[2];
+                if(m.getPosTan(m.getLength()/2,xy,null)){x=xy[0];y=xy[1];}
+            }
+            int rank=("school".equals(kindName)||"college".equals(kindName)||"university".equals(kindName)
+                ||"hospital".equals(kindName)||"fuel".equals(kindName))?1:road?2:3;
+            if(x>=0 && x<1 && y>=0 && y<1)labels.add(new Label(x,y,title,rank));
+            return;
+        }
         int kind = LAND;
         float width = 0;
         switch (layer) {

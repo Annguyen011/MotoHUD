@@ -80,15 +80,27 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
         row.addView(lines,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(text("›",24,ACCENT,true));
-        row.setOnClickListener(v->{dialog.dismiss();choosePin(place);});
+        row.setOnClickListener(v->{dialog.dismiss();picked(place);});
         add(rows,row);
     }
     private final java.util.concurrent.ExecutorService searches=java.util.concurrent.Executors.newFixedThreadPool(2);
 
     private String previousQuery="";
 
+    private LinearLayout header,navigation,tabs;
+    private Button expand;
+    private boolean expanded;
+    private void wide(boolean value){
+        expanded=value;
+        show(header,!value);show(navigation,!value);show(tabs,!value);
+        expand.setText(value?"Thu":"Rộng");
+    }
+    @Override public void onBackPressed(){
+        if(expanded)wide(false);else super.onBackPressed();
+    }
     private void choosePin(DriveApi.Destination place) {
         if(service==null || service.demoActive() || service.navigating || (service.destination!=null && !service.inspecting))return;
+        if(expanded)wide(false);
         recent.removeIf(old->NavEngine.distance(old,place)<2 && old.label.equals(place.label));
         recent.add(0,place);
         if(recent.size()>6)recent.remove(recent.size()-1);
@@ -102,7 +114,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         panel.setBackground(shape(CARD,24));
         LinearLayout heading=new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.addView(text("Tìm điểm đến",22,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(text(weatherSearch?"Chọn khu vực":"Tìm điểm đến",22,INK,true),new LinearLayout.LayoutParams(0,-2,1));
         Button erase=button("Xóa gần đây",false,null);
         erase.setTextSize(13);heading.addView(erase);
         panel.addView(heading);
@@ -111,7 +123,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         bar.setBackground(shape(PAGE,20));
         android.widget.EditText input=new android.widget.EditText(this);
         input.setSingleLine(true);
-        input.setHint("Địa chỉ, quán, tọa độ");
+        input.setHint(weatherSearch?"Tên thành phố hoặc tọa độ":"Địa chỉ, quán, tọa độ");
         input.setHintTextColor(MUTED);
         input.setTextColor(INK);
         input.setTextSize(16);
@@ -128,13 +140,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout chips=new LinearLayout(this);
         strip.addView(chips);
+        Button vku=button("VKU",true,v->{input.setText("VKU");go.performClick();});
+        chips.addView(vku,new LinearLayout.LayoutParams(dp(72),dp(48)));
         for(String q:new String[]{"Trạm xăng","Cà phê","Sửa xe","Bãi đỗ xe","Nhà thuốc"}){
             Button chip=button(q,false,v->{input.setText(q+" ");input.setSelection(input.length());input.requestFocus();});
             chip.setTextSize(14);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(48));lp.rightMargin=dp(6);
             chips.addView(chip,lp);
         }
-        add(panel,strip);
+        add(panel,strip);show(strip,!weatherSearch);
+        android.widget.CheckBox preferNearby=new android.widget.CheckBox(this);
+        preferNearby.setText("Ưu tiên gần tôi · Gửi vị trí gần đúng tới Photon");
+        preferNearby.setTextColor(INK);
+        add(panel,preferNearby);
+        show(preferNearby,!weatherSearch && service!=null && service.hasFix() && !service.demoActive());
         TextView status=add(panel,text("Thêm quận hoặc thành phố để tìm chính xác hơn.",14,MUTED,false));
         Button sort=button("Gần nhất trong kết quả",false,null);
         sort.setTextSize(14);add(panel,sort);show(sort,false);
@@ -143,6 +162,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         scroll.addView(rows);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         TextView notice=text("Photon nhận từ khóa khi bấm Tìm. OSRM nhận GPS và điểm đến khi bắt đầu dẫn đường.",12,MUTED,false);
+        if(weatherSearch)notice.setText("Photon tìm địa điểm. Open-Meteo nhận tọa độ làm tròn đến 0,1 độ.");
         panel.addView(notice);
         AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
         Button back=button("‹",false,v->dialog.dismiss());
@@ -166,6 +186,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(android.text.Editable s){local.run();}
         });
+        preferNearby.setOnCheckedChangeListener((button,checked)->local.run());
         erase.setOnClickListener(v->{recent.clear();hits.evictAll();previousQuery="";input.setText("");local.run();});
         local.run();
         dialog.setOnDismissListener(d->{searchId++;if(pendingSearch!=null)pendingSearch.cancel(true);});
@@ -180,11 +201,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
             status.setText("Đang tìm…");
             android.view.inputmethod.InputMethodManager im=getSystemService(android.view.inputmethod.InputMethodManager.class);
             if(im!=null)im.hideSoftInputFromWindow(input.getWindowToken(),0);
-            String key=query.toLowerCase(java.util.Locale.ROOT);
+            NavEngine.Frame here=preferNearby.isChecked() && service!=null && service.hasFix() && !service.demoActive()?service.previewFrame():null;
+            if(preferNearby.isChecked() && here==null){status.setText("Chờ GPS hoặc bỏ chọn Gần tôi");return;}
+            final String bias=here==null?"":String.format(java.util.Locale.US,"&lat=%.2f&lon=%.2f",here.origin.lat,here.origin.lon);
+            String key=query.toLowerCase(java.util.Locale.ROOT)+"|"+bias;
             pendingSearch=searches.submit(()->{
                 if(id!=searchId)return;
                 ArrayList<DriveApi.Destination> list=hits.get(key);
-                try { if(list==null)list=DriveApi.search(query); } catch(Exception unavailable) { /* No private queries in logs. */ }
+                try { if(list==null)list=DriveApi.search(query,bias); } catch(Exception unavailable) { /* No private queries in logs. */ }
                 final ArrayList<DriveApi.Destination> results=list;
                 runOnUiThread(()->{
                     if(id!=searchId || !dialog.isShowing() || isDestroyed() || isFinishing())return;
@@ -195,9 +219,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     }
                     hits.put(key,results);show(erase,true);
                     if(results.size()==1 && visible && service!=null){
-                        dialog.dismiss();choosePin(results.get(0));return;
+                        dialog.dismiss();picked(results.get(0));return;
                     }
-                    status.setText(results.size()+" địa điểm · Chạm để xem trên bản đồ");
+                    status.setText(results.size()+(weatherSearch?" địa điểm · Chạm để xem dự báo":" địa điểm · Chạm để xem trên bản đồ"));
                     if(service!=null && service.hasFix() && service.previewFrame()!=null && !service.demoActive()){
                         final NavEngine.Point origin=service.previewFrame().origin;
                         sort.setSelected(false);sort.setText("Gần nhất trong kết quả");
@@ -245,6 +269,23 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private android.widget.ImageView photo;
     private TextView dialDetail,clockDetail;
     private LinearLayout musicCard;
+    private TextView forecast, nowPlaying, playerHint, weatherLink;
+    private Button permissionMusic, musicHud, weatherHud;
+    private final Button[] playerKeys=new Button[5];
+    private boolean weatherSearch;
+    private void picked(DriveApi.Destination target){
+        if(!weatherSearch){choosePin(target);return;}
+        if(service!=null)service.weatherFor(target);
+    }
+    private void utility(int view){
+        if(service==null)return;
+        if(service.demoActive() || service.destination!=null){
+            android.widget.Toast.makeText(this,"Dừng demo hoặc đóng tuyến để mở tiện ích trên HUD",android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(view==5 && !Music.allowed(this)){allowMusic();return;}
+        service.showUtility(view);
+    }
 
     private final ServiceConnection link = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -263,7 +304,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout root = column();
         root.setBackgroundColor(PAGE);
         root.setFitsSystemWindows(true);
-        LinearLayout header = new LinearLayout(this);
+        header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18),dp(10),dp(14),dp(10));
         LinearLayout brand=column();
@@ -280,7 +321,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
         home=column();
         home.setPadding(dp(12),0,dp(12),dp(8));
-        searchButton=button("Bạn muốn đến đâu?",false,v->searchDialog());
+        searchButton=button("Bạn muốn đến đâu?",false,v->{weatherSearch=false;searchDialog();});
         searchButton.setBackground(shape(CARD,26));
         searchButton.setElevation(dp(3));
         searchButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
@@ -301,7 +342,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
         Button minus=button("−",false,v->preview.zoomBy(1/1.3f));
         Button gps=button("GPS",false,v->preview.recenter());
         gps.setTextSize(12);gps.setSingleLine();gps.setPadding(0,0,0,0);
-        for(Button action:new Button[]{plus,minus,gps}) {
+        expand=button("Rộng",false,v->wide(!expanded));
+        expand.setTextSize(12);expand.setSingleLine();expand.setPadding(0,0,0,0);
+        for(Button action:new Button[]{expand,plus,minus,gps}) {
             LinearLayout.LayoutParams item=new LinearLayout.LayoutParams(dp(52),dp(48));
             item.bottomMargin=dp(7); tools.addView(action,item);
         }
@@ -320,7 +363,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,0,1);
         mapSize.topMargin=dp(8); home.addView(mapFrame,mapSize);
 
-        LinearLayout navigation=card(home);
+        navigation=card(home);
         LinearLayout glance=new LinearLayout(this);glance.setGravity(Gravity.CENTER_VERTICAL);
         navTitle=text("Chờ GPS",23,INK,true);
         glance.addView(navTitle,new LinearLayout.LayoutParams(0,-2,1));
@@ -444,6 +487,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             if (i % 2 == 0) displayRow = add(hudDisplay, new LinearLayout(this));
             final int selection=i;
             Button choice=button(screens[i], i==0, v -> {
+                if(selection==4 || selection==5){utility(selection);return;}
                 if (service != null && service.bluetooth.chooseView(selection)) {
                     android.widget.Toast.makeText(this,"Đã yêu cầu màn "+screens[selection]+". Kiểm tra trên HUD.",android.widget.Toast.LENGTH_SHORT).show();
                 }
@@ -453,7 +497,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             if (i%2==1) lp.leftMargin=dp(8);
             displayRow.addView(choice,lp);
         }
-        add(hudDisplay, text("Cần firmware mới và tắt BLE cơ bản. Demo hỗ trợ cả Bản đồ 3D và Xe 3D.", 13, MUTED, false));
+        add(hudDisplay, text("BLE cơ bản hỗ trợ thời tiết và nhạc. Tắt BLE cơ bản nếu cần truyền ảnh và bản đồ.", 13, MUTED, false));
 
         LinearLayout source = card(page);
         add(source, text("Nguồn chỉ đường", 18, INK, true));
@@ -479,10 +523,41 @@ public final class MainActivity extends Activity implements NavigationService.Li
             choices.addView(vehicles[i], place);
         }
 
-        musicCard = card(page);
-        add(musicCard, text("Màn nhạc chưa bật", 18, WAIT, true));
-        add(musicCard, text("Android chỉ cho MotoHUD biết bài đang phát khi có quyền truy cập thông báo. MotoHUD chỉ sử dụng metadata của bài đang phát.", 15, MUTED, false));
-        add(musicCard, button("Mở cài đặt quyền", true, v -> allowMusic()));
+        LinearLayout forecastCard=card(page);
+        add(forecastCard,text("Thời tiết",20,INK,true));
+        forecast=add(forecastCard,text("Chờ dữ liệu",17,INK,true));
+        weatherLink=add(forecastCard,text("",13,MUTED,false));
+        LinearLayout area=add(forecastCard,new LinearLayout(this));
+        area.addView(button("Vị trí GPS",false,v->{if(service!=null)service.weatherFor(null);}),new LinearLayout.LayoutParams(0,-2,1));
+        area.addView(button("Chọn nơi",false,v->{weatherSearch=true;searchDialog();}),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout weatherActions=add(forecastCard,new LinearLayout(this));
+        weatherActions.addView(button("Làm mới",false,v->{if(service!=null)service.refreshWeather();}),new LinearLayout.LayoutParams(0,-2,1));
+        weatherHud=button("Lên HUD",true,v->utility(4));
+        weatherActions.addView(weatherHud,new LinearLayout.LayoutParams(0,-2,1));
+        add(forecastCard,text("Open-Meteo · Tọa độ làm tròn 0,1°. Chọn nơi áp dụng trong phiên này.",12,MUTED,false));
+
+        musicCard=card(page);
+        add(musicCard,text("Nhạc trên điện thoại",20,INK,true));
+        nowPlaying=add(musicCard,text("",16,INK,true));
+        nowPlaying.setMaxLines(3);
+        playerHint=add(musicCard,text("",13,MUTED,false));
+        permissionMusic=add(musicCard,button("Cấp quyền truy cập thông báo",true,v->allowMusic()));
+        LinearLayout playback=add(musicCard,new LinearLayout(this));
+        String[] labels={"Trước","Phát","Sau","− Âm lượng","+ Âm lượng"};
+        for(int k=0;k<labels.length;k++){
+            if(k==3)playback=add(musicCard,new LinearLayout(this));
+            final int command=k+1;
+            Button key=button(labels[k],false,v->{
+                if(service!=null){service.extras.music.tap(command);changed();}
+            });
+            key.setPadding(dp(2),0,dp(2),0);key.setTextSize(14);
+            playback.addView(key,new LinearLayout.LayoutParams(0,dp(50),1));
+            playerKeys[k]=key;
+        }
+        musicHud=add(musicCard,button("Hiện nhạc trên HUD",true,v->utility(5)));
+        add(musicCard,button("Tìm lại trình phát",false,v->{
+            if(service!=null){service.extras.music.sync();changed();}
+        }));
 
         TextView hint = text("Chạm giữa HUD để đổi mặt đồng hồ khi chờ hoặc chuyển bản đồ và mũi tên khi dẫn đường. Vuốt ngang để đổi màn. Vuốt lên để chỉnh sáng, vuốt xuống để đóng.", 14, MUTED, false);
         hint.setPadding(dp(4), dp(20), dp(4), 0);
@@ -496,12 +571,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
         // Prioritize connection, road view and clock. Leave optional tools collapsed.
         page.removeView(watch);page.addView(watch,0);
         page.removeView(hudDisplay);page.addView(hudDisplay,1);
-        page.removeView(style);page.removeView(vehicle);page.removeView(source);page.removeView(musicCard);
+        page.removeView(style);page.removeView(vehicle);page.removeView(source);
+        page.removeView(forecastCard);page.addView(forecastCard,2);
+        page.removeView(musicCard);page.addView(musicCard,3);
         int optionalAt=page.indexOfChild(hint);
         LinearLayout more=column();
         more.addView(style);more.addView(vehicle);
         if(Build.VERSION.SDK_INT>=29)more.addView(source);
-        more.addView(musicCard);show(more,false);
+        show(more,false);
         Button advanced=button("Tùy chọn khác  ＋",false,v->{
             boolean open=more.getVisibility()!=View.VISIBLE;
             show(more,open);
@@ -512,7 +589,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         settingsScroll.setFillViewport(true);
         settingsScroll.addView(page);
         content.addView(settingsScroll,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout tabs=new LinearLayout(this);
+        tabs=new LinearLayout(this);
         tabs.setPadding(dp(12),dp(4),dp(12),dp(8));
         mapTab=button("Bản đồ",true,v->showPage(true));
         deviceTab=button("Cài đặt",false,v->showPage(false));
@@ -732,7 +809,20 @@ public final class MainActivity extends Activity implements NavigationService.Li
             dialDetail.setText(ready && !service.bluetooth.hasFaces() ? "HUD chưa hỗ trợ đổi mặt; tính năng này là tùy chọn."
                 : sent < 0 ? "Chọn mặt hiển thị khi dừng xe. Khi có tuyến, HUD tự chuyển sang dẫn đường."
                 : ready ? "Đang nạp ảnh vào đồng hồ: " + sent + "%" : "Ảnh sẽ được nạp khi đồng hồ kết nối.");
-            show(musicCard, !Music.allowed(this));
+            boolean allowed=Music.allowed(this);
+            Music music=service.extras.music;
+            show(permissionMusic,!allowed);
+            forecast.setText(service.extras.weatherStatus());
+            boolean blocked=demo || selectedPlace;
+            String hint=blocked?"Đóng tuyến hoặc demo để mở trên HUD":null;
+            weatherLink.setText(blocked?hint:service.bluetooth.extraStatus(2));
+            nowPlaying.setText(music.status());
+            playerHint.setText(!allowed?"MotoHUD cần quyền để kết nối trình phát. Âm thanh vẫn phát trên điện thoại hoặc tai nghe.":
+                blocked?hint:service.bluetooth.extraStatus(3));
+            for(Button key:playerKeys)key.setEnabled(allowed && music.available());
+            playerKeys[1].setText(music.isPlaying()?"Dừng":"Phát");
+            musicHud.setEnabled(allowed && !blocked && service.bluetooth.canChooseView());
+            weatherHud.setEnabled(!blocked && service.bluetooth.canChooseView());
             devices.removeAllViews();
             JSONArray found = screen.optJSONArray("devices");
             for (int i = 0; !known && found != null && i < found.length(); i++) {
@@ -777,9 +867,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     }
                 });
         } else if (service.sendsMap()) {
-            map(service.bluetooth.mapStatus(), GOOD, service.hasOfflineLineCoverage()
-                ? "Đường xanh chỉ xuất hiện khi khớp dữ liệu đường Hà Nội."
-                : "Nền bản đồ và đường xanh là hai dữ liệu khác nhau; chưa có hình học tuyến ở vị trí này.", null, null);
+            map(service.bluetooth.mapStatus(), GOOD, "Chọn điểm đến và bấm Đi đến đây để tải tuyến trực tuyến.",null,null);
         } else if (ready) {
             map(service.bluetooth.mapStatus(), WAIT, "Kiểm tra GPS, mạng và chế độ BLE cơ bản.", null, null);
         } else {
@@ -913,7 +1001,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 return;
             }
         } catch (android.content.ActivityNotFoundException | SecurityException none) { /* The list below has it too. */ }
-        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        try {startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}
+        catch(android.content.ActivityNotFoundException|SecurityException unavailable){
+            android.widget.Toast.makeText(this,"Tìm mục Truy cập thông báo trong Cài đặt Android",android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     private void install() {

@@ -27,6 +27,14 @@ class PortTests(unittest.TestCase):
         self.assertEqual(parts['app0'][1],parts['app1'][1])
         self.assertLessEqual(prev,16*1024*1024)
 
+    def test_online_maps_only(self):
+        manifest=json.loads((ROOT/"scripts/upstream-assets.json").read_text())
+        self.assertFalse(any(item["path"].endswith(".wdh") for item in manifest["files"]))
+        self.assertNotIn('source_root/assets',(ROOT/"android/build-apk.sh").read_text())
+        service=(ROOT/"android/app/src/main/java/vn/waydial/app/NavigationService.java").read_text()
+        self.assertNotIn("OfflineRoad",service)
+        self.assertIn("DriveApi.route",service)
+
     def test_asset_manifest(self):
         m=json.loads((ROOT/"scripts/upstream-assets.json").read_text())
         self.assertEqual(len(m["commit"]),40)

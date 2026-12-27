@@ -29,12 +29,11 @@ source_root="$android_root/app/src/main"
 mkdir -p "$versions"
 staging=$(mktemp -d "$versions/package.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
-mkdir -p "$staging/classes" "$staging/dex" "$staging/assets"
+mkdir -p "$staging/classes" "$staging/dex"
 
-cp -R "$source_root/assets/." "$staging/assets/"
 "$tools_dir/aapt2" compile --dir "$source_root/res" -o "$staging/resources.zip"
 "$tools_dir/aapt2" link -I "$platform_jar" --manifest "$source_root/AndroidManifest.xml" \
-    -0 wdh -A "$staging/assets" -o "$staging/unsigned.apk" "$staging/resources.zip"
+    -o "$staging/unsigned.apk" "$staging/resources.zip"
 
 for file in "$source_root/aidl/com/wazemod/api/"*.aidl; do
     "$tools_dir/aidl" "-p$platform_dir/framework.aidl" "-I$source_root/aidl" "-o$staging/generated" "$file"

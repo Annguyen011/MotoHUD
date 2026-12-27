@@ -12,11 +12,6 @@
       "sha": "b88ffc75ae0c598bab1fc91162cdc6f54c5a2fec"
     },
     {
-      "path": "android/app/src/main/assets/hanoi.wdh",
-      "size": 38878332,
-      "sha": "fed6af90671c0b86c3b638f9d1c94e20147f15c3"
-    },
-    {
       "path": "android/app/src/main/res/drawable-nodpi/face_0.png",
       "size": 7774,
       "sha": "ec4dcd17766a1bdba5e3418b20e6023f3c59d5df"

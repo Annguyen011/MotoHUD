@@ -48,6 +48,7 @@ pub struct Link {
     /// When the brightness panel was last touched, while it is open.
     lit_at: Option<u64>,
     quick_at: Option<u64>,
+    phone_battery: Option<u8>,
     touch_view: Option<View>,
     idle_touch: bool,
     demo_touch: bool,
@@ -202,6 +203,7 @@ impl Link {
         self.demo_touch=demo;
         let song = self.song.as_ref().filter(|_| view == View::Music);
         let faces = Faces {
+            phone_battery:self.phone_battery,
             dial: self.dial,
             now: self.clock.filter(|_| view == View::Clock)
                 .map(|(seconds, at)| seconds.wrapping_add((now.saturating_sub(at) / 1000) as u32)),
@@ -462,6 +464,12 @@ impl Swiper {
         if free && waydial_firmware::touch::center_tap(x,y,state.quick_at,now) {
             let Some(visible)=state.touch_view else {return;};
             match visible {
+                View::Weather => {
+                    if state.peer.is_some() && self.queue.try_send(HudInput::Button(0x44)).is_ok(){
+                        state.quick_at=Some(now);
+                    }
+                    return;
+                }
                 View::Clock => {
                     let dial=match state.dial {
                         Dial::Digital=>Dial::Analog,
@@ -574,6 +582,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.destination = None;
         state.hud = None;
         state.song = None;
+        state.phone_battery=None;
+        state.weather=None;
         state.incoming_picture = Parts::default();
         state.incoming_map = Assembler::default();
         state.passkey = None;
@@ -767,6 +777,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         match Message::decode(args.recv_data()) {
             Some(Message::Time(seconds)) => state.clock = Some((seconds, now)),
             Some(Message::Destination(pin)) => state.destination=pin.map(|p|(Arc::new(p),now)),
+            Some(Message::Battery(level)) => state.phone_battery=Some(level),
+            Some(Message::ClearWeather) => state.weather=None,
             Some(Message::Weather(weather)) => state.weather = Some((Arc::new(weather), now)),
             Some(Message::Song(song)) => state.song = song.map(|song| (Arc::new(song), now)),
             Some(Message::Dial(dial)) => {

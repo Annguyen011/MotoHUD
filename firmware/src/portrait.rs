@@ -111,13 +111,43 @@ impl Portrait {
         if state.view == View::Clock {
             self.centered(Face::Small,concat!("HUD ",env!("CARGO_PKG_VERSION")),86,23,160,ACTIVE);
             self.centered(Face::Small,"Chạm để đổi mặt",86,48,166,MUTED);
-            self.centered(Face::Small,if state.connected {"Đã kết nối"} else {"Chờ kết nối"},86,276,164,MUTED);
+            let link=state.faces.phone_battery.map(|b|format!("Pin ĐT {b}% · BLE"))
+                .unwrap_or_else(||if state.connected {"Đã kết nối".to_owned()}else{"Chờ kết nối".to_owned()});
+            self.centered(Face::Small,&link,86,270,164,MUTED);
             if state.faces.now.is_none() {
                 self.centered(Face::Small,"Mở app để đồng bộ giờ",86,298,166,AMBER);
+            } else if let Some(w)=&state.faces.weather {
+                self.centered(Face::Small,&format!("{}°C · Mưa {}%",w.temperature,w.rain),86,297,166,ACTIVE);
             }
             return;
         }
         let nav=state.navigation.unwrap_or_default();
+        if !nav.has(GUIDANCE) && state.view==View::Weather {
+            self.centered(Face::Medium,"Thời tiết",86,22,164,ACTIVE);
+            if let Some(w)=&state.faces.weather {
+                self.centered(Face::Small,&w.place,86,50,164,WHITE);
+                self.centered(Face::Medium,&format!("Mưa {}%",w.rain),86,269,164,CYAN);
+            }else{
+                self.centered(Face::Small,"GPS hoặc chọn nơi",86,270,164,AMBER);
+            }
+            self.centered(Face::Small,if state.connected {"Chạm để cập nhật"}else{"Kết nối MotoHUD"},86,298,166,MUTED);
+            return;
+        }
+        if !nav.has(GUIDANCE) && state.view==View::Music {
+            if let Some(song)=&state.faces.song {
+                self.centered(Face::Medium,&song.title,86,23,164,WHITE);
+                self.centered(Face::Small,&song.artist,86,51,164,ACTIVE);
+                let t=state.faces.position;
+                let status=if song.playing {"Đang phát"}else{"Tạm dừng"};
+                self.centered(Face::Small,&format!("{status} · {}:{:02}",t/60,t%60),86,270,164,WHITE);
+                self.centered(Face::Small,"Chạm nút để điều khiển",86,298,166,MUTED);
+            }else{
+                self.centered(Face::Medium,"Nhạc",86,34,164,ACTIVE);
+                self.centered(Face::Small,"Cấp quyền trong app",86,273,164,AMBER);
+                self.centered(Face::Small,"rồi phát một bài",86,297,164,WHITE);
+            }
+            return;
+        }
         if nav.has(GUIDANCE){
             if nav.has(DEMO) {
                 self.label(&format!("DEMO {}",nav.maneuver.label()),20,&FONT_8X13_BOLD,ACTIVE);
@@ -168,7 +198,11 @@ impl Portrait {
     fn status(&mut self, state: &DisplayState, nav: Navigation) {
         self.band(0, 19, BLACK);
         let line=if nav.has(DEMO) {"DEMO · KHÔNG GPS"} else if state.connected {"MOTOHUD · BLE"} else {"CHƯA KẾT NỐI"};
-        self.centered(Face::Small,line,86,9,164,if nav.has(DEMO){AMBER}else{MUTED});
+        if let Some(b)=state.faces.phone_battery.filter(|_|!nav.has(DEMO)){
+            self.centered(Face::Small,&format!("BLE · Pin ĐT {b}%"),86,9,164,if b<=15{AMBER}else{ACTIVE});
+        }else{
+            self.centered(Face::Small,line,86,9,164,if nav.has(DEMO){AMBER}else{MUTED});
+        }
     }
 
     fn street<'a>(&self, state: &'a DisplayState, nav: Navigation) -> &'a str {

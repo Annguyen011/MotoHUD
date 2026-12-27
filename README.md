@@ -73,19 +73,8 @@ cũ có thể bị thay. microSD không bị ghi/format.
    ```
 
    Không tự gỡ app khác hoặc bỏ qua kiểm tra chữ ký nếu Android từ chối.
-5. Bản đồ OpenFreeMap tải theo GPS. Chế độ Waze cũ tự dò đường của upstream chỉ có dữ liệu
-   Hà Nội: với Hội An/Đà Nẵng hiện tại có bản đồ nhưng **không có đường xanh
-   dò tuyến đáng tin cậy** từ dữ liệu Hà Nội. Không giả tuyến hoặc giới hạn.
-
-Tùy chọn tải dữ liệu offline Hà Nội đúng commit và ghi công ODbL trước khi build APK:
-```bash
-python3 scripts/prepare_local.py --android --hanoi
-```
-
-App gốc là app đồng hành/cấu hình, không phải app tìm kiếm/tính đường như
-MotoHUD Kotlin. Chụp màn hình ESP32 từ điện thoại chưa được chuyển sang
-giao thức mới; cũng chưa hỗ trợ bản đồ SD của firmware cũ. Đây là khác biệt có
-chủ đích của lần port. Không sử dụng khi đang lái xe cho tới khi kiểm định.
+5. MotoHUD 0.11 dùng OpenFreeMap trực tuyến. Bấm **Rộng** để tăng diện tích hiển thị. Chạm tên địa điểm, giữ để ghim hoặc tìm **VKU** rồi chọn khu. Bấm **Đi đến đây** để tải tuyến ô tô OSRM. Waze vẫn chuyển hướng khi có dữ liệu tương thích, không tự dựng tuyến từ gói đường Hà Nội.
+6. Dừng demo và đóng tuyến trước khi chọn **Cài đặt → Thời tiết → Chọn nơi → Lên HUD** hoặc **Nhạc trên điện thoại → Hiện nhạc trên HUD**. Cho phép truy cập thông báo nếu muốn điều khiển phiên phát nhạc. Kiểm tra trên xe đang đỗ.
 
 ## Mã nguồn và ghi công
 

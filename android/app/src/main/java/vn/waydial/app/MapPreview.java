@@ -7,15 +7,16 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import java.io.IOException;
 
-/** Original, lightweight native map preview from the same patch sent to the HUD. */
+/** Independent phone map with a separate synthetic demo surface. */
 final class MapPreview extends View {
-    private static final int[] PALETTE = {
+    static final int[] PALETTE = {
         0xffedf2ef,0xffcce7d5,0xffaddbe4,0xffd8ddd8,0xfffcfcfa,0xffffffff,
         0xfff8fbfa,0xfff7dc9f,0xffbbc6c2,0xffbec9c4,0xffe4eae6,0xffe4eae6,
         0xffedf2ef,0xffedf2ef,0xffedf2ef,0xffedf2ef
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final ScaleGestureDetector scaleDetector;
+    private final PhoneMap phone;
     private MapPatch patch,requested;
     private Bitmap bitmap;
     private final java.util.concurrent.ExecutorService decoder=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -23,7 +24,7 @@ final class MapPreview extends View {
     private volatile int generation;
     void release(){
         generation++;
-        decoder.shutdownNow();
+        phone.close();decoder.shutdownNow();
         bitmap=null;
     }
     private NavEngine.Frame frame;
@@ -37,15 +38,20 @@ final class MapPreview extends View {
     private float originX,originY,drawScale;
     private float zoom=1, shiftX, shiftY, downX, downY;
     MapPreview(Context c) {
-        super(c);
+        super(c);phone=new PhoneMap(this);
         setContentDescription("Bản đồ MotoHUD, chụm hai ngón để thu phóng");
         gestures=new android.view.GestureDetector(c,new android.view.GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public boolean onSingleTapUp(MotionEvent e){
+                if(demo || onPin==null)return false;
+                DriveApi.Destination target=phone.hit(e.getX(),e.getY());
+                if(target!=null)onPin.accept(target);
+                return target!=null;
+            }
             @Override public void onLongPress(MotionEvent e){
-                if(demo || patch==null || bitmap==null || drawScale<=0 || onPin==null || scaleDetector.isInProgress())return;
-                double x=(e.getX()-originX)/drawScale, y=(e.getY()-originY)/drawScale;
-                if(x<0 || x>=MapPatch.SIZE || y<0 || y>=MapPatch.SIZE)return;
-                NavEngine.Point p=patch.pointAt(x,y);
+                if(demo || onPin==null || scaleDetector.isInProgress())return;
+                NavEngine.Point p=phone.point(e.getX(),e.getY());
+                if(p==null)return;
                 onPin.accept(new DriveApi.Destination(p.lat,p.lon,
                     String.format(java.util.Locale.US,"Ghim · %.5f, %.5f",p.lat,p.lon)));
             }
@@ -56,7 +62,8 @@ final class MapPreview extends View {
             }
         });
     }
-    void show(MapPatch next, NavEngine.Frame place, short[] path, boolean demo) {
+    void show(MapPatch input, NavEngine.Frame place, short[] path, boolean demo) {
+        final MapPatch next=demo?input:null;
         this.demo=demo; this.frame=place; this.route=path;
         if (next!=requested) {
             requested=next;
@@ -83,13 +90,16 @@ final class MapPreview extends View {
         invalidate();
     }
     void recenter(){ zoom=1; shiftX=shiftY=0; invalidate(); }
-    void zoomBy(float f){ zoom=Math.max(.8f,Math.min(3.5f,zoom*f)); invalidate(); }
+    void zoomBy(float f){ float old=zoom;zoom=Math.max(demo?.8f:.4f,Math.min(demo?3.5f:6f,zoom*f));shiftX*=zoom/old;shiftY*=zoom/old; invalidate(); }
     private float dp(float n){ return n*getResources().getDisplayMetrics().density; }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.drawColor(PALETTE[0]);
         float w=getWidth(), h=getHeight();
-        boolean ground=bitmap!=null && patch!=null;
+        NavEngine.Point center=inspecting?destination:frame==null?null:frame.origin;
+        boolean live=!demo && center!=null && Math.abs(center.lat)<85;
+        if(!live)phone.clear();
+        boolean ground=live || (demo && bitmap!=null && patch!=null);
         if (!ground) {
             paint.setColor(0xffd9e5df); paint.setStrokeWidth(dp(1));
             for(float i=0;i<w;i+=dp(28)) canvas.drawLine(i,0,i,h,paint);
@@ -101,14 +111,16 @@ final class MapPreview extends View {
             } else canvas.drawText("Đang chờ bản đồ GPS",w/2,frame==null?h/2:dp(24),paint);
             if(frame==null)return;
         }
-        float scale=Math.max(w,h)/MapPatch.SIZE*zoom;
-        float[] p=frame==null || !ground?new float[]{224,224}:patch.pixel(frame.origin);
+        float scale=live?Math.max(Math.min(w,h)*zoom/800f,(float)(Math.max(w,h)/MapPatch.pixelsPerTile(center.lat)*.56)):
+            Math.max(w,h)/MapPatch.SIZE*zoom;
+        float[] p=live || frame==null || !ground?new float[]{224,224}:patch.pixel(frame.origin);
         float left=w/2-p[0]*scale+shiftX, top=h*.62f-p[1]*scale+shiftY;
         if (demo || inspecting) {left=w/2-224*scale+shiftX;top=h/2-224*scale+shiftY;}
+        if(live)phone.draw(canvas,center,left+224*scale,top+224*scale,scale);
         canvas.save();
         originX=left; originY=top; drawScale=scale;
         canvas.translate(left,top); canvas.scale(scale,scale);
-        if(ground)canvas.drawBitmap(bitmap,0,0,paint);
+        if(demo && ground)canvas.drawBitmap(bitmap,0,0,paint);
         if (frame!=null && route!=null && route.length>=4) {
             Path line=new Path();
             double cs=Math.cos(frame.heading), sn=Math.sin(frame.heading);
@@ -122,9 +134,9 @@ final class MapPreview extends View {
             paint.setColor(routeColor);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
             paint.setStyle(Paint.Style.FILL);
         }
-        if(ground && destination!=null && !demo) {
-            float[] at=patch.pixel(destination);
-            pin(canvas,at[0],at[1],scale);
+        if(live && destination!=null) {
+            float[] at=phone.project(destination);
+            pin(canvas,(at[0]-left)/scale,(at[1]-top)/scale,scale);
         }
         if (frame!=null) {
             canvas.save();canvas.translate(p[0],p[1]);canvas.rotate((float)Math.toDegrees(frame.heading));
@@ -148,8 +160,11 @@ final class MapPreview extends View {
         scaleDetector.onTouchEvent(e);
         gestures.onTouchEvent(e);
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();return true;}
+        if(e.getActionMasked()==MotionEvent.ACTION_POINTER_UP){
+            int i=e.getActionIndex()==0?1:0;downX=e.getX(i);downY=e.getY(i);
+        }
         if(e.getActionMasked()==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && !scaleDetector.isInProgress()){
-            float cap=Math.max(getWidth(),getHeight());
+            float cap=demo?Math.max(getWidth(),getHeight()):20000*drawScale;
             shiftX=Math.max(-cap,Math.min(cap,shiftX+e.getX()-downX));
             shiftY=Math.max(-cap,Math.min(cap,shiftY+e.getY()-downY));
             downX=e.getX();downY=e.getY();invalidate();

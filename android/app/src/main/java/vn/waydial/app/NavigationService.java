@@ -33,7 +33,7 @@ public final class NavigationService extends Service implements LocationListener
     private static final String RUN = "vn.waydial.app.RUN", STOP = "vn.waydial.app.STOP";
     private static final int NOTICE = 301;
     private static final String CHANNEL = "waydial_navigation";
-    private static final long TICK_MS = 850, HOLD_MS = 30000, PARKED_MS = 300000, LINE_MS = 5000;
+    private static final long TICK_MS = 850, HOLD_MS = 30000, PARKED_MS = 300000;
     /** Less accurate than this, a position says too little to draw a map around. */
     private static final double MAP_ACCURACY = 100;
     /** Below this speed the GPS bearing is noise, so the map keeps its last heading. */
@@ -50,28 +50,30 @@ public final class NavigationService extends Service implements LocationListener
     private final Runnable tick = this::heartbeat;
     final WazeLink waze = new WazeLink(this);
     WayDialBle bluetooth;
-    private Extras extras;
+    Extras extras;
+    void refreshWeather(){extras.refresh(lastPlace());}
+    void weatherFor(DriveApi.Destination target){extras.select(target,lastPlace());}
+    void showUtility(int view){
+        if(demo!=null || destination!=null)return;
+        if(view==5)extras.music.sync();
+        if(view==4)refreshWeather();
+        bluetooth.chooseView(view);
+        changed();
+    }
     private final WatchFeed watch = new WatchFeed();
     /** Newest report from WayDialBle: state, message, canUpdate, devices. */
     JSONObject screen = new JSONObject();
     private Listener listener;
     private MapSource map;
-    private OfflineRoad offlineRoad;
-    private RoadPath roadPath;
     private LocationManager locator;
     private PowerManager.WakeLock wakeLock;
-    private boolean running, locating, listening, headingKnown;
+    private boolean running, locating, listening;
     private NavEngine.Fix fix;
-    private OfflineRoad.Ahead ahead;
     /** Where the map stands, held through short GPS dropouts. */
     private NavEngine.Frame frame;
     private long frameAt;
     private double frameAccuracy;
     private boolean parked;
-    /** The road line shown last, kept while GPS drops out. */
-    private RoadPath.Path line;
-    private int lineTurn, lineMeters;
-    private long lineAt;
     private volatile String diagnostic = "waiting";
     private boolean previewActive;
     private DemoRide demo;
@@ -108,7 +110,7 @@ public final class NavigationService extends Service implements LocationListener
         }, "destination14");
         bluetooth.discardMap();
         bluetooth.destination(target.label,1,null);
-        destinationSource.centerOn(target);
+        if(bluetooth.showsMap())destinationSource.centerOn(target);
         changed();
     }
 
@@ -122,7 +124,7 @@ public final class NavigationService extends Service implements LocationListener
         destinationSource=null; destinationMap=null;
         arrivedSince=-1; waitingForFix=false; inspecting=false; navigating=false; routing=false; drive=null; destination=null;
         routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
-        previewShape=null; previewGuidance=false; line=null;
+        previewShape=null; previewGuidance=false;
         if(bluetooth!=null){bluetooth.destination(null,0,null);bluetooth.clearScreen();}
         follow(); changed();
     }
@@ -168,7 +170,7 @@ public final class NavigationService extends Service implements LocationListener
         });
     }
 
-    private void driveTick(long now,NavEngine.Frame place,int speed,int limit,int alerts,OfflineRoad.Ahead sign) {
+    private void driveTick(long now,NavEngine.Frame place,int speed) {
         previewGuidance=false; previewShape=null; previewSpeed=speed;
         if(drive!=null) {
             if(!hasFix() || fix.accuracy>35) {
@@ -193,7 +195,7 @@ public final class NavigationService extends Service implements LocationListener
         previewFrame=place;
         previewArea="Ô tô · OSRM";
         if(!hasFix()){previewFrame=null;place=null;}
-        if(place!=null && (previewActive || bluetooth.showsMap())) map.update(place);
+        if(place!=null && bluetooth.showsMap()) map.update(place);
         if(previewGuidance)bluetooth.destination(null,0,null);
         else if(destination!=null)bluetooth.destination(destination.label,
             routing?3:drive==null?4:!hasFix() || fix.accuracy>35?2:5,null);
@@ -202,7 +204,7 @@ public final class NavigationService extends Service implements LocationListener
                 || now-publishedAt>=1500 || !bluetooth.confirmed()) {
             boolean repeat=previewGuidance && fix!=null && fix.time==publishedFix;
             bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
-                repeat?-1:speed,limit,alerts,previewShape,hasFix()?place:null,sign==null?0:sign.signType(),sign==null?0:sign.meters);
+                repeat?-1:speed,0,0,previewShape,hasFix()?place:null,0,0);
             publishedFix=previewGuidance && fix!=null?fix.time:-1;
             publishedAt=now;sentTurn=previewTurn;
         }
@@ -275,18 +277,12 @@ public final class NavigationService extends Service implements LocationListener
             follow();
             changed();
         });
-        extras = new Extras(this, bluetooth);
+        extras = new Extras(this, bluetooth, this::changed);
         map = new MapSource(this, patch -> {
             liveMap = patch;
             if (demo == null && !inspecting) bluetooth.sendMap(patch);
             changed();
         });
-        try (android.content.res.AssetFileDescriptor file = getAssets().openFd("hanoi.wdh");
-             java.io.FileInputStream input = file.createInputStream()) {
-            offlineRoad = new OfflineRoad(input.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
-                file.getStartOffset(), file.getLength()));
-            roadPath = new RoadPath(offlineRoad);
-        } catch (java.io.IOException invalid) { Log.w("WayDial", "Offline road data unavailable", invalid); }
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL, "Bản đồ cho đồng hồ", NotificationManager.IMPORTANCE_LOW));
     }
@@ -361,10 +357,6 @@ public final class NavigationService extends Service implements LocationListener
     boolean running() { return running; }
     boolean hasFix() { return fix != null && fix.usable(SystemClock.elapsedRealtime()); }
     boolean sendsMap() { return listening && held(SystemClock.elapsedRealtime()) && bluetooth.showsMap(); }
-    boolean hasOfflineLineCoverage() {
-        return roadPath != null && fix != null && fix.lat >= 20 && fix.lat < 22
-            && fix.lon >= 105 && fix.lon < 107;
-    }
     boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
     /** Matches GPS, the Waze link and the wake lock to whether the screen is connected. */
@@ -387,7 +379,10 @@ public final class NavigationService extends Service implements LocationListener
         if (running && bluetooth != null && bluetooth.busy()) wakeLock.acquire();
         else if (wakeLock.isHeld()) wakeLock.release();
         if (!wanted) waze.sync(false);
-        if ((!connected || demo != null) && extras != null) extras.stop();
+        if ((!connected || demo != null) && extras != null) {
+            extras.stop();
+            if(!previewActive || !running || demo!=null)extras.music.stop();
+        }
         main.removeCallbacks(tick);
         if (demo != null || wanted || connected) main.post(tick);
     }
@@ -398,7 +393,8 @@ public final class NavigationService extends Service implements LocationListener
         try {
             for (String provider : locator.getProviders(true)) {
                 Location next = locator.getLastKnownLocation(provider);
-                if (next != null && (best == null || next.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = next;
+                if(next!=null && SystemClock.elapsedRealtimeNanos()-next.getElapsedRealtimeNanos()<3600000000000L
+                    && (best==null || next.getElapsedRealtimeNanos()>best.getElapsedRealtimeNanos()))best=next;
             }
         } catch (SecurityException denied) { return null; }
         return best;
@@ -406,8 +402,6 @@ public final class NavigationService extends Service implements LocationListener
 
     private void lostFix() {
         fix = null;
-        ahead = null;
-        if (offlineRoad != null) offlineRoad.reset();
     }
 
     @Override public void onLocationChanged(Location location) {
@@ -423,8 +417,6 @@ public final class NavigationService extends Service implements LocationListener
         if (!LocationManager.GPS_PROVIDER.equals(location.getProvider()) && fix != null && fix.usable(now)) return;
         fix = next;
         if(navigating || waitingForFix){main.removeCallbacks(tick);main.post(tick);}
-        ahead = offlineRoad == null ? null : offlineRoad.update(
-            fix.lat, fix.lon, fix.bearing, fix.accuracy, fix.kmh(now), fix.time);
     }
 
     @Override public void onProviderDisabled(String provider) {}
@@ -456,55 +448,24 @@ public final class NavigationService extends Service implements LocationListener
         }
         if (running && !navigating && Build.VERSION.SDK_INT>=29 && (bluetooth.isReady() || previewActive)) waze.sync(true);
         if (bluetooth.isReady()) extras.tick(lastPlace());
+        else if(previewActive)extras.music.tick();
         double speed = fix == null ? Double.NaN : fix.kmh(now);
         boolean validSpeed = Double.isFinite(speed);
-        // The screen prefers Waze Mod's own limit and alerts; these fill in where it has none.
-        int limit = offlineRoad == null || fix == null ? 0 : offlineRoad.speedLimit(fix.time, now);
-        OfflineRoad.Ahead sign = ahead != null && now - ahead.time <= 3000
-            && (ahead.crossing() || ahead.warnOnDial()) ? ahead : null;
-        int alerts = sign == null ? 0 : sign.camera() ? NavPacket.ALERT_CAMERA : NavPacket.ALERT_HAZARD;
-
         NavEngine.Frame place = place(now);
         if(inspecting && destination!=null){
             bluetooth.destination(destination.label,waitingForFix?2:1,destinationMap);
             bluetooth.clearScreen();
-            if(destinationMap==null && destinationSource!=null)destinationSource.centerOn(destination);
+            if(bluetooth.showsMap() && destinationMap==null && destinationSource!=null)destinationSource.centerOn(destination);
             changed();main.postDelayed(tick,TICK_MS);return;
         }
         if(navigating) {
-            driveTick(now,place,validSpeed?(int)Math.round(speed*10):-1,limit,alerts,sign);
+            driveTick(now,place,validSpeed?(int)Math.round(speed*10):-1);
             return;
         }
         int wazeTurn = waze.turn(now), meters = 0;
         short[] shape = null;
-        String path = "none";
-        if (wazeTurn == 0) {
-            if (roadPath != null) roadPath.reset();
-        } else {
-            meters = waze.turnMeters(now, validSpeed ? speed / 3.6 : 0);
-            // Without a new position only a parked rider is still where the last one was.
-            boolean known = place != null && (parked || now - frameAt < TICK_MS * 2);
-            RoadPath.Path found = roadPath == null || !known ? null : roadPath.find(place.origin.lat, place.origin.lon,
-                headingKnown ? place.heading : Double.NaN, wazeTurn, meters, frameAccuracy);
-            path = found != null ? "drawn" : known ? "unmatched" : "noPosition";
-            if (found != null) {
-                line = found;
-                lineTurn = wazeTurn;
-                lineMeters = meters;
-                lineAt = now;
-            } else if (place != null && line != null && lineTurn == wazeTurn
-                    && (now - lineAt <= LINE_MS || Math.abs(meters - lineMeters) <= 25)) {
-                found = line;
-                path = "held";
-            }
-            if (found != null) {
-                NavEngine.Route road = new NavEngine.Route(found.points);
-                place = road.frame(found.along);
-                shape = road.shape(found.along, place);
-                frame = place;
-            }
-        }
-        if (place != null && (previewActive || bluetooth.showsMap())) map.update(place);
+        if(wazeTurn!=0)meters=waze.turnMeters(now,validSpeed?speed/3.6:0);
+        if (place != null && bluetooth.showsMap()) map.update(place);
         previewFrame = place;
         previewShape = shape;
         previewTurn = dialTurn(wazeTurn, meters);
@@ -513,11 +474,11 @@ public final class NavigationService extends Service implements LocationListener
         previewGuidance = wazeTurn != 0;
         previewArea = place == null ? "" : Places.near(place.origin.lat, place.origin.lon);
         bluetooth.publish(wazeTurn != 0, dialTurn(wazeTurn, meters), meters,
-            validSpeed ? (int) Math.round(speed * 10) : -1, limit, alerts,
-            shape, place, sign == null ? 0 : sign.signType(), sign == null ? 0 : sign.meters);
+            validSpeed ? (int) Math.round(speed * 10) : -1, 0, 0,
+            shape, place, 0, 0);
         diagnostic = "gps=" + listening + " fresh=" + hasFix() + " speed=" + (validSpeed ? Math.round(speed) : -1)
-            + " osmLimit=" + limit + " osmSign=" + (sign != null) + " wake=" + wakeLock.isHeld()
-            + " waze=" + waze.fresh(now) + " wazePath=" + path
+            + " wake=" + wakeLock.isHeld()
+            + " waze=" + waze.fresh(now)
             + " place=" + (frame == null ? "none" : Math.round(frameAccuracy) + "m/" + (now - frameAt) / 1000 + "s" + (parked ? "/parked" : ""));
         changed();
         main.postDelayed(tick, TICK_MS);
@@ -530,7 +491,6 @@ public final class NavigationService extends Service implements LocationListener
             // Parked, a worse position that agrees with a better one is only noise.
             boolean noise = !moving && held(now) && parked && fix.accuracy > frameAccuracy + 5
                 && NavEngine.distance(frame.origin, fix) <= fix.accuracy;
-            headingKnown |= moving;
             if (!noise) {
                 frame = new NavEngine.Frame(fix, moving ? Math.toRadians(fix.bearing) : frame == null ? 0 : frame.heading);
                 frameAccuracy = fix.accuracy;
@@ -551,7 +511,7 @@ public final class NavigationService extends Service implements LocationListener
             case 8: return 5;
             case 9: return 6;
             case 10: case 11: case 12: case 19: case 20: return 3;
-            case RoadPath.ARRIVE: return meters <= 25 ? 4 : 0;
+            case 17: return meters <= 25 ? 4 : 0;
             default: return 0;
         }
     }
@@ -570,6 +530,7 @@ public final class NavigationService extends Service implements LocationListener
         main.removeCallbacksAndMessages(null);
         generation++; router.shutdownNow();
         if(destinationSource!=null) destinationSource.close();
+        extras.destroy();
         map.close();
         bluetooth.close();
         super.onDestroy();

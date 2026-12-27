@@ -85,14 +85,14 @@ final class MapSource {
 
     void close() { worker.shutdownNow(); }
 
-    private MapTile tile(int x, int y) throws IOException, JSONException {
+    MapTile tile(int x, int y) throws IOException, JSONException {
         String name = x + "_" + y + ".pbf";
         MapTile tile = tiles.get(name);
         if (tile != null) return tile;
         File file = new File(folder, name);
         if (file.isFile()) {
             try {
-                tile = new MapTile(Files.readAllBytes(file.toPath()));
+                tile = new MapTile(Files.readAllBytes(file.toPath()),"phone14".equals(folder.getName()));
                 file.setLastModified(System.currentTimeMillis());
             } catch (IOException broken) { file.delete(); }
         }
@@ -100,7 +100,7 @@ final class MapSource {
             if (address == null) address = new JSONObject(new String(download(TILE_INDEX), "UTF-8")).getJSONArray("tiles").getString(0);
             byte[] data = download(address.replace("{z}", String.valueOf(MapPatch.ZOOM))
                 .replace("{x}", String.valueOf(x)).replace("{y}", String.valueOf(y)));
-            tile = new MapTile(data);
+            tile = new MapTile(data,"phone14".equals(folder.getName()));
             store(file, data);
         }
         tiles.put(name, tile);

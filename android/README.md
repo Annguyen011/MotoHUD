@@ -16,12 +16,10 @@ Sau đó không cần thao tác gì thêm. Khởi động lại điện thoại 
 
 ## Phần chạy ngầm
 
-Waze Mod chỉ gửi chữ và số, không gửi bản đồ hay tuyến. [NavigationService](app/src/main/java/vn/waydial/app/NavigationService.java) bổ sung hai thứ đó:
+Tìm điểm đến bằng Photon. Có thể chọn ưu tiên gần tôi để gửi tọa độ làm tròn hai chữ số thập phân. VKU có hai ghim tham chiếu tại Đà Nẵng.
 
-- **Bản đồ quanh xe.** App tải ô vector mức 14 từ [OpenFreeMap](https://openfreemap.org) (khoảng 260 KB cho mỗi ô rộng chừng 2,3 km), vẽ thành mảnh tối rồi gửi qua Bluetooth. Máy chủ OpenFreeMap vì vậy biết ô bản đồ bạn đang đi qua. App giữ tối đa 48 ô đã tải. Nguồn: OpenFreeMap © OpenMapTiles, dữ liệu © OpenStreetMap.
-- **Đường xanh.** [RoadPath](app/src/main/java/vn/waydial/app/RoadPath.java) dò theo mạng đường Hà Nội ngoại tuyến để vẽ lại tối đa 320 m tới chỗ rẽ kế tiếp của Waze Mod. Nếu không có nhánh khớp, hoặc xe đứng yên mà nhiều hướng đều khớp, app không vẽ đường. Vòng xuyến và quay đầu chỉ vẽ tới chỗ rẽ. Ngoài Hà Nội có bản đồ nhưng không có đường xanh.
-
-GPS chỉ bật khi đồng hồ đang kết nối. Khi mất GPS, bản đồ và đường xanh được giữ 30 giây nếu xe đang chạy, 5 phút nếu xe đứng yên. App cũng gửi giới hạn tốc độ và biển báo từ dữ liệu Hà Nội có sẵn trong app để dùng khi Waze Mod không có. Dừng bằng nút **Dừng** trong thông báo; mở lại app thì phần này chạy lại.
+- Bản đồ điện thoại và HUD tải ô từ OpenFreeMap © OpenMapTiles © OpenStreetMap. Nhà cung cấp biết khu vực được tải. Mỗi nguồn giữ tối đa 48 ô tạm.
+- Bấm **Đi đến đây** để gửi GPS và đích cho OSRM và nhận tuyến ô tô. Waze Mod khi tương thích có thể cung cấp hướng rẽ riêng. Không còn suy đoán tuyến, biển báo hay tốc độ từ gói đường Hà Nội.
 
 Nếu Android tự khởi động lại dịch vụ, hệ thống không cho dùng GPS từ nền. Thông báo khi đó ghi "Bản đồ đồng hồ đang tạm dừng"; chạm vào để mở app.
 

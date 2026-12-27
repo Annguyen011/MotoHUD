@@ -49,7 +49,7 @@ final class MapPatch {
         return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * (1 << ZOOM);
     }
 
-    private static double pixelsPerTile(double lat) {
+    static double pixelsPerTile(double lat) {
         return EQUATOR_METERS / (1 << ZOOM) * Math.cos(Math.toRadians(lat)) / METERS_PER_PIXEL;
     }
 

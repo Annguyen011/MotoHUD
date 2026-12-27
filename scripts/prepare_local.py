@@ -54,15 +54,12 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--firmware",action="store_true")
     p.add_argument("--android",action="store_true")
-    p.add_argument("--hanoi",action="store_true",help="optional 38 MB ODbL Hanoi offline road data")
     a=p.parse_args()
     firmware=a.firmware or not (a.firmware or a.android)
     android=a.android or not (a.firmware or a.android)
     for entry in MANIFEST["files"]:
         path=entry["path"]
-        if path.endswith("/hanoi.wdh") and not a.hanoi: continue
         if (firmware and path.startswith("firmware/")) or (android and path.startswith("android/")):
             fetch(entry)
     if firmware: prepare_font()
-    if android: (ROOT/"android/app/src/main/assets").mkdir(parents=True,exist_ok=True)
 if __name__=="__main__": main()
