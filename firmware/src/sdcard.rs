@@ -24,8 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 use waydial_firmware::trip::{
-    compress_shot_bmp_to_zlib_rgb565, decode_wallpaper, encode_bmp_172x320, format_csv_line,
-    is_safe_shot_name, SdHudInfo, TripStats, TripTracker, PORTRAIT_PIXELS,
+    compress_pixels_to_zlib_rgb565, compress_shot_bmp_to_zlib_rgb565, decode_wallpaper,
+    encode_bmp_172x320, format_csv_line, is_safe_shot_name, SdHudInfo, TripStats, TripTracker,
+    PORTRAIT_PIXELS,
 };
 
 const ROOT: &str = "/sdcard/motohud";
@@ -109,7 +110,7 @@ pub fn start(pins: SdPins, ble: Swiper) -> anyhow::Result<SdHandle> {
     let worker_shared = Arc::clone(&shared);
     std::thread::Builder::new()
         .name("sd-worker".into())
-        .stack_size(16384)
+        .stack_size(24576)
         .spawn(move || worker_loop(pins, rx, worker_shared, ble))?;
     Ok(SdHandle { tx, shared })
 }
@@ -675,7 +676,7 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                                 save_stats(&mut dma, &tracker.stats);
                                 shot_flash_until = now_ms + 2400;
                                 saved = true;
-                                if let Some(z) = compress_shot_bmp_to_zlib_rgb565(&bmp) {
+                                if let Some(z) = compress_pixels_to_zlib_rgb565(&pixels) {
                                     last_shot_cache = Some((name, z));
                                 }
                             }

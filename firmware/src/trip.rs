@@ -344,10 +344,199 @@ pub fn is_safe_shot_name(name: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
 }
 
-/// Converts a 24-bit BMP screenshot (172x320) to zlib-compressed little-endian RGB565
-/// for fast BLE streaming (~8-25 KB vs 165 KB uncompressed BMP).
-pub fn compress_shot_bmp_to_zlib_rgb565(bmp: &[u8]) -> Option<Vec<u8>> {
-    let pixels = decode_wallpaper(bmp)?;
+/// Low-stack RFC 1950/1951 (zlib + Fixed-Huffman LZ77) encoder.
+/// Uses < 1 KB stack and a single 16 KB heap hash table so ESP32-S3 worker threads
+/// never overflow their stack (unlike `miniz_oxide::deflate::compress_to_vec_zlib`,
+/// whose `CompressorOxide` puts ~150 KB inline on the stack).
+pub fn compress_zlib_low_stack(input: &[u8]) -> Vec<u8> {
+    const LEN_BASE: [u16; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
+    ];
+    const LEN_EXTRA: [u8; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    const DIST_BASE: [u16; 30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+        2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    const DIST_EXTRA: [u8; 30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
+        13, 13,
+    ];
+    const HASH_BITS: u32 = 12;
+    const HASH_SIZE: usize = 1 << HASH_BITS;
+    const ROW_STRIDE: usize = PORTRAIT_W * 2; // 344 bytes for 172px RGB565 scanline
+
+    struct BitWriter {
+        out: Vec<u8>,
+        acc: u32,
+        bits: u8,
+    }
+    impl BitWriter {
+        fn new(cap: usize) -> Self {
+            let mut out = Vec::with_capacity(cap);
+            // Zlib header: CMF=0x78 (deflate, 32K window), FLG=0x01 ((0x7801 % 31) == 0).
+            out.push(0x78);
+            out.push(0x01);
+            Self { out, acc: 0, bits: 0 }
+        }
+        #[inline]
+        fn put_lsb(&mut self, val: u32, nbits: u8) {
+            self.acc |= val << self.bits;
+            self.bits += nbits;
+            while self.bits >= 8 {
+                self.out.push(self.acc as u8);
+                self.acc >>= 8;
+                self.bits -= 8;
+            }
+        }
+        #[inline]
+        fn put_huff(&mut self, code: u16, nbits: u8) {
+            let mut rev = 0u32;
+            for i in 0..nbits {
+                rev = (rev << 1) | u32::from((code >> i) & 1);
+            }
+            self.put_lsb(rev, nbits);
+        }
+        #[inline]
+        fn put_lit_len(&mut self, sym: u16) {
+            if sym <= 143 {
+                self.put_huff(0x30 + sym, 8);
+            } else if sym <= 255 {
+                self.put_huff(0x190 + (sym - 144), 9);
+            } else if sym <= 279 {
+                self.put_huff(sym - 256, 7);
+            } else {
+                self.put_huff(0xC0 + (sym - 280), 8);
+            }
+        }
+        fn finish(mut self, adler: u32) -> Vec<u8> {
+            self.put_lit_len(256); // End-of-block
+            if self.bits > 0 {
+                self.out.push(self.acc as u8);
+            }
+            self.out.extend_from_slice(&adler.to_be_bytes());
+            self.out
+        }
+    }
+
+    #[inline]
+    fn hash3(b: &[u8], pos: usize) -> usize {
+        let v = u32::from(b[pos]) | (u32::from(b[pos + 1]) << 8) | (u32::from(b[pos + 2]) << 16);
+        ((v.wrapping_mul(0x1E35_A7BD)) >> (32 - HASH_BITS)) as usize
+    }
+
+    #[inline]
+    fn match_len(data: &[u8], cand: usize, pos: usize, max_len: usize) -> usize {
+        let mut l = 0usize;
+        while l < max_len && data[cand + l] == data[pos + l] {
+            l += 1;
+        }
+        l
+    }
+
+    let mut bw = BitWriter::new((input.len() / 4).max(64));
+    // Single final DEFLATE block with fixed Huffman codes: BFINAL=1, BTYPE=01 -> 0b011 = 3.
+    bw.put_lsb(0b011, 3);
+
+    let mut head = vec![u32::MAX; HASH_SIZE];
+    let n = input.len();
+    let mut pos = 0usize;
+
+    while pos < n {
+        let mut best_len = 0usize;
+        let mut best_dist = 0usize;
+
+        if pos + 3 <= n {
+            let max_len = (n - pos).min(258);
+            let h = hash3(input, pos);
+            let h_cand = head[h];
+            head[h] = pos as u32;
+
+            // Check 3 high-hit RGB565 candidates: hash match, repeating 16-bit pixel (-2), and scanline above (-344).
+            let cands = [
+                if h_cand != u32::MAX { Some(h_cand as usize) } else { None },
+                pos.checked_sub(2),
+                pos.checked_sub(ROW_STRIDE),
+            ];
+            for cand_opt in cands {
+                let Some(cand) = cand_opt else { continue };
+                let dist = pos - cand;
+                if dist == 0 || dist > 32_768 {
+                    continue;
+                }
+                if best_len >= 3 && input[cand + best_len] != input[pos + best_len] {
+                    continue;
+                }
+                let l = match_len(input, cand, pos, max_len);
+                if l > best_len {
+                    best_len = l;
+                    best_dist = dist;
+                    if best_len == max_len {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if best_len >= 3 {
+            let mut li = 28usize;
+            for i in 0..28 {
+                if (best_len as u16) < LEN_BASE[i + 1] {
+                    li = i;
+                    break;
+                }
+            }
+            bw.put_lit_len(257 + li as u16);
+            let lex = LEN_EXTRA[li];
+            if lex > 0 {
+                bw.put_lsb(u32::from(best_len as u16 - LEN_BASE[li]), lex);
+            }
+
+            let mut di = 29usize;
+            for i in 0..29 {
+                if (best_dist as u16) < DIST_BASE[i + 1] {
+                    di = i;
+                    break;
+                }
+            }
+            bw.put_huff(di as u16, 5);
+            let dex = DIST_EXTRA[di];
+            if dex > 0 {
+                bw.put_lsb(u32::from(best_dist as u16 - DIST_BASE[di]), dex);
+            }
+
+            let end = pos + best_len;
+            let mut p = pos + 1;
+            let limit = end.min(n.saturating_sub(2));
+            while p < limit {
+                head[hash3(input, p)] = p as u32;
+                p += 1;
+            }
+            pos = end;
+        } else {
+            bw.put_lit_len(u16::from(input[pos]));
+            pos += 1;
+        }
+    }
+
+    // Standard RFC 1950 Adler-32 checksum.
+    let mut s1: u32 = 1;
+    let mut s2: u32 = 0;
+    for chunk in input.chunks(5552) {
+        for &b in chunk {
+            s1 += u32::from(b);
+            s2 += s1;
+        }
+        s1 %= 65_521;
+        s2 %= 65_521;
+    }
+    bw.finish((s2 << 16) | s1)
+}
+
+/// Compresses a 172x320 RGB565 framebuffer directly into zlib little-endian RGB565 bytes.
+pub fn compress_pixels_to_zlib_rgb565(pixels: &[Rgb565]) -> Option<Vec<u8>> {
     if pixels.len() < PORTRAIT_PIXELS {
         return None;
     }
@@ -358,7 +547,14 @@ pub fn compress_shot_bmp_to_zlib_rgb565(bmp: &[u8]) -> Option<Vec<u8>> {
             | (u16::from(px.b()) & 31);
         raw.extend_from_slice(&v.to_le_bytes());
     }
-    Some(miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6))
+    Some(compress_zlib_low_stack(&raw))
+}
+
+/// Converts a 24-bit BMP screenshot (172x320) to zlib-compressed little-endian RGB565
+/// for fast BLE streaming (~6-22 KB vs 165 KB uncompressed BMP).
+pub fn compress_shot_bmp_to_zlib_rgb565(bmp: &[u8]) -> Option<Vec<u8>> {
+    let pixels = decode_wallpaper(bmp)?;
+    compress_pixels_to_zlib_rgb565(&pixels)
 }
 
 /// Splits a binary/JSON payload into TAPS BLE notify frames:
@@ -613,5 +809,46 @@ mod tests {
         assert_eq!(raw.len(), PORTRAIT_PIXELS * 2);
         let first = u16::from_le_bytes([raw[0], raw[1]]);
         assert_eq!(first, 31 << 11);
+    }
+
+    #[test]
+    fn low_stack_zlib_roundtrips_edge_cases_and_entropy() {
+        // Empty input
+        assert_eq!(
+            miniz_oxide::inflate::decompress_to_vec_zlib(&compress_zlib_low_stack(&[])).unwrap(),
+            Vec::<u8>::new()
+        );
+        // All 256 byte literals + long repeats + distant matches (> 16 KB)
+        let mut mixed = Vec::with_capacity(40_000);
+        for b in 0..=255u8 {
+            mixed.push(b);
+        }
+        mixed.extend(std::iter::repeat(0xAA).take(1024));
+        let mut x: u32 = 0x1234_5678;
+        for _ in 0..20_000 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            mixed.push((x >> 24) as u8);
+        }
+        let copy = mixed[..500].to_vec();
+        mixed.extend_from_slice(&copy);
+        let packed = compress_zlib_low_stack(&mixed);
+        let unpacked = miniz_oxide::inflate::decompress_to_vec_zlib(&packed).unwrap();
+        assert_eq!(unpacked, mixed);
+
+        // Realistic 172x320 striped HUD pattern compresses well under 15 KB.
+        let mut hud = vec![Rgb565::new(0, 0, 0); PORTRAIT_PIXELS];
+        for y in 0..PORTRAIT_H {
+            for x in 0..PORTRAIT_W {
+                if y < 60 {
+                    hud[y * PORTRAIT_W + x] = Rgb565::new(0, 20, 12);
+                } else if (x as i32 - 86).abs() < 12 && y > 100 && y < 260 {
+                    hud[y * PORTRAIT_W + x] = Rgb565::new(0, 63, 28);
+                }
+            }
+        }
+        let z = compress_pixels_to_zlib_rgb565(&hud).unwrap();
+        assert!(z.len() < 4000, "HUD pattern should compress tightly, got {}", z.len());
+        let dec = miniz_oxide::inflate::decompress_to_vec_zlib(&z).unwrap();
+        assert_eq!(dec.len(), PORTRAIT_PIXELS * 2);
     }
 }

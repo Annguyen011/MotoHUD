@@ -1266,7 +1266,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::SdNotice(code, errno) => {
                     let peer = link.lock().unwrap().peer;
                     if let Some(conn) = peer {
-                        let _ = taps.lock().notify_with(&[0x62, code, errno], conn);
+                        let res = taps.lock().notify_with(&[0x62, code, errno], conn);
+                        log::info!("SD BLE notice code={code} errno={errno} sent={}", res.is_ok());
                     }
                     continue;
                 }
@@ -1277,7 +1278,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                     };
                     if let Some(conn) = peer {
                         sd_xfer_id = sd_xfer_id.wrapping_add(1).max(1);
-                        let mtu = usize::from(unsafe { sys::ble_att_mtu(conn) }.saturating_sub(3)).clamp(20, 512);
+                        // Cap at 244 B (1 single BLE 4.2 DLE PDU) to prevent L2CAP fragmentation drops on Android 9.
+                        let mtu = usize::from(unsafe { sys::ble_att_mtu(conn) }.saturating_sub(3)).clamp(20, 244);
                         let chunks = waydial_firmware::trip::encode_ble_chunks(kind, sd_xfer_id, &payload, mtu);
                         let total = chunks.len();
                         let mut sent_ok = 0usize;
@@ -1289,14 +1291,14 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                             if !still_alive { break; }
                             let ok = (0..40).any(|attempt| {
                                 if attempt > 0 {
-                                    std::thread::sleep(std::time::Duration::from_millis(8));
+                                    std::thread::sleep(std::time::Duration::from_millis(15));
                                 }
                                 taps.lock().notify_with(pkt, conn).is_ok()
                             });
                             if !ok { break; }
                             sent_ok += 1;
-                            if total > 4 {
-                                std::thread::sleep(std::time::Duration::from_millis(6));
+                            if total > 2 {
+                                std::thread::sleep(std::time::Duration::from_millis(12));
                             }
                         }
                         log::info!("SD BLE stream kind=0x{kind:02x} bytes={} chunks={sent_ok}/{total} mtu={mtu}", payload.len());
