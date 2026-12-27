@@ -100,15 +100,19 @@ final class NavPacket {
                          int speedTenths, int speedLimitKmh, int roadAlerts) {
         boolean speed = speedTenths >= 0 && speedTenths <= 2700;
         boolean hasLimit = speedLimitKmh >= 10 && speedLimitKmh <= 150;
+        int excess = (speed && hasLimit && speedTenths > speedLimitKmh * 10)
+            ? Math.min(270, Math.max(1, (speedTenths - speedLimitKmh * 10 + 5) / 10))
+            : 0;
+        boolean warn = excess > 0;
         boolean camera = (roadAlerts & ALERT_CAMERA) != 0;
         boolean hazard = (roadAlerts & ALERT_HAZARD) != 0;
         int turn = guidance && maneuver >= 0 && maneuver <= 6 ? maneuver : 0;
         int distance = guidance && turn != 4 ? Math.max(0, Math.min(meters, 2000000)) : 0;
-        int flags = (guidance ? 1 : 0) | (speed ? 2 : 0) | (camera ? 32 : 0) | (hazard ? 64 : 0) | (hasLimit ? 128 : 0);
+        int flags = (guidance ? 1 : 0) | (speed ? 2 : 0) | (warn ? 4 : 0) | (camera ? 32 : 0) | (hazard ? 64 : 0) | (hasLimit ? 128 : 0);
         return ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
             .put((byte) 1).put((byte) flags).put((byte) turn).put((byte) (hasLimit ? speedLimitKmh : 0))
             .putInt(session).putInt(sequence).putInt(distance)
             .putShort((short) (speed ? speedTenths : 0))
-            .putShort((short) 0).array();
+            .putShort((short) excess).array();
     }
 }

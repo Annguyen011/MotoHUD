@@ -99,6 +99,13 @@ public final class NavigationService extends Service implements LocationListener
     private volatile String diagnostic = "waiting";
     private boolean previewActive;
     private DemoRide demo;
+    boolean demoLoop = true, demoVoice = false;
+    int demoSpeedKmh = 32, demoAlertMode = DemoRide.ALERT_AUTO, demoTurnOverride = -1;
+    private int demoShowcaseStep = -1;
+    private long demoShowcaseStepAt;
+    String demoShowcaseLabel = "";
+    private String demoCustomStreet = "";
+    private int lastDemoVoiceTurn = -1;
     private MapPatch liveMap;
     private NavEngine.Frame previewFrame;
     private short[] previewShape;
@@ -733,30 +740,166 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     void startDemo() {
-        if (destination!=null || demo != null || "updating".equals(screen.optString("state"))) return;
+        if (destination!=null || "updating".equals(screen.optString("state"))) return;
+        if (demo != null) { changed(); return; }
         long now = SystemClock.elapsedRealtime();
         demo = new DemoRide(now, MapSource.nextId());
+        applyDemoSettings(now);
         DemoRide.Frame initial = demo.at(now);
         previewFrame = initial.place; previewShape = initial.shape;
         previewTurn = initial.maneuver; previewMeters = initial.meters;
         previewSpeed = initial.speedTenths; previewGuidance = true; previewArea = "Tuyến thử nghiệm";
+        previewStreet = initial.street;
+        lastDemoVoiceTurn = -1;
         bluetooth.discardMap();
         bluetooth.clearScreen();
         bluetooth.sendMap(demo.patch);
         waze.sync(false);
         follow();
+        changed();
     }
 
     void stopDemo() {
-        if (demo == null) return;
+        demoShowcaseStep = -1;
+        demoShowcaseLabel = "";
+        demoTurnOverride = -1;
+        demoCustomStreet = "";
+        if (demo == null) { changed(); return; }
         demo = null;
         previewFrame = null; previewShape = null; previewSpeed = -1;
-        previewGuidance = false; previewArea = "";
+        previewGuidance = false; previewArea = ""; previewStreet = "";
+        bluetooth.guideInfo(0, 0, "", "");
         bluetooth.clearScreen();
         bluetooth.discardMap();
         if (liveMap != null) bluetooth.sendMap(liveMap);
         follow();
         changed();
+    }
+
+    boolean demoShowcaseActive() { return demoShowcaseStep >= 0; }
+
+    private void applyDemoSettings(long now) {
+        if (demo == null) return;
+        demo.loop = demoLoop;
+        demo.speedKmh = demoSpeedKmh;
+        demo.alertMode = demoAlertMode;
+        demo.customStreet = demoCustomStreet;
+        if (demoTurnOverride >= 0) demo.overrideTurn(demoTurnOverride, now, 6500);
+        else demo.overrideTurn(-1, now, 0);
+    }
+
+    void setDemoLoop(boolean on) {
+        demoLoop = on;
+        if (demo != null) demo.loop = on;
+        changed();
+    }
+
+    void setDemoVoice(boolean on) {
+        demoVoice = on;
+        if (on && voice != null) voice.saySample("Đã bật giọng nói thử nghiệm Mô tô Hát U Đê");
+        changed();
+    }
+
+    void setDemoSpeed(int kmh) {
+        demoSpeedKmh = Math.max(15, Math.min(110, kmh));
+        if (demo != null) demo.speedKmh = demoSpeedKmh;
+        changed();
+    }
+
+    void setDemoAlertMode(int mode) {
+        demoAlertMode = mode;
+        if (mode == DemoRide.ALERT_OVERSPEED && demoSpeedKmh < 68) demoSpeedKmh = 68;
+        if (demo != null) {
+            demo.alertMode = mode;
+            demo.speedKmh = demoSpeedKmh;
+        }
+        changed();
+    }
+
+    void triggerDemoTurn(int turn) {
+        demoTurnOverride = turn;
+        demoCustomStreet = "";
+        long now = SystemClock.elapsedRealtime();
+        if (demo == null) startDemo();
+        if (demo != null) demo.overrideTurn(turn, now, 6500);
+        if (demoVoice && voice != null && turn >= 0) {
+            String phrase = turn == 1 ? "Còn 100 mét, rẽ trái vào đường Lê Lợi"
+                : turn == 2 ? "Còn 100 mét, rẽ phải vào đường Nguyễn Huệ"
+                : turn == 3 ? "Vào vòng xuyến, ra lối thứ hai"
+                : turn == 4 ? "Đã đến điểm đến mô phỏng"
+                : turn == 5 ? "Quay đầu tại ngã tư phía trước"
+                : "Đi thẳng trên đại lộ Võ Văn Kiệt";
+            voice.saySample(phrase);
+        }
+        changed();
+    }
+
+    void triggerDemoLongStreet() {
+        demoCustomStreet = "Đường Trần Đại Nghĩa · Đại học Việt Hàn · Khu Đô Thị Mới Đà Nẵng";
+        if (demo == null) startDemo();
+        if (demo != null) demo.customStreet = demoCustomStreet;
+        changed();
+    }
+
+    void testVoiceSample() {
+        if (voice != null) voice.saySample("Còn 100 mét, rẽ phải vào đường Lê Lợi, chú ý camera tốc độ phía trước");
+    }
+
+    void startDemoShowcase() {
+        if (destination != null || "updating".equals(screen.optString("state"))) return;
+        demoLoop = true;
+        demoShowcaseStep = 0;
+        demoShowcaseStepAt = SystemClock.elapsedRealtime();
+        if (demo == null) startDemo();
+        applyShowcaseStep(0, demoShowcaseStepAt);
+        changed();
+    }
+
+    void stopDemoShowcase() {
+        demoShowcaseStep = -1;
+        demoShowcaseLabel = "";
+        demoTurnOverride = -1;
+        demoCustomStreet = "";
+        if (demo != null) {
+            demo.alertMode = demoAlertMode = DemoRide.ALERT_AUTO;
+            demo.speedKmh = demoSpeedKmh = 32;
+            demo.customStreet = "";
+            demo.overrideTurn(-1, SystemClock.elapsedRealtime(), 0);
+        }
+        changed();
+    }
+
+    private void applyShowcaseStep(int step, long now) {
+        switch (step) {
+            case 0:
+                demoShowcaseLabel = "1/5 · Bản đồ 3D + Camera 150m";
+                demoSpeedKmh = 36; demoAlertMode = DemoRide.ALERT_CAMERA; demoTurnOverride = 2; demoCustomStreet = "";
+                if (bluetooth != null && bluetooth.canChooseView()) bluetooth.chooseView(0);
+                break;
+            case 1:
+                demoShowcaseLabel = "2/5 · Chỉ đường lớn + Vượt tốc 68/50";
+                demoSpeedKmh = 68; demoAlertMode = DemoRide.ALERT_OVERSPEED; demoTurnOverride = 1; demoCustomStreet = "";
+                if (bluetooth != null && bluetooth.canChooseView()) bluetooth.chooseView(1);
+                break;
+            case 2:
+                demoShowcaseLabel = "3/5 · Xe 3D + Nghiêng cua rẽ phải";
+                demoSpeedKmh = 48; demoAlertMode = DemoRide.ALERT_HAZARD; demoTurnOverride = 2; demoCustomStreet = "";
+                if (bluetooth != null && bluetooth.canChooseView()) bluetooth.chooseView(2);
+                break;
+            case 3:
+                demoShowcaseLabel = "4/5 · Vòng xuyến + Chữ đường dài + TTS";
+                demoSpeedKmh = 30; demoAlertMode = DemoRide.ALERT_NONE; demoTurnOverride = 3;
+                demoCustomStreet = "Vòng xuyến Quách Thị Trang · Chợ Bến Thành · Quận 1";
+                if (bluetooth != null && bluetooth.canChooseView()) bluetooth.chooseView(0);
+                if (demoVoice && voice != null) voice.saySample("Còn 80 mét, vào vòng xuyến Quách Thị Trang");
+                break;
+            default:
+                demoShowcaseLabel = "5/5 · Cao tốc 95 km/h (Full 16 vạch)";
+                demoSpeedKmh = 95; demoAlertMode = DemoRide.ALERT_OVERSPEED; demoTurnOverride = 0; demoCustomStreet = "";
+                if (bluetooth != null && bluetooth.canChooseView()) bluetooth.chooseView(0);
+                break;
+        }
+        applyDemoSettings(now);
     }
 
     static void run(android.content.Context context) {
@@ -967,6 +1110,11 @@ public final class NavigationService extends Service implements LocationListener
     private void heartbeat() {
         long now = SystemClock.elapsedRealtime();
         if (demo != null) {
+            if (demoShowcaseStep >= 0 && now - demoShowcaseStepAt >= 4800) {
+                demoShowcaseStep = (demoShowcaseStep + 1) % 5;
+                demoShowcaseStepAt = now;
+                applyShowcaseStep(demoShowcaseStep, now);
+            }
             DemoRide.Frame sample = demo.at(now);
             if (sample.done || !previewActive || "updating".equals(screen.optString("state"))) {
                 stopDemo();
@@ -975,9 +1123,15 @@ public final class NavigationService extends Service implements LocationListener
             previewFrame = sample.place; previewShape = sample.shape;
             previewTurn = sample.maneuver; previewMeters = sample.meters;
             previewSpeed = sample.speedTenths; previewGuidance = true; previewArea = "Tuyến thử nghiệm";
+            previewStreet = sample.street;
+            if (demoVoice && voice != null && sample.maneuver != lastDemoVoiceTurn && sample.meters <= 110) {
+                lastDemoVoiceTurn = sample.maneuver;
+                voice.announce(sample.maneuver, sample.maneuver, sample.meters, sample.street, sample.street, sample.maneuver == 4);
+            }
             bluetooth.publish(true, true, sample.maneuver, sample.meters, sample.speedTenths, sample.speedLimit,
-                sample.cameraMeters > 0 ? NavPacket.ALERT_CAMERA : 0,
-                sample.shape, sample.place, sample.cameraMeters > 0 ? 6 : 0, sample.cameraMeters);
+                sample.roadAlerts, sample.shape, sample.place, sample.signType, sample.signMeters);
+            bluetooth.guideInfo(2, turnDetailFromWire(sample.maneuver), sample.street,
+                sample.speedLimit > 0 ? ("Giới hạn " + sample.speedLimit + " · DEMO") : "CHẾ ĐỘ DEMO");
             changed();
             main.postDelayed(tick, 180);
             return;

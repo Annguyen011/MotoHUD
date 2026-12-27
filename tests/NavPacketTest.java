@@ -7,7 +7,10 @@ public final class NavPacketTest {
         byte[] base=NavPacket.encode(5,9,true,2,261,540,60,0);
         ByteBuffer b=ByteBuffer.wrap(base).order(ByteOrder.LITTLE_ENDIAN);
         require(base.length==20 && (base[1]&255)==131 && base[2]==2 && base[3]==60);
-        require(b.getInt(12)==261 && b.getShort(16)==540);
+        require(b.getInt(12)==261 && b.getShort(16)==540 && b.getShort(18)==0);
+        byte[] over=NavPacket.encode(5,10,true,2,150,680,50,NavPacket.ALERT_CAMERA);
+        ByteBuffer ob=ByteBuffer.wrap(over).order(ByteOrder.LITTLE_ENDIAN);
+        require((over[1]&255)==(1|2|4|32|128) && over[3]==50 && ob.getShort(16)==680 && ob.getShort(18)==18);
         byte[] demo=NavPacket.demo(base);
         require((demo[1]&255)==139 && (base[1]&255)==131);
         require(NavPacket.withShape(demo,new short[]{0,0,40,100})[1]==demo[1]);

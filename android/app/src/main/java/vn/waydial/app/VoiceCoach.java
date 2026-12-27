@@ -97,6 +97,13 @@ final class VoiceCoach {
             "Đã chuyển sang tuyến đường mới", SystemClock.elapsedRealtime(), 3000);
     }
 
+    void saySample(String text) {
+        if (!ready || tts == null || text == null || text.isEmpty()) return;
+        try {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "motohud_demo");
+        } catch (RuntimeException ignored) {}
+    }
+
     private void speakOnce(String key, String text, long now, long minGapMs) {
         if (key.equals(lastSpokenKey) || now - lastSpokeAt < minGapMs) return;
         lastSpokenKey = key;
