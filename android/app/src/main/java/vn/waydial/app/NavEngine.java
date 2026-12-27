@@ -1,6 +1,6 @@
 package vn.waydial.app;
 
-import android.location.Location;
+
 
 /** Positions from GPS and the road line drawn on the round screen. */
 final class NavEngine {
@@ -23,13 +23,10 @@ final class NavEngine {
         final double accuracy, speed, speedAccuracy, bearing;
         final long time;
 
-        Fix(Location sample) {
-            super(sample.getLatitude(), sample.getLongitude());
-            accuracy = sample.hasAccuracy() ? sample.getAccuracy() : Double.NaN;
-            speed = sample.hasSpeed() ? sample.getSpeed() : Double.NaN;
-            speedAccuracy = sample.hasSpeedAccuracy() ? sample.getSpeedAccuracyMetersPerSecond() : Double.NaN;
-            bearing = sample.hasBearing() ? sample.getBearing() : Double.NaN;
-            time = sample.getElapsedRealtimeNanos() / 1000000;
+        Fix(double lat, double lon, double accuracy, double speed, double speedAccuracy, double bearing, long time) {
+            super(lat,lon);
+            this.accuracy=accuracy; this.speed=speed; this.speedAccuracy=speedAccuracy;
+            this.bearing=bearing; this.time=time;
         }
 
         boolean fresh(long now) { return now >= time && now - time <= MAX_FIX_AGE; }

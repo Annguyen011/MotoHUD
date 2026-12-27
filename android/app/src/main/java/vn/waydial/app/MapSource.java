@@ -48,14 +48,21 @@ final class MapSource {
     private int nextId = (int) (System.nanoTime() & 255);
 
     MapSource(Context context, Consumer<MapPatch> ready) {
-        folder = new File(context.getCacheDir(), "map14");
+        this(context,ready,"map14");
+    }
+
+    MapSource(Context context, Consumer<MapPatch> ready, String cache) {
+        folder = new File(context.getCacheDir(), cache);
         this.ready = ready;
     }
 
     void update(NavEngine.Frame frame) {
+        centerOn(frame.ahead(MapPatch.LEAD_METERS));
+    }
+
+    void centerOn(NavEngine.Point wanted) {
         long now = SystemClock.elapsedRealtime();
         if (drawing || now - failedAt < RETRY_MS) return;
-        NavEngine.Point wanted = frame.ahead(MapPatch.LEAD_METERS);
         if (center != null && NavEngine.distance(center, wanted) < MOVE_METERS) return;
         drawing = true;
         int id = nextId++;
@@ -113,14 +120,14 @@ final class MapSource {
         } catch (IOException full) { Log.w("WayDialMap", "Map tile not cached", full); }
     }
 
-    private static byte[] download(String address) throws IOException {
+    static byte[] download(String address) throws IOException {
         URL url = new URL(address);
         if (!"https".equals(url.getProtocol())) throw new IOException("Map source is not HTTPS");
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(12000);
         connection.setInstanceFollowRedirects(false);
-        connection.setRequestProperty("User-Agent", "WayDial/0.4 (vn.waydial.app; personal beta)");
+        connection.setRequestProperty("User-Agent", "MotoHUD/0.9 (github.com/Annguyen011/MotoHUD)");
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Map server said " + connection.getResponseCode());
             try (InputStream stream = connection.getInputStream(); ByteArrayOutputStream body = new ByteArrayOutputStream()) {

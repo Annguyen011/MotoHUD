@@ -21,6 +21,8 @@ final class MapPreview extends View {
     private NavEngine.Frame frame;
     private short[] route;
     private boolean demo;
+    DriveApi.Destination destination;
+    boolean inspecting;
     private float zoom=1, shiftX, shiftY, downX, downY;
     MapPreview(Context c) {
         super(c);
@@ -49,21 +51,25 @@ final class MapPreview extends View {
         super.onDraw(canvas);
         canvas.drawColor(PALETTE[0]);
         float w=getWidth(), h=getHeight();
-        if (bitmap==null || patch==null) {
+        boolean ground=bitmap!=null && patch!=null;
+        if (!ground) {
             paint.setColor(0xffd9e5df); paint.setStrokeWidth(dp(1));
             for(float i=0;i<w;i+=dp(28)) canvas.drawLine(i,0,i,h,paint);
             for(float i=0;i<h;i+=dp(28)) canvas.drawLine(0,i,w,i,paint);
             paint.setColor(0xff48615a);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(dp(14));
-            canvas.drawText("Đang chờ bản đồ GPS",w/2,h/2,paint);
-            return;
+            if(inspecting && destination!=null) {
+                pin(canvas,w/2,h/2,1);
+                canvas.drawText(String.format(java.util.Locale.US,"%.5f, %.5f",destination.lat,destination.lon),w/2,h/2+dp(24),paint);
+            } else canvas.drawText("Đang chờ bản đồ GPS",w/2,frame==null?h/2:dp(24),paint);
+            if(frame==null)return;
         }
         float scale=Math.max(w,h)/MapPatch.SIZE*zoom;
-        float[] p=frame==null?new float[]{224,224}:patch.pixel(frame.origin);
+        float[] p=frame==null || !ground?new float[]{224,224}:patch.pixel(frame.origin);
         float left=w/2-p[0]*scale+shiftX, top=h*.62f-p[1]*scale+shiftY;
-        if (demo) {left=w/2-224*scale+shiftX;top=h/2-224*scale+shiftY;}
+        if (demo || inspecting) {left=w/2-224*scale+shiftX;top=h/2-224*scale+shiftY;}
         canvas.save();
         canvas.translate(left,top); canvas.scale(scale,scale);
-        canvas.drawBitmap(bitmap,0,0,paint);
+        if(ground)canvas.drawBitmap(bitmap,0,0,paint);
         if (frame!=null && route!=null && route.length>=4) {
             Path line=new Path();
             double cs=Math.cos(frame.heading), sn=Math.sin(frame.heading);
@@ -77,6 +83,10 @@ final class MapPreview extends View {
             paint.setColor(0xff007d80);paint.setStrokeWidth(dp(6)/scale);canvas.drawPath(line,paint);
             paint.setStyle(Paint.Style.FILL);
         }
+        if(ground && destination!=null && !demo) {
+            float[] at=patch.pixel(destination);
+            pin(canvas,at[0],at[1],scale);
+        }
         if (frame!=null) {
             canvas.save();canvas.translate(p[0],p[1]);canvas.rotate((float)Math.toDegrees(frame.heading));
             float r=dp(14)/scale;paint.setColor(Color.WHITE);canvas.drawCircle(0,0,r,paint);
@@ -86,6 +96,14 @@ final class MapPreview extends View {
             canvas.drawPath(arrow,paint);canvas.restore();
         }
         canvas.restore();
+    }
+    private void pin(Canvas canvas,float x,float y,float scale) {
+        float r=dp(12)/scale;
+        paint.setColor(0xffd6333e);
+        Path tip=new Path();tip.moveTo(x,y);tip.lineTo(x-r*.85f,y-r*1.25f);tip.lineTo(x+r*.85f,y-r*1.25f);tip.close();
+        canvas.drawPath(tip,paint);canvas.drawCircle(x,y-r*1.7f,r,paint);
+        paint.setColor(Color.WHITE);canvas.drawCircle(x,y-r*1.7f,r*.38f,paint);
+        paint.setColor(0xff48615a);
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         scaleDetector.onTouchEvent(e);

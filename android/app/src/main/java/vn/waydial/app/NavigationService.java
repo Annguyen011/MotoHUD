@@ -81,6 +81,102 @@ public final class NavigationService extends Service implements LocationListener
     private int previewTurn, previewMeters, previewSpeed = -1;
     private boolean previewGuidance;
     private String previewArea = "";
+    private final java.util.concurrent.ExecutorService router=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private int generation, misses;
+    private long retryAt, lastMiss=-1;
+    private boolean routing;
+    DriveApi.Destination destination;
+    DriveRoute drive;
+    String routeStatus="";
+    boolean navigating, inspecting;
+    private MapSource destinationSource;
+    private MapPatch destinationMap;
+
+    void selectPlace(DriveApi.Destination target) {
+        stopDemo();
+        cancelDrive();
+        destination=target;
+        inspecting=true;
+        routeStatus="Xem điểm đến";
+        // An isolated map for browsing, never sent as the rider's position.
+        destinationSource=new MapSource(this, patch->{
+            if(destination==target && inspecting){destinationMap=patch;changed();}
+        }, "destination14");
+        destinationSource.centerOn(target);
+        changed();
+    }
+
+    void cancelDrive() {
+        generation++;
+        if(destinationSource!=null) destinationSource.close();
+        destinationSource=null; destinationMap=null;
+        inspecting=false; navigating=false; routing=false; drive=null; destination=null;
+        routeStatus=""; misses=0; lastMiss=-1; retryAt=0;
+        previewShape=null; previewGuidance=false; line=null;
+        if(bluetooth!=null) bluetooth.clearScreen();
+        follow(); changed();
+    }
+
+    void startDrive() {
+        if(destination==null || routing) return;
+        if(!hasFix() || fix.accuracy>35) {routeStatus="Chờ GPS chính xác ≤ 35 m";changed();return;}
+        navigating=true; inspecting=false; waze.sync(false);
+        if(destinationSource!=null) destinationSource.close();
+        destinationSource=null; destinationMap=null;
+        requestRoute();
+        follow();
+    }
+
+    private void requestRoute() {
+        final int token=++generation;
+        final NavEngine.Point start=fix;
+        final DriveApi.Destination goal=destination;
+        routing=true; drive=null; previewShape=null; previewGuidance=false;
+        routeStatus="Đang tính tuyến ô tô…";
+        changed();
+        router.execute(()->{
+            DriveRoute result=null;
+            try { result=DriveApi.route(start,goal); } catch(Exception unavailable) { /* keep coordinates out of logs */ }
+            final DriveRoute route=result;
+            main.post(()->{
+                if(token!=generation) return;
+                routing=false; drive=route; misses=0;
+                retryAt=SystemClock.elapsedRealtime()+30000;
+                routeStatus=route==null?"Không lấy được tuyến · Kiểm tra mạng hoặc điểm đến":"Đang xác định vị trí";
+                changed();
+            });
+        });
+    }
+
+    private void driveTick(long now,NavEngine.Frame place,int speed,int limit,int alerts,OfflineRoad.Ahead sign) {
+        previewGuidance=false; previewShape=null; previewSpeed=speed;
+        if(drive!=null) {
+            if(!hasFix() || fix.accuracy>35) {
+                routeStatus="Chờ GPS chính xác ≤ 35 m"; misses=0;
+            } else if(!drive.match(fix,fix.accuracy)) {
+                routeStatus="Lệch tuyến · Chờ xác nhận GPS";
+                if(lastMiss!=fix.time) {lastMiss=fix.time; misses++;}
+                if(misses>=3 && now>=retryAt) requestRoute();
+            } else {
+                misses=0;
+                place=drive.road.frame(drive.along);
+                previewShape=drive.arrived?null:drive.road.shape(drive.along,place);
+                previewGuidance=true; previewTurn=drive.turn; previewMeters=drive.meters;
+                routeStatus=drive.street;
+            }
+        }
+        previewFrame=place;
+        previewArea="Ô tô · OSRM";
+        if(!hasFix()){previewFrame=null;place=null;}
+        if(place!=null && (previewActive || bluetooth.showsMap())) map.update(place);
+        bluetooth.publish(previewGuidance,previewGuidance?previewTurn:0,previewGuidance?previewMeters:0,
+            speed,limit,alerts,previewShape,hasFix()?place:null,sign==null?0:sign.signType(),sign==null?0:sign.meters);
+        changed();
+        main.postDelayed(tick,TICK_MS);
+    }
+
+    boolean canRetry(){return navigating && !routing && drive==null;}
+    MapPatch displayMap(){return inspecting?destinationMap:previewMap();}
     private int demoSerial;
     boolean demoActive() { return demo != null; }
     MapPatch previewMap() { return demo != null ? demo.patch : liveMap; }
@@ -99,7 +195,7 @@ public final class NavigationService extends Service implements LocationListener
     }
 
     void startDemo() {
-        if (demo != null || "updating".equals(screen.optString("state"))) return;
+        if (destination!=null || demo != null || "updating".equals(screen.optString("state"))) return;
         long now = SystemClock.elapsedRealtime();
         demo = new DemoRide(now, (liveMap == null ? 123 : liveMap.id + 128) + demoSerial++);
         DemoRide.Frame initial = demo.at(now);
@@ -164,6 +260,7 @@ public final class NavigationService extends Service implements LocationListener
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) {
             running = false;
+            if(destination!=null) cancelDrive();
             stopDemo();
             bluetooth.clearScreen();
             // Let the empty packet leave before the connection closes.
@@ -237,7 +334,7 @@ public final class NavigationService extends Service implements LocationListener
     /** Matches GPS, the Waze link and the wake lock to whether the screen is connected. */
     private void follow() {
         boolean connected = running && bluetooth != null && bluetooth.isReady();
-        boolean wanted = running && (connected || previewActive) && demo == null;
+        boolean wanted = running && (connected || previewActive || navigating) && demo == null;
         if (wanted && !listening && locating) {
             try {
                 locator.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
@@ -279,7 +376,12 @@ public final class NavigationService extends Service implements LocationListener
 
     @Override public void onLocationChanged(Location location) {
         NavEngine.Fix next;
-        try { next = new NavEngine.Fix(location); } catch (IllegalArgumentException invalid) { return; }
+        try { next = new NavEngine.Fix(location.getLatitude(),location.getLongitude(),
+            location.hasAccuracy()?location.getAccuracy():Double.NaN,
+            location.hasSpeed()?location.getSpeed():Double.NaN,
+            location.hasSpeedAccuracy()?location.getSpeedAccuracyMetersPerSecond():Double.NaN,
+            location.hasBearing()?location.getBearing():Double.NaN,
+            location.getElapsedRealtimeNanos()/1000000); } catch (IllegalArgumentException invalid) { return; }
         long now = SystemClock.elapsedRealtime();
         if (!next.fresh(now) || !(next.accuracy > 0) || (fix != null && next.time <= fix.time)) return;
         if (!LocationManager.GPS_PROVIDER.equals(location.getProvider()) && fix != null && fix.usable(now)) return;
@@ -311,7 +413,7 @@ public final class NavigationService extends Service implements LocationListener
             return;
         }
         if (fix != null && !fix.fresh(now)) lostFix();
-        if (running && (bluetooth.isReady() || previewActive)) waze.sync(true);
+        if (running && !navigating && Build.VERSION.SDK_INT>=29 && (bluetooth.isReady() || previewActive)) waze.sync(true);
         if (bluetooth.isReady()) extras.tick(lastPlace());
         double speed = fix == null ? Double.NaN : fix.kmh(now);
         boolean validSpeed = Double.isFinite(speed);
@@ -322,6 +424,10 @@ public final class NavigationService extends Service implements LocationListener
         int alerts = sign == null ? 0 : sign.camera() ? NavPacket.ALERT_CAMERA : NavPacket.ALERT_HAZARD;
 
         NavEngine.Frame place = place(now);
+        if(navigating) {
+            driveTick(now,place,validSpeed?(int)Math.round(speed*10):-1,limit,alerts,sign);
+            return;
+        }
         int wazeTurn = waze.turn(now), meters = 0;
         short[] shape = null;
         String path = "none";
@@ -415,6 +521,8 @@ public final class NavigationService extends Service implements LocationListener
         listener = null;
         follow();
         main.removeCallbacksAndMessages(null);
+        generation++; router.shutdownNow();
+        if(destinationSource!=null) destinationSource.close();
         map.close();
         bluetooth.close();
         super.onDestroy();

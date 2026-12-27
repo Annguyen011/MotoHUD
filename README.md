@@ -36,7 +36,7 @@ bash scripts/dev.sh android-build
 bash scripts/dev.sh esp-build
 ```
 
-Android: `~/Downloads/WayDial-LCD147-debug.apk`. Có thể dùng JDK tại
+Android: `~/Downloads/MotoHUD-debug.apk`. Có thể dùng JDK tại
 `~/esp/jdk21` và SDK tại `~/Android/Sdk` như dự án cũ. App dùng SDK
 34 nếu có, hoặc platform tương thích 35/36; Java 21.
 Build lấy các phụ thuộc/asset upstream theo commit cố định và kiểm Git blob hash.
@@ -73,7 +73,7 @@ cũ có thể bị thay. microSD không bị ghi/format.
    ```
 
    Không tự gỡ app khác hoặc bỏ qua kiểm tra chữ ký nếu Android từ chối.
-5. Bản đồ OpenFreeMap tải theo GPS. Đường xanh tự dò của upstream chỉ có dữ liệu
+5. Bản đồ OpenFreeMap tải theo GPS. Chế độ Waze cũ tự dò đường của upstream chỉ có dữ liệu
    Hà Nội: với Hội An/Đà Nẵng hiện tại có bản đồ nhưng **không có đường xanh
    dò tuyến đáng tin cậy** từ dữ liệu Hà Nội. Không giả tuyến hoặc giới hạn.
 
@@ -129,3 +129,21 @@ Dùng bản trùng gói đang cài để nâng cấp (SDK: vn.waydial.app; Gradl
 vn.motohud.waydial). Hai package không điều khiển BLE đồng thời.
 Nạp firmware mới bằng quy trình xác nhận USB hiện có để HUD được đổi tên
 và ưu tiên màn hình bản đồ trong phiên demo; chữ ký OTA vẫn được giữ.
+
+## 0.9.0 · Dẫn đường độc lập trên Android 9
+
+Mở **Bản đồ → Tìm địa điểm hoặc tọa độ**, nhập tên và tỉnh/thành hoặc
+`vĩ độ, kinh độ`. Chọn một kết quả để xem ghim. Cho phép GPS chính xác,
+đợi sai số ≤35 m rồi nhấn **Bắt đầu · Ô tô**. Bật Bluetooth và kết nối
+HUD nếu cần. Tắt BLE cơ bản để truyền đường và nền bản đồ. Không dùng
+đồng thời HUD Link trực tiếp của Waze vì firmware ưu tiên các lệnh HLP.
+Chạy `bash scripts/install-oppo.sh` từ thư mục dự án để kiểm thử, build và cài qua USB. Bản này giữ gói vn.waydial.app của SDK build, không cần cài Waze Mod.
+
+Photon nhận nội dung tìm kiếm khi bấm Tìm (tọa độ được phân tích cục bộ).
+OpenFreeMap nhận yêu cầu ô bản đồ quanh vị trí và điểm đã chọn. OSRM nhận
+tọa độ khởi hành và đích khi bắt đầu, tính lại hoặc tự định tuyến lại.
+Máy chủ công cộng chỉ dành cho thử nghiệm cá nhân có mạng. Phương tiện hiển
+thị trên HUD không đổi cấu hình định tuyến ô tô. Kiểm tra đường thực tế, đặc
+biệt đường cấm xe máy. Không có dữ liệu camera/giới hạn mới cho miền Trung.
+Tên đường hiển thị trên điện thoại nếu có. ESP32 nhận hướng, khoảng cách,
+tốc độ và tối đa 16 điểm của đoạn tuyến phía trước qua giao thức hiện tại.

@@ -231,3 +231,20 @@ compatible with the phone to preserve official Waze. User authorization inside
 Waze Mod and HUD Link setup are still manual. A successful APK install is not
 proof of Data API compatibility. This workflow has been tested with mock ADB
 and espflash, not real hardware.
+
+## 0.9.0 independent navigation
+Android 9 (API 28) can use the existing minSdk 26 build without Waze. Search
+and automotive routing use public Photon and OSRM HTTPS demo servers. No API
+key, no traffic service, no motorcycle restrictions, no offline recalculation.
+OpenFreeMap is still required for the background. Search pins use a separate
+cache and do not change the rider pose. Results are displayed as a local
+viewport, not a full journey overview. Stops and process death discard routes.
+GPS must be fresh and accurate to 35 m. Three distinct off-route fixes trigger
+recalculation with a 30 s cooldown. The projection uses a local forward window,
+so parallel roads, loops and reversing can cause mismatches. Arrival refers to
+the routed road endpoint, which may differ from the pin by up to 100 m.
+No new camera feed or limit database. No firmware changes. Avoid simultaneous
+HLP input, which has priority on the board. BLE basic mode omits geometry.
+Java host tests cover synthetic route progress, invalid fixes, turn codes,
+arrival and wire shape encoding. Android build, live APIs, OPPO installation,
+background GPS and HUD behavior require device verification.
