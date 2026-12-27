@@ -21,7 +21,7 @@ import org.json.JSONObject;
  * routing (OSRM with automatic failover to routing.openstreetmap.de).
  */
 final class DriveApi {
-    private static final String USER_AGENT = "MotoHUD/0.15 (github.com/Annguyen011/MotoHUD)";
+    private static final String USER_AGENT = "MotoHUD/0.17 (github.com/Annguyen011/MotoHUD)";
     private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ROUTE_BYTES = 6 * 1024 * 1024;
     private static final Object NOMINATIM_LOCK = new Object();
@@ -121,10 +121,21 @@ final class DriveApi {
 
     private static String readBody(String address, int connectMs, int readMs, int maxBytes,
                                    boolean allowBadRequest, CancelToken token) throws IOException {
+        try {
+            return fetch(address,connectMs,readMs,maxBytes,allowBadRequest,token,false);
+        } catch(javax.net.ssl.SSLException failure) {
+            if(token!=null && token.isCancelled())throw new CancelledException();
+            if(!NavigationHttps.available())throw failure;
+            return fetch(address,connectMs,readMs,maxBytes,allowBadRequest,token,true);
+        }
+    }
+
+    private static String fetch(String address,int connectMs,int readMs,int maxBytes,
+                                boolean allowBadRequest,CancelToken token,boolean alternateTls) throws IOException {
         if (token != null && token.isCancelled()) throw new CancelledException();
         URL url = new URL(address);
         if (!"https".equals(url.getProtocol())) throw new IOException("Endpoint is not HTTPS");
-        HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+        HttpsURLConnection conn = NavigationHttps.open(url,alternateTls);
         if (token != null) token.attach(conn);
         try {
             conn.setConnectTimeout(connectMs);

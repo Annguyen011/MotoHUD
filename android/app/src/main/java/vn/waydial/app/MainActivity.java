@@ -39,7 +39,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private static final int SOFT = 0xffe5efeb;
     private static final int[] COLORS={0xff007578,0xff1954be,0xff7041a4,0xffa23d25};
     private int ACCENT=COLORS[0];
-    private Button driveButton, mapsButton;
+    private Button driveButton;
     private final Button[] colors=new Button[4];
 
     private boolean visible, maintenanceOpen;
@@ -184,18 +184,6 @@ public final class MainActivity extends Activity implements NavigationService.Li
         Button go=button("Tìm",true,null);
         bar.addView(go,new LinearLayout.LayoutParams(dp(68),dp(50)));
         add(panel,bar);
-        if (!weatherSearch && !originSearch) {
-            Button direct=button("Chỉ đường bằng Google Maps",false,v->{
-                String query=input.getText().toString().trim();
-                if(query.isEmpty()){input.setError("Nhập tên hoặc địa chỉ điểm đến");return;}
-                NavEngine.Point coords=PlaceSearch.parseCoords(query);
-                if(openDirections(coords==null?query:MapsDirections.point(coords),null)){
-                    ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
-                        .hideSoftInputFromWindow(input.getWindowToken(),0);
-                }
-            });
-            add(panel,direct);
-        }
         android.widget.HorizontalScrollView strip=new android.widget.HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout chips=new LinearLayout(this);
@@ -588,16 +576,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         show(routeChoicesScroll,false);
         mapAction=add(navigation,button("",false,v->{}));
         LinearLayout actions=add(navigation,new LinearLayout(this));
-        mapsButton=button("Google Maps",true,v->{
-            if(service==null || service.destination==null)return;
-            openDirections(MapsDirections.point(service.destination),service.manualStart);
-        });
-        mapsButton.setTextSize(15);
-        mapsButton.setSingleLine();
-        mapsButton.setPadding(0,0,0,0);
-        actions.addView(mapsButton,new LinearLayout.LayoutParams(0,dp(54),1.3f));
-        show(mapsButton,false);
-        driveButton=button("Đi với HUD",false,v->{
+        driveButton=button("Đi đến đây",true,v->{
             if(service!=null && service.awaitingGps()){
                 startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                 return;
@@ -611,7 +590,6 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     if(service!=null && service.canRetry()){service.useValhalla=false;service.alternate=!service.alternate;startSelected();}
                 }).setNegativeButton("Đóng",null).show();
         });
-        driveButton.setTextSize(14);
         driveButton.setSingleLine(); driveButton.setPadding(dp(4),0,dp(4),0);
         driveButton.setTypeface(Typeface.DEFAULT_BOLD);
         actions.addView(driveButton,new LinearLayout.LayoutParams(0,dp(54),1));
@@ -881,8 +859,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         preview.routeColor=ACCENT; preview.invalidate();
         demoButton.setTag(null);
         demoButton.setBackground(face(true));
-        mapsButton.setBackground(face(true));
-        driveButton.setBackground(face(false));
+        driveButton.setBackground(face(true));
         connect.setBackground(face(true));
         update.setBackground(face(false));
         for(View item:dials)item.setTag(null);
@@ -892,37 +869,16 @@ public final class MainActivity extends Activity implements NavigationService.Li
         changed();
     }
 
-    private boolean openDirections(String destination, NavEngine.Point origin){
-        Uri url=Uri.parse(MapsDirections.url(destination,origin));
-        for(String pkg:new String[]{"com.google.android.apps.maps",null}){
-            Intent intent=new Intent(Intent.ACTION_VIEW,url);
-            if(pkg!=null)intent.setPackage(pkg);
-            try {
-                startActivity(intent);
-            } catch(android.content.ActivityNotFoundException | SecurityException unavailable){
-                continue;
-            }
-            if(service!=null && service.destination!=null)service.pauseForMaps();
-            return true;
-        }
-        new AlertDialog.Builder(this).setTitle("Không mở được Google Maps")
-            .setMessage("Hãy mở liên kết này trên thiết bị có trình duyệt.")
-            .setPositiveButton("Sao chép liên kết",(d,w)->getSystemService(android.content.ClipboardManager.class)
-                .setPrimaryClip(android.content.ClipData.newPlainText("Google Maps",url.toString())))
-            .setNegativeButton("Đóng",null).show();
-        return false;
-    }
-
     private void startSelected(){
         if(service==null || service.destination==null)return;
         if(!has(Manifest.permission.ACCESS_FINE_LOCATION)){
-            android.widget.Toast.makeText(this,"Cấp quyền vị trí chính xác, sau đó bấm Đi với HUD.",android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this,"Cấp quyền vị trí chính xác, sau đó bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));
             return;
         }
         android.location.LocationManager gps=getSystemService(android.location.LocationManager.class);
         if(gps!=null && !gps.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)){
-            android.widget.Toast.makeText(this,"Bật GPS rồi bấm Đi với HUD.",android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this,"Bật GPS rồi bấm Đi đến đây.",android.widget.Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
         }
         if(!service.running())begin();
@@ -1025,14 +981,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
         originButton.setText(service.manualStart==null?"Chọn điểm đi":"Đổi điểm đi");
         searchButton.setText(service.inspecting?"Đổi điểm đến":"Bạn muốn đến đâu?");
         boolean canStart=selectedPlace && (service.inspecting || service.canRetry());
-        show(mapsButton,selectedPlace && !demo && (canStart || service.isRouting()));
-        mapsButton.setText(service.manualStart==null?"Google Maps":"Xem Maps");
         show(driveButton,canStart);
-        driveButton.setText(service.awaitingGps()?"GPS":service.canRetry()?"Thử HUD":service.gpsExpired?"Thử GPS":"Đi với HUD");
+        driveButton.setText(service.awaitingGps()?"Kiểm tra GPS":service.canRetry()?"Chọn dịch vụ":service.gpsExpired?"Thử lại":"Đi đến đây");
         driveButton.setEnabled(!updating);
         LinearLayout.LayoutParams cancel=(LinearLayout.LayoutParams)demoButton.getLayoutParams();
-        if(cancel.width!=(canStart?dp(60):0)){
-            cancel.width=canStart?dp(60):0;cancel.weight=canStart?0:1;cancel.leftMargin=canStart?dp(8):0;
+        if(cancel.width!=(canStart?dp(78):0)){
+            cancel.width=canStart?dp(78):0;cancel.weight=canStart?0:1;cancel.leftMargin=canStart?dp(8):0;
             demoButton.setLayoutParams(cancel);
         }
         demoButton.setText(canStart?"Hủy":selectedPlace?"Dừng dẫn đường":demo?"■  Dừng demo":"▶  Chạy demo");
@@ -1212,7 +1166,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                     }
                 });
         } else if (service.sendsMap()) {
-            map(service.bluetooth.mapStatus(), GOOD, "Chọn điểm đến và bấm Đi với HUD để tải tuyến trực tuyến.",null,null);
+            map(service.bluetooth.mapStatus(), GOOD, "Chọn điểm đến và bấm Đi đến đây để tải tuyến trực tuyến.",null,null);
         } else if (ready) {
             map(service.bluetooth.mapStatus(), WAIT, "Kiểm tra GPS, mạng và chế độ BLE cơ bản.", null, null);
         } else {

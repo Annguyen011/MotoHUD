@@ -49,9 +49,9 @@ pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Opt
     Some((first as u16, last as u16))
 }
 
-pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64 }
+pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, pub scrolling:bool }
 impl Default for Portrait {
-    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0 } }
+    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, scrolling:false } }
 }
 impl OriginDimensions for Portrait {
     fn size(&self) -> Size { Size::new(WIDTH.into(),HEIGHT.into()) }
@@ -75,6 +75,8 @@ impl Portrait {
     }
     pub fn compose(&mut self, logical:&Framebuffer, state:&DisplayState, map:Option<&MapTexture>, has_scene:bool, now: u64){
         self.now = now;
+        self.scrolling=false;
+        if state.destination.is_none() { self.pin_label.clear(); }
         if let Some(selected)=state.faces.launcher {
             self.pixels.fill(BG);
             self.centered(Face::Medium,"Tiện ích",86,30,164,WHITE);
@@ -97,7 +99,7 @@ impl Portrait {
             self.plate(6,49,166,136,14,DIAL);
             let info=state.faces.phone.as_deref();
             let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
-            self.centered(Face::Medium,model,86,77,152,WHITE);
+            self.centered_scrolled(Face::Medium,model,86,77,152,WHITE);
             self.centered(Face::Small,if state.connected{"BLE đã nối"}else{"Mở MotoHUD"},86,111,150,
                 if state.connected{ACTIVE}else{AMBER});
             let net=match info.map(|p|p.0){
@@ -233,10 +235,10 @@ impl Portrait {
         }
         let left = x - room / 2;
         let span = tw - room;
-        let cycle = span + 120;
-        let phase = ((self.now / 20) as i32) % cycle;
-        let px = if phase < span { left - phase } else { left - span };
-        text::draw_into(&mut self.pixels, WIDTH as usize, face, value, px, y, ink);
+        self.scrolling=true;
+        let phase = self.now % (span as u64 * 28 + 2200);
+        let offset = (phase.saturating_sub(900) / 28).min(span as u64) as i32;
+        text::draw_window(&mut self.pixels, WIDTH as usize, face, value, left-offset, y, ink,left,left+room);
     }
 
     fn number(&mut self, value: &str, x: i32, y: i32, room: i32, ink: Rgb565) {
@@ -358,7 +360,15 @@ impl Portrait {
     fn destination_card(&mut self, pin:&(u8,Option<u8>,String), map:Option<&MapTexture>){
         self.pixels.fill(BG);
         self.centered(Face::Small,"ĐIỂM ĐẾN",86,17,164,ACTIVE);
-        self.centered(Face::Medium,&pin.2,86,45,164,WHITE);
+        // Repeated BLE heartbeats and map/stage changes keep the same scroll position.
+        if self.pin_label != pin.2 {
+            self.pin_label.clone_from(&pin.2);
+            self.pin_since=self.now;
+        }
+        let now=self.now;
+        self.now=now.saturating_sub(self.pin_since);
+        self.centered_scrolled(Face::Medium,&pin.2,86,45,164,WHITE);
+        self.now=now;
         let ground=map.filter(|m|pin.1==Some(m.id()));
         if let Some(tex)=ground {
             for y in 0..200usize {
@@ -660,6 +670,30 @@ mod tests {
         out.compose(&Framebuffer::default(),&state,None,false,0);
         assert_eq!(out.pixels,mismatched);
         preview(&out,"lcd147-no-map");
+    }
+
+    #[test]
+    fn destination_scroll_follows_label_not_ble_refresh() {
+        let (mut state,_)=demo_fixture();
+        state.navigation=None;
+        let mut out=Portrait::default();
+        let src=Framebuffer::default();
+        let long="VKU · Đường Trần Đại Nghĩa · Đại học Việt Hàn";
+        state.destination=Some(std::sync::Arc::new((1,None,long.into())));
+        out.compose(&src,&state,None,false,7111);
+        let first=out.pixels[30*172..60*172].to_vec();
+        assert!(out.scrolling);
+        out.compose(&src,&state,None,false,7900);
+        assert_eq!(first,out.pixels[30*172..60*172]);
+        state.destination=Some(std::sync::Arc::new((2,None,long.into())));
+        out.compose(&src,&state,None,false,9111);
+        assert_ne!(first,out.pixels[30*172..60*172]);
+        for line in out.pixels[30*172..60*172].chunks_exact(172) {
+            assert!(line[..4].iter().chain(&line[168..]).all(|c|*c==BG));
+        }
+        state.destination=Some(std::sync::Arc::new((1,None,"VKU".into())));
+        out.compose(&src,&state,None,false,10111);
+        assert!(!out.scrolling);
     }
 
     #[test] fn destination_pin_without_gps_is_not_a_rider() {

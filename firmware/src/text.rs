@@ -92,16 +92,22 @@ pub fn draw(c: &mut Framebuffer, face: Face, text: &str, x: i32, y: i32, color: 
 
 /// Draw the same antialiased Vietnamese font directly on a rectangular display.
 pub(crate) fn draw_into(pixels: &mut [Rgb565], width: usize, face: Face, text: &str, x: i32, y: i32, color: Rgb565) {
+    draw_window(pixels,width,face,text,x,y,color,0,width as i32);
+}
+
+pub(crate) fn draw_window(pixels: &mut [Rgb565], width: usize, face: Face, text: &str, x: i32, y: i32, color: Rgb565, left:i32, right:i32) {
     let Some(tall) = glyph(face, '0') else { return };
     let top = y - tall.top - tall.height as i32 / 2;
     let mut pen = x;
     let height = (pixels.len() / width) as i32;
     let size = width as i32;
     for g in text.chars().filter_map(|c| glyph(face, c)) {
+        if pen + g.left >= right { break; }
+        if pen + g.left + g.width as i32 <= left { pen += g.advance; continue; }
         for (row, line) in g.cover.chunks_exact(g.width.max(1)).enumerate() {
             for (col, &cover) in line.iter().enumerate() {
                 let (px, py) = (pen + g.left + col as i32, top + g.top + row as i32);
-                if cover == 0 || !(0..size).contains(&px) || !(0..height).contains(&py) {
+                if cover == 0 || !(left..right).contains(&px) || !(0..size).contains(&px) || !(0..height).contains(&py) {
                     continue;
                 }
                 let pixel = &mut pixels[(py * size + px) as usize];

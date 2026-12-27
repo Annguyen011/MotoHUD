@@ -21,6 +21,15 @@ public final class NavPacketTest {
         require(small.length==29 && small[20]==2 && small[23]==-10 && small[27]==30);
         require(NavPacket.fitRoute(base,road,100).length==37);
         String dest="Đường Nguyễn Huệ, Quận 1";
+        String campus="VKU · 470 Trần Đại Nghĩa · Đại học Công nghệ Thông tin và Truyền thông Việt Hàn";
+        byte[] full=NavPacket.destination(campus,1,-1,247);
+        require(full.length>64 && campus.equals(new String(full,4,full.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        for(int mtu:new int[]{23,64,100,247,517}){
+            String longName=campus+campus+campus;
+            byte[] capped=NavPacket.destination(longName,1,-1,mtu);
+            require(capped.length<=Math.min(244,mtu-3));
+            require(longName.startsWith(new String(capped,4,capped.length-4,java.nio.charset.StandardCharsets.UTF_8)));
+        }
         byte[] pin=NavPacket.destination(dest,1,255,23);
         require(pin.length<=20 && pin[0]==7 && pin[1]==1 && pin[2]==1 && (pin[3]&255)==255);
         require(dest.startsWith(new String(pin,4,pin.length-4,java.nio.charset.StandardCharsets.UTF_8)));

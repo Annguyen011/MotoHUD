@@ -1,3 +1,9 @@
+## Android 0.17 and LCD147 destination marquee
+
+- Supersedes 0.16. Search, preview and navigation stay inside MotoHUD. No Google Maps handoff. The online OSRM and optional Valhalla car profiles still require network access. For a TLS failure during search, routing or tile fetch the app retries once with Conscrypt Android 2.10.0 (Apache 2.0, https://github.com/google/conscrypt), retaining system trust checks and hostname verification. No cleartext fallback. The SDK build verifies the Maven Central AAR digest before packaging its native libraries.
+- Update both ends. Type 7 destination labels now use up to min(MTU - 7, 240) UTF-8 bytes. Older firmware rejects labels above 60 bytes. Very long labels or a small negotiated MTU can still truncate the end. On LCD147 the destination scrolls left after 900 ms, pauses at the end for 1300 ms, then repeats. Label changes restart the animation. Scroll windows clip glyphs and redraw while text overflows even with no active navigation.
+- Device checks pending. Try a long Vietnamese campus label with and without GPS, a short name, Wi-Fi and cellular routing, and a full drive including BLE reconnection. Mock interface compilation and host tests do not verify the real Android and ESP-IDF builds or server availability.
+
 ## Android 0.16 – Direct directions
 
 - Tap Google Maps after choosing a destination, or enter a name/address in search and tap Chỉ đường bằng Google Maps. The latter works even when local geocoding fails. This is an explicit handoff to Google Maps, then the system HTTPS handler if the app is unavailable. A link can be copied manually if neither opens.

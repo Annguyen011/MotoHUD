@@ -296,26 +296,6 @@ public final class NavigationService extends Service implements LocationListener
         });
     }
 
-    // Preserve the pin for Back, but prevent a late GPS/network result starting a second trip.
-    void pauseForMaps() {
-        if(destination==null)return;
-        generation++;
-        cancelPreviewRequest();
-        cancelRequest();
-        endGpsWait();
-        needsPreview=false;
-        routing=navigating=gpsExpired=false;
-        inspecting=true;
-        drive=lastKnownRoute=null;
-        previewShape=null;
-        previewGuidance=false;
-        arrivedSince=-1;
-        previewStatus="Đã mở Maps trên điện thoại · HUD tạm dừng";
-        bluetooth.clearScreen();
-        follow();
-        changed();
-    }
-
     void cancelDrive() {
         generation++;
         cancelPreviewRequest();
@@ -475,7 +455,7 @@ public final class NavigationService extends Service implements LocationListener
         deadline=()->{
             if(token!=generation || !routing)return;
             generation++;cancelRequest();routing=false;
-            routeStatus="Máy chủ tính tuyến quá 16 giây · Thử lại hoặc mở Maps";
+            routeStatus="Máy chủ tính tuyến quá 16 giây · Chọn dịch vụ khác trong MotoHUD";
             changed();
         };
         main.postDelayed(deadline,16000);

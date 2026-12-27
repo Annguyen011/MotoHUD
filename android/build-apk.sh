@@ -35,10 +35,25 @@ mkdir -p "$staging/classes" "$staging/dex"
 "$tools_dir/aapt2" link -I "$platform_jar" --manifest "$source_root/AndroidManifest.xml" \
     -o "$staging/unsigned.apk" "$staging/resources.zip"
 
+# Use the same Android TLS provider as the Gradle variant.
+aar="$versions/conscrypt-android-2.10.0.aar"
+digest=ac0f6c1b6ae6625603b8f68bb1dd5b9120115d97f2428e98679bf97c3e520551
+if [[ ! -s "$aar" || "$(sha256sum <"$aar" | cut -d' ' -f1)" != "$digest" ]]; then
+    curl -fLsS --retry 2 "https://repo.maven.apache.org/maven2/org/conscrypt/conscrypt-android/2.10.0/conscrypt-android-2.10.0.aar" -o "$staging/tls.aar"
+    echo "$digest  $staging/tls.aar" | sha256sum -c -
+    mv "$staging/tls.aar" "$aar"
+fi
+(
+    cd "$staging"
+    unzip -q "$aar" classes.jar 'jni/*/*.so'
+    mv classes.jar tls.jar
+    mv jni lib
+    zip -q unsigned.apk lib/*/*.so
+)
 for file in "$source_root/aidl/com/wazemod/api/"*.aidl; do
     "$tools_dir/aidl" "-p$platform_dir/framework.aidl" "-I$source_root/aidl" "-o$staging/generated" "$file"
 done
-"$jdk_dir/bin/javac" --release 8 -classpath "$platform_jar" -d "$staging/classes" \
+"$jdk_dir/bin/javac" --release 8 -classpath "$platform_jar:$staging/tls.jar" -d "$staging/classes" \
     "$source_root/java/vn/waydial/app/"*.java "$staging/generated/com/wazemod/api/"*.java
 "$jdk_dir/bin/jar" cf "$staging/classes.jar" -C "$staging/classes" .
 r8_jar="$versions/r8-8.10.24.jar"
@@ -48,7 +63,7 @@ if [[ ! -s "$r8_jar" ]]; then
     mv "$staging/r8.jar" "$r8_jar"
 fi
 "$jdk_dir/bin/java" -cp "$r8_jar" com.android.tools.r8.D8 --min-api 26 --lib "$platform_jar" \
-    --output "$staging/dex" "$staging/classes.jar"
+    --output "$staging/dex" "$staging/classes.jar" "$staging/tls.jar"
 zip -jq "$staging/unsigned.apk" "$staging/dex/classes.dex"
 "$tools_dir/zipalign" -p -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
 

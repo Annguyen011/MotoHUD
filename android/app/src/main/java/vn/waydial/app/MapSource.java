@@ -133,8 +133,16 @@ final class MapSource {
 
     static byte[] download(String address) throws IOException {
         URL url = new URL(address);
+        try { return downloadTile(url,false); }
+        catch (javax.net.ssl.SSLException error) {
+            if(!NavigationHttps.available() || Thread.currentThread().isInterrupted())throw error;
+            return downloadTile(url,true);
+        }
+    }
+
+    private static byte[] downloadTile(URL url,boolean alternateTls) throws IOException {
         if (!"https".equals(url.getProtocol())) throw new IOException("Map source is not HTTPS");
-        HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+        HttpsURLConnection connection = NavigationHttps.open(url,alternateTls);
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(12000);
         connection.setInstanceFollowRedirects(false);

@@ -570,7 +570,7 @@ impl<'a> Message<'a> {
             7 if data == [0] => Self::Destination(None),
             7 => {
                 let (&[stage,has_map,id],name) = data.split_first_chunk()?;
-                if !(1..=5).contains(&stage) || has_map>1 || name.is_empty() || name.len()>60 {return None;}
+                if !(1..=5).contains(&stage) || has_map>1 || name.is_empty() || name.len()>240 {return None;}
                 let label=std::str::from_utf8(name).ok()?;
                 if label.chars().any(char::is_control){return None;}
                 Self::Destination(Some((stage,(has_map==1).then_some(id),label.to_owned())))
@@ -700,6 +700,11 @@ mod tests {
         assert_eq!(Message::decode(&[8,83]),Some(Message::Battery(83)));
         assert_eq!(Message::decode(&[8,101]),None);
         assert_eq!(Message::decode(&[2]),Some(Message::ClearWeather));
+        let mut long_pin=vec![7,1,0,0];
+        long_pin.extend_from_slice("Đ".repeat(120).as_bytes());
+        assert!(matches!(Message::decode(&long_pin),Some(Message::Destination(Some(_)))));
+        long_pin.push(b'A');
+        assert!(Message::decode(&long_pin).is_none());
         assert_eq!(Message::decode(&[7,0]),Some(Message::Destination(None)));
         assert_eq!(Message::decode(&[7,1,1,255,b'A']),Some(Message::Destination(Some((1,Some(255),"A".into())))));
         for bad in [&[7,1][..], &[7,1,1,0,0xff], &[7,6,0,0,b'A']] {assert_eq!(Message::decode(bad),None);}

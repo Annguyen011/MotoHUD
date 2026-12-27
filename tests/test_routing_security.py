@@ -4,6 +4,20 @@ import unittest
 import xml.etree.ElementTree as ET
 
 class RoutingSecurity(unittest.TestCase):
+    def test_native_directions(self):
+        src=Path(__file__).resolve().parents[1]/"android/app/src/main/java/vn/waydial/app"
+        activity=(src/"MainActivity.java").read_text()
+        self.assertNotIn("www.google.com/maps/dir",activity)
+        self.assertNotIn("MapsDirections",activity)
+        self.assertIn("service.startDrive()",activity)
+        for name in ("DriveApi","MapSource"):
+            code=(src/(name+".java")).read_text()
+            self.assertIn("NavigationHttps.open",code)
+            self.assertIn("SSLException",code)
+        tls=(src/"NavigationHttps.java").read_text()
+        self.assertNotIn("setHostnameVerifier",tls)
+        self.assertNotIn("checkServerTrusted",tls)
+
     def test_https_scoped_roots(self):
         main = Path(__file__).resolve().parents[1] / "android/app/src/main"
         android = "{http://schemas.android.com/apk/res/android}"

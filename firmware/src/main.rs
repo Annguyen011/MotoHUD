@@ -180,15 +180,8 @@ mod device {
             let feedback=if state.passkey.is_some() || state.update!=Update::Idle {0}
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
-            // Long street/alert labels slide, so repaint on the scroll step while stopped or crawling,
-            // where the map is static and dirty-row diffing sends only the text rows. When moving
-            // faster the existing frame/GPS repaints already refresh the view (without re-sending
-            // the whole map every 20 ms, which would flood the LCD SPI).
-            let guiding = state.navigation.filter(|nav| nav.has(GUIDANCE));
-            let scrolling = matches!(state.view, View::Map | View::Bike | View::Turn)
-                && state.update == Update::Idle && state.passkey.is_none() && !state.lighting
-                && guiding.is_some_and(|nav| nav.speed_tenths < 300);
-            let scroll_due = scrolling && now.saturating_sub(last_scroll_paint) >= 20;
+            // Only schedule animation when the last frame actually had overflowing text.
+            let scroll_due = portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 28;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {
                 last_feedback=feedback;
                 last_scroll_paint=now;

@@ -52,7 +52,7 @@ final class NavPacket {
         if(stage==0)return new byte[]{7,0};
         if(stage<1 || stage>5 || name==null)throw new IllegalArgumentException();
         byte[] text=name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        int n=Math.min(text.length,Math.min(60,Math.max(23,mtu)-7));
+        int n=Math.min(text.length,Math.min(240,Math.max(23,mtu)-7));
         while(n>0 && n<text.length && (text[n]&0xc0)==0x80)n--;
         return ByteBuffer.allocate(4+n).put((byte)7).put((byte)stage)
             .put((byte)(mapId<0?0:1)).put((byte)Math.max(0,mapId)).put(text,0,n).array();
