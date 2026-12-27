@@ -33,8 +33,18 @@ fi
 signing_key="$(cd "$(dirname "$signing_key")" && pwd)/$(basename "$signing_key")"
 
 # ESP-IDF and its compiler tools require a build path without spaces.
+# Prefer persistent NVMe cache under ~/.cache (reusing existing ESP-IDF installs
+# and avoiding small RAM-backed /tmp tmpfs exhaustion).
 workspace_id=$(printf '%s' "$firmware_dir" | cksum | awk '{print $1}')
-cache=${WAYDIAL_RUST_BUILD_DIR:-"${TMPDIR:-/tmp}/waydial-esp-$UID-$workspace_id"}
+default_cache="${TMPDIR:-/tmp}/waydial-esp-$UID-$workspace_id"
+if [[ -n "${HOME:-}" && "$HOME" != *[[:space:]]* ]]; then
+    if [[ -d "$HOME/.cache/waydial-esp-build" ]]; then
+        default_cache="$HOME/.cache/waydial-esp-build"
+    else
+        default_cache="$HOME/.cache/waydial-esp-$UID-$workspace_id"
+    fi
+fi
+cache=${WAYDIAL_RUST_BUILD_DIR:-"$default_cache"}
 mkdir -p "$cache" "$firmware_dir/.build"
 rm -f "$firmware_dir/.build/last-elf"
 cache=$(cd "$cache" && pwd -P)

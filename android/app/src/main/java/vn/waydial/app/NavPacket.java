@@ -89,6 +89,36 @@ final class NavPacket {
         return java.util.Arrays.copyOf(bytes, n);
     }
 
+    /**
+     * LCD147 authenticated extras type 12: deep ESP32-S3 customization profile
+     * (6 themes, 4 portrait clock styles, 3 speed gauge styles, unit, pulse, ceiling, rider tag).
+     */
+    static byte[] customHud(int theme, int clockStyle, int gaugeStyle, boolean unitMph,
+                            boolean overspeedPulse, boolean showClockHud, boolean autoBright,
+                            boolean rainLock, int speedWarnKmh, String riderTag) {
+        int t = ((theme % 6) + 6) % 6;
+        int clk = ((clockStyle % 4) + 4) % 4;
+        int gau = ((gaugeStyle % 3) + 3) % 3;
+        int flags = (unitMph ? 1 : 0)
+            | (overspeedPulse ? 2 : 0)
+            | (showClockHud ? 4 : 0)
+            | (autoBright ? 8 : 0)
+            | (rainLock ? 16 : 0);
+        int warn = speedWarnKmh <= 0 ? 0 : Math.max(30, Math.min(150, speedWarnKmh));
+        byte[] tagBytes = utf8Trim(riderTag, 24);
+        return ByteBuffer.allocate(8 + tagBytes.length)
+            .put((byte) 12)
+            .put((byte) 1)
+            .put((byte) t)
+            .put((byte) clk)
+            .put((byte) gau)
+            .put((byte) flags)
+            .put((byte) warn)
+            .put((byte) tagBytes.length)
+            .put(tagBytes)
+            .array();
+    }
+
     static byte[] demo(byte[] packet) {
         // A copy protects queued real navigation packets from being relabelled.
         byte[] labelled = packet.clone();

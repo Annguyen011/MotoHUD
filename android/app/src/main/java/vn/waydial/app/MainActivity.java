@@ -54,6 +54,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private String lastRecentKey = "", lastHomeRecentKey = "", lastUpcomingKey = "", lastDevicesKey = "";
     private int lastEspFabKey = -1, lastHudKey = -1, lastGpsKey = -1, lastMapKey = -1, lastMotoKey = -1;
     private int lastDemoSpeedKey = -1, lastDemoAlertKey = -1, lastDemoTurnKey = -1, lastDemoVehKey = -1, lastDemoDialKey = -1;
+    private int lastCustomThemeKey = -1, lastCustomClockKey = -1, lastCustomGaugeKey = -1, lastCustomWarnKey = -1;
+    private boolean darkMap;
+    private Button mapThemeBtn, quickHomeBtn, quickWorkBtn, customTagBtn;
+    private final Button[] customThemeBtns = new Button[6];
+    private final Button[] customClockBtns = new Button[4];
+    private final Button[] customGaugeBtns = new Button[3];
+    private final Button[] customWarnBtns = new Button[6];
+    private android.widget.Switch customMphSwitch, customPulseSwitch, customClockBarSwitch;
     private boolean batteryIgnored = true, lastActiveRide = false, firstTabSelect = true;
     private final java.text.SimpleDateFormat clockFmt = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
     private final java.util.Date clockDate = new java.util.Date();
@@ -115,6 +123,110 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private final android.util.LruCache<String,DriveApi.SearchResult> hits=new android.util.LruCache<>(20);
     private boolean stayAwake;
     private boolean recentLoaded;
+    private void haptic(View v) {
+        if (v != null) v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    private DriveApi.Destination savedPlace(String slot) {
+        android.content.SharedPreferences sp = getSharedPreferences("saved_places", MODE_PRIVATE);
+        String label = sp.getString(slot + "_label", "");
+        if (label == null || label.isEmpty()) return null;
+        double lat = Double.longBitsToDouble(sp.getLong(slot + "_lat", 0L));
+        double lon = Double.longBitsToDouble(sp.getLong(slot + "_lon", 0L));
+        String sub = sp.getString(slot + "_sub", "");
+        if (!Double.isFinite(lat) || !Double.isFinite(lon) || (lat == 0 && lon == 0)) return null;
+        return new DriveApi.Destination(lat, lon, label, sub);
+    }
+
+    private void putSavedPlace(String slot, DriveApi.Destination dest) {
+        android.content.SharedPreferences.Editor ed = getSharedPreferences("saved_places", MODE_PRIVATE).edit();
+        if (dest == null) {
+            ed.remove(slot + "_label").remove(slot + "_lat").remove(slot + "_lon").remove(slot + "_sub").apply();
+        } else {
+            ed.putString(slot + "_label", dest.label)
+                .putString(slot + "_sub", dest.subtitle)
+                .putLong(slot + "_lat", Double.doubleToRawLongBits(dest.lat))
+                .putLong(slot + "_lon", Double.doubleToRawLongBits(dest.lon))
+                .apply();
+        }
+        refreshSavedShortcuts();
+    }
+
+    private void refreshSavedShortcuts() {
+        if (quickHomeBtn != null) {
+            DriveApi.Destination h = savedPlace("home");
+            setTextIf(quickHomeBtn, h == null ? "🏠 Lưu Nhà" : ("🏠 " + (h.title().length() > 14 ? h.title().substring(0, 13) + "…" : h.title())));
+        }
+        if (quickWorkBtn != null) {
+            DriveApi.Destination w = savedPlace("work");
+            setTextIf(quickWorkBtn, w == null ? "💼 Lưu Công ty" : ("💼 " + (w.title().length() > 14 ? w.title().substring(0, 13) + "…" : w.title())));
+        }
+    }
+
+    private void openSavedPlaceMenu(String slot, String slotName) {
+        loadRecent();
+        DriveApi.Destination existing = savedPlace(slot);
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        if (service != null && service.searchOrigin() != null) {
+            final NavEngine.Point cur = service.searchOrigin();
+            choices.add("📍 Lưu vị trí GPS hiện tại");
+            actions.add(() -> {
+                putSavedPlace(slot, new DriveApi.Destination(cur.lat, cur.lon, slotName,
+                    String.format(java.util.Locale.US, "%.5f, %.5f", cur.lat, cur.lon)));
+                android.widget.Toast.makeText(this, "Đã lưu " + slotName, android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+        for (int i = 0; i < Math.min(5, recent.size()); i++) {
+            final DriveApi.Destination r = recent.get(i);
+            choices.add("🕒 " + r.title());
+            actions.add(() -> {
+                putSavedPlace(slot, r);
+                android.widget.Toast.makeText(this, "Đã gán " + slotName + ": " + r.title(), android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+        if (existing != null) {
+            choices.add("🗑 Xóa " + slotName);
+            actions.add(() -> putSavedPlace(slot, null));
+        }
+        if (choices.isEmpty()) {
+            android.widget.Toast.makeText(this, "Tìm một địa điểm trước hoặc bật GPS để lưu " + slotName, android.widget.Toast.LENGTH_SHORT).show();
+            weatherSearch = false; originSearch = false; searchDialog();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Cài đặt nhanh · " + slotName)
+            .setItems(choices.toArray(new String[0]), (d, which) -> actions.get(which).run())
+            .setNegativeButton("Đóng", null)
+            .show();
+    }
+
+    private void editRiderTagDialog() {
+        if (service == null) return;
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setSingleLine(true);
+        et.setHint("VD: SH150i · 43-D1");
+        et.setText(service.bluetooth.hudRiderTag());
+        et.setSelection(et.getText().length());
+        et.setPadding(dp(18), dp(14), dp(18), dp(14));
+        new AlertDialog.Builder(this)
+            .setTitle("Biển tên / Biệt danh trên ESP32")
+            .setMessage("Hiển thị trên mặt đồng hồ và trang Trạng thái ESP32 (tối đa 24 byte UTF-8).")
+            .setView(et)
+            .setPositiveButton("Lưu & Gửi HUD", (d, w) -> {
+                if (service == null) return;
+                service.bluetooth.setHudRiderTag(et.getText().toString());
+                changed();
+            })
+            .setNeutralButton("Xóa", (d, w) -> {
+                if (service == null) return;
+                service.bluetooth.setHudRiderTag("");
+                changed();
+            })
+            .setNegativeButton("Hủy", null)
+            .show();
+    }
+
     private void loadRecent() {
         if (recentLoaded) return;
         recentLoaded = true;
@@ -319,6 +431,15 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 }
             }
             String key = normalized(typed);
+            if (!weatherSearch) {
+                for (String[] slot : new String[][]{{"home", "Nhà"}, {"work", "Công ty"}}) {
+                    DriveApi.Destination sp = savedPlace(slot[0]);
+                    if (sp != null && (key.isEmpty() || normalized(sp.label).contains(key) || normalized(slot[1]).contains(key))) {
+                        placeRow(rows, dialog, new DriveApi.Destination(sp.lat, sp.lon,
+                            (slot[0].equals("home") ? "🏠 " : "💼 ") + sp.label, sp.subtitle), false, origin);
+                    }
+                }
+            }
             for (DriveApi.Destination place : recent) {
                 if (key.isEmpty() || normalized(place.label).contains(key)) {
                     placeRow(rows, dialog, place, true, origin);
@@ -415,7 +536,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 showLocal.run();
                 String q = s.toString().trim();
                 if (q.length() >= 2 && PlaceSearch.parseCoords(q) == null && !Campus.isSpecificCampusQuery(q)) {
-                    searchHandler.postDelayed(debounceRef[0], 250);
+                    searchHandler.postDelayed(debounceRef[0], 150);
                 }
             }
         });
@@ -618,8 +739,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
         // TAB 1 — BẢN ĐỒ (Interactive Full-Bleed MapPreview)
         // =========================================================================
         home = new FrameLayout(this);
-        home.setBackgroundColor(darkMode ? 0xff0e1419 : 0xffedf2ef);
+        darkMap = getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("dark_map", darkMode);
+        home.setBackgroundColor(darkMap ? 0xff0b1218 : 0xffedf2ef);
         preview = new MapPreview(this);
+        preview.setDarkMap(darkMap);
         preview.onPin = this::choosePin;
         preview.onTap = () -> {
             chromeHidden = !chromeHidden;
@@ -850,15 +973,24 @@ public final class MainActivity extends Activity implements NavigationService.Li
         home.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         mapTools = column();
-        Button plus = button("+", false, v -> preview.zoomBy(1.3f));
-        Button minus = button("−", false, v -> preview.zoomBy(1 / 1.3f));
-        Button gps = button("◎", false, v -> preview.recenter());
+        mapThemeBtn = button(darkMap ? "☀" : "🌙", false, v -> {
+            haptic(v);
+            darkMap = !darkMap;
+            getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("dark_map", darkMap).apply();
+            preview.setDarkMap(darkMap);
+            home.setBackgroundColor(darkMap ? 0xff0b1218 : 0xffedf2ef);
+            mapThemeBtn.setText(darkMap ? "☀" : "🌙");
+        });
+        mapThemeBtn.setTextSize(16); mapThemeBtn.setSingleLine(); mapThemeBtn.setPadding(0, 0, 0, 0);
+        Button plus = button("+", false, v -> { haptic(v); preview.zoomBy(1.3f); });
+        Button minus = button("−", false, v -> { haptic(v); preview.zoomBy(1 / 1.3f); });
+        Button gps = button("◎", false, v -> { haptic(v); preview.recenter(); });
         gps.setTextSize(18); gps.setSingleLine(); gps.setPadding(0, 0, 0, 0);
-        fitButton = button("⤢", false, v -> preview.fitRoute());
+        fitButton = button("⤢", false, v -> { haptic(v); preview.fitRoute(); });
         fitButton.setTextSize(16); fitButton.setSingleLine(); fitButton.setPadding(0, 0, 0, 0);
-        expand = button("⛶", false, v -> wide(!expanded));
+        expand = button("⛶", false, v -> { haptic(v); wide(!expanded); });
         expand.setTextSize(16); expand.setSingleLine(); expand.setPadding(0, 0, 0, 0);
-        for (Button action : new Button[]{expand, fitButton, plus, minus, gps}) {
+        for (Button action : new Button[]{mapThemeBtn, expand, fitButton, plus, minus, gps}) {
             action.setBackground(shapeBorder(darkMode ? 0xee15171a : 0xf7ffffff, borderInk(), 23));
             action.setElevation(dp(6));
             action.setMinHeight(0);
@@ -1076,6 +1208,129 @@ public final class MainActivity extends Activity implements NavigationService.Li
             if (i % 3 != 0) lp.leftMargin = dp(6);
             displayRow.addView(choice, lp);
         }
+
+        // Section 1.5: 🎨 Studio Tùy biến ESP32-S3 (PRO) — Live-synced to ESP32 NVS!
+        addSectionTitle(page, "🎨 Tùy biến ESP32-S3 Pro");
+        LinearLayout studio = groupedCard(page);
+        studio.addView(text("6 Bảng màu chủ đề (đổi trực tiếp lên HUD)", 13, MUTED, false));
+        String[] themeLabels = {"Emerald", "Cyber", "Ducati", "Porsche", "Ice", "Ghost"};
+        int[] themeColors = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
+        LinearLayout thRow = null;
+        for (int i = 0; i < 6; i++) {
+            if (i % 3 == 0) {
+                thRow = new LinearLayout(this);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.topMargin = dp(8);
+                studio.addView(thRow, rlp);
+            }
+            final int tIdx = i;
+            Button b = button("● " + themeLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) { service.bluetooth.setHudTheme(tIdx); changed(); }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(4), 0, dp(4), 0);
+            b.setTextColor(themeColors[i]);
+            customThemeBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i % 3 != 0) lp.leftMargin = dp(6);
+            thRow.addView(b, lp);
+        }
+
+        studio.addView(dividerLine());
+        studio.addView(text("4 Mặt đồng hồ dọc 1:1 (chế độ Số lớn)", 13, MUTED, false));
+        String[] clkLabels = {"Số lớn", "Tua máy", "Tối giản", "Thể thao"};
+        LinearLayout clkRow = new LinearLayout(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = dp(8);
+        for (int i = 0; i < 4; i++) {
+            final int cIdx = i;
+            Button b = button(clkLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) {
+                    service.bluetooth.setHudClockStyle(cIdx);
+                    service.bluetooth.chooseDial(0);
+                    if (service.destination == null && !service.demoActive()) service.bluetooth.chooseView(3);
+                    changed();
+                }
+            });
+            b.setTextSize(11); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(2), 0, dp(2), 0);
+            customClockBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1);
+            if (i > 0) lp.leftMargin = dp(5);
+            clkRow.addView(b, lp);
+        }
+        studio.addView(clkRow, clp);
+
+        studio.addView(dividerLine());
+        studio.addView(text("Kiểu thanh tốc độ khi lái", 13, MUTED, false));
+        String[] gauLabels = {"16 vạch Sport", "Thanh Neon", "Tối giản"};
+        LinearLayout gauRow = new LinearLayout(this);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, -2);
+        glp.topMargin = dp(8);
+        for (int i = 0; i < 3; i++) {
+            final int gIdx = i;
+            Button b = button(gauLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) { service.bluetooth.setHudGaugeStyle(gIdx); changed(); }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(2), 0, dp(2), 0);
+            customGaugeBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1);
+            if (i > 0) lp.leftMargin = dp(6);
+            gauRow.addView(b, lp);
+        }
+        studio.addView(gauRow, glp);
+
+        studio.addView(dividerLine());
+        studio.addView(text("Cảnh báo trần tốc độ cá nhân (km/h)", 13, MUTED, false));
+        int[] warnVals = {0, 50, 60, 70, 80, 100};
+        LinearLayout warnRow = new LinearLayout(this);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
+        wlp.topMargin = dp(8);
+        for (int i = 0; i < 6; i++) {
+            final int wVal = warnVals[i];
+            Button b = button(wVal == 0 ? "Tắt" : String.valueOf(wVal), false, v -> {
+                haptic(v);
+                if (service != null) { service.bluetooth.setHudSpeedWarnKmh(wVal); changed(); }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(0, 0, 0, 0);
+            customWarnBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
+            if (i > 0) lp.leftMargin = dp(4);
+            warnRow.addView(b, lp);
+        }
+        studio.addView(warnRow, wlp);
+
+        studio.addView(dividerLine());
+        customMphSwitch = styledSwitch("Hiển thị đơn vị dặm/giờ (mph)", false, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudUnitMph() != on) {
+                service.bluetooth.setHudUnitMph(on);
+            }
+        });
+        studio.addView(customMphSwitch);
+        studio.addView(dividerLine());
+        customPulseSwitch = styledSwitch("Nháy viền đỏ khi vượt tốc độ", true, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudOverspeedPulse() != on) {
+                service.bluetooth.setHudOverspeedPulse(on);
+            }
+        });
+        studio.addView(customPulseSwitch);
+        studio.addView(dividerLine());
+        customClockBarSwitch = styledSwitch("Hiện giờ & pin trên thanh HUD", true, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudShowClockBar() != on) {
+                service.bluetooth.setHudShowClockBar(on);
+            }
+        });
+        studio.addView(customClockBarSwitch);
+        studio.addView(dividerLine());
+        customTagBtn = button("🏷 Biển tên Rider: Chưa đặt (chạm để sửa)", false, v -> {
+            haptic(v);
+            editRiderTagDialog();
+        });
+        customTagBtn.setTextSize(13); customTagBtn.setMinHeight(dp(42));
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-1, dp(42));
+        tagLp.topMargin = dp(4);
+        studio.addView(customTagBtn, tagLp);
 
         // Section 2: Dẫn đường
         addSectionTitle(page, "Dẫn đường");
@@ -1368,6 +1623,37 @@ public final class MainActivity extends Activity implements NavigationService.Li
         }
         searchPill.addView(modeSeg, new LinearLayout.LayoutParams(-2, -2));
         col.addView(searchPill, spLp);
+
+        // 2.5. Instant 1-tap Saved Shortcuts (Nhà & Công ty; long-press to edit!)
+        LinearLayout savedRow = new LinearLayout(this);
+        savedRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(-1, -2);
+        srLp.topMargin = dp(10);
+        quickHomeBtn = button("🏠 Lưu Nhà", false, v -> {
+            haptic(v);
+            DriveApi.Destination h = savedPlace("home");
+            if (h != null) choosePin(h);
+            else openSavedPlaceMenu("home", "Nhà");
+        });
+        quickHomeBtn.setOnLongClickListener(v -> { haptic(v); openSavedPlaceMenu("home", "Nhà"); return true; });
+        quickWorkBtn = button("💼 Lưu Công ty", false, v -> {
+            haptic(v);
+            DriveApi.Destination w = savedPlace("work");
+            if (w != null) choosePin(w);
+            else openSavedPlaceMenu("work", "Công ty");
+        });
+        quickWorkBtn.setOnLongClickListener(v -> { haptic(v); openSavedPlaceMenu("work", "Công ty"); return true; });
+        for (int i = 0; i < 2; i++) {
+            Button b = i == 0 ? quickHomeBtn : quickWorkBtn;
+            b.setBackground(shapeBorder(CARD, borderInk(), 16));
+            b.setTextSize(13); b.setSingleLine(); b.setMinHeight(0);
+            b.setPadding(dp(10), 0, dp(10), 0);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i == 1) blp.leftMargin = dp(8);
+            savedRow.addView(b, blp);
+        }
+        col.addView(savedRow, srLp);
+        refreshSavedShortcuts();
 
         // 3. Deep Emerald Hero Card (Miniature ESP32-S3 Bezel + Quick Controls + Resume Strip)
         LinearLayout heroCard = column();
@@ -1681,6 +1967,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             tab.addView(ic);
             tab.addView(lb);
             tab.setOnClickListener(v -> {
+                haptic(v);
                 openDemoLab(false);
                 selectTab(idx);
             });
@@ -2434,8 +2721,58 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 if (voiceSwitch != null && voiceSwitch.isChecked() != service.voiceEnabled()) voiceSwitch.setChecked(service.voiceEnabled());
                 if (rainLockSwitch != null && rainLockSwitch.isChecked() != service.bluetooth.rainLock()) rainLockSwitch.setChecked(service.bluetooth.rainLock());
                 if (autoBrightSwitch != null && autoBrightSwitch.isChecked() != service.bluetooth.autoBright()) autoBrightSwitch.setChecked(service.bluetooth.autoBright());
+                if (customMphSwitch != null && customMphSwitch.isChecked() != service.bluetooth.hudUnitMph()) customMphSwitch.setChecked(service.bluetooth.hudUnitMph());
+                if (customPulseSwitch != null && customPulseSwitch.isChecked() != service.bluetooth.hudOverspeedPulse()) customPulseSwitch.setChecked(service.bluetooth.hudOverspeedPulse());
+                if (customClockBarSwitch != null && customClockBarSwitch.isChecked() != service.bluetooth.hudShowClockBar()) customClockBarSwitch.setChecked(service.bluetooth.hudShowClockBar());
             } finally {
                 updatingSwitches = false;
+            }
+            int thKey = service.bluetooth.hudTheme();
+            if (thKey != lastCustomThemeKey) {
+                lastCustomThemeKey = thKey;
+                int[] themeColors = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
+                for (int i = 0; i < customThemeBtns.length; i++) {
+                    if (customThemeBtns[i] == null) continue;
+                    boolean on = i == thKey;
+                    GradientDrawable bg = shapeBorder(on ? tintOf(themeColors[i], 44) : SOFT, on ? themeColors[i] : borderInk(), 16);
+                    customThemeBtns[i].setBackground(bg);
+                    setColorIf(customThemeBtns[i], on ? Color.WHITE : themeColors[i]);
+                }
+            }
+            int clkKey = service.bluetooth.hudClockStyle();
+            if (clkKey != lastCustomClockKey) {
+                lastCustomClockKey = clkKey;
+                for (int i = 0; i < customClockBtns.length; i++) {
+                    if (customClockBtns[i] == null) continue;
+                    boolean on = i == clkKey;
+                    customClockBtns[i].setBackground(face(on));
+                    setColorIf(customClockBtns[i], on ? Color.WHITE : INK);
+                }
+            }
+            int gauKey = service.bluetooth.hudGaugeStyle();
+            if (gauKey != lastCustomGaugeKey) {
+                lastCustomGaugeKey = gauKey;
+                for (int i = 0; i < customGaugeBtns.length; i++) {
+                    if (customGaugeBtns[i] == null) continue;
+                    boolean on = i == gauKey;
+                    customGaugeBtns[i].setBackground(face(on));
+                    setColorIf(customGaugeBtns[i], on ? Color.WHITE : INK);
+                }
+            }
+            int warnKey = service.bluetooth.hudSpeedWarnKmh();
+            if (warnKey != lastCustomWarnKey) {
+                lastCustomWarnKey = warnKey;
+                int[] warnVals = {0, 50, 60, 70, 80, 100};
+                for (int i = 0; i < customWarnBtns.length; i++) {
+                    if (customWarnBtns[i] == null) continue;
+                    boolean on = warnVals[i] == warnKey;
+                    customWarnBtns[i].setBackground(face(on));
+                    setColorIf(customWarnBtns[i], on ? Color.WHITE : INK);
+                }
+            }
+            if (customTagBtn != null) {
+                String tag = service.bluetooth.hudRiderTag();
+                setTextIf(customTagBtn, tag.isEmpty() ? "🏷 Biển tên Rider: Chưa đặt (chạm để sửa)" : ("🏷 Biển tên: " + tag + " · Sửa"));
             }
             show(connect, !ready && !updating && hasBluetooth());
             connect.setEnabled(!busy);
@@ -2988,7 +3325,9 @@ public final class MainActivity extends Activity implements NavigationService.Li
             String idleStreet = service.destination != null ? service.destination.title()
                 : !recent.isEmpty() ? recent.get(0).title() : "ESP32-S3 HUD";
             String idleEta = previewRoute != null ? ("Đến " + formatClock(System.currentTimeMillis() + Math.round(previewRoute.durationSec * 1000.0))) : "";
+            homePreviewCard.setHudTheme(service.bluetooth.hudTheme(), service.bluetooth.hudRiderTag());
             homePreviewCard.update(false, 0, idleDist, idleStreet, "", nowClock, idleEta);
+            refreshSavedShortcuts();
 
             DriveApi.Destination quickDest = service.destination != null ? service.destination
                 : (!resumeDismissed && !recent.isEmpty() ? recent.get(0) : null);

@@ -24,8 +24,42 @@ final class DriveApi {
     private static final String USER_AGENT = "MotoHUD/0.18 (github.com/Annguyen011/MotoHUD)";
     private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
     private static final int MAX_ROUTE_BYTES = 6 * 1024 * 1024;
+    private static final long SEARCH_CACHE_TTL_MS = 300_000L;
+    private static final int SEARCH_CACHE_MAX = 64;
     private static final Object NOMINATIM_LOCK = new Object();
     private static long lastNominatimMs;
+    private static volatile boolean warmedUp;
+
+    private static final class CachedSearch {
+        final long atMs;
+        final SearchResult result;
+        CachedSearch(long atMs, SearchResult result) { this.atMs = atMs; this.result = result; }
+    }
+
+    private static final java.util.Map<String, CachedSearch> SEARCH_CACHE =
+        new java.util.LinkedHashMap<String, CachedSearch>(32, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, CachedSearch> e) {
+                return size() > SEARCH_CACHE_MAX;
+            }
+        };
+
+    /** Silently pre-warms DNS resolution for tile, search, and routing endpoints on startup. */
+    static void warmupHosts() {
+        if (warmedUp) return;
+        warmedUp = true;
+        new Thread(() -> {
+            String[] hosts = {
+                "tiles.openfreemap.org",
+                "photon.komoot.io",
+                "valhalla1.openstreetmap.de",
+                "router.project-osrm.org",
+                "routing.openstreetmap.de"
+            };
+            for (String h : hosts) {
+                try { java.net.InetAddress.getByName(h); } catch (Exception ignored) {}
+            }
+        }, "MotoHUDWarmup").start();
+    }
 
     static final class CancelledException extends InterruptedIOException {
         CancelledException() { super("cancelled"); }
@@ -137,6 +171,7 @@ final class DriveApi {
         if (!"https".equals(url.getProtocol())) throw new IOException("Endpoint is not HTTPS");
         HttpsURLConnection conn = NavigationHttps.open(url,alternateTls);
         if (token != null) token.attach(conn);
+        boolean keepAliveOk = false;
         try {
             conn.setConnectTimeout(connectMs);
             conn.setReadTimeout(readMs);
@@ -159,11 +194,13 @@ final class DriveApi {
                     if (out.size() + n > maxBytes) throw new RouteError("Phản hồi quá lớn · Thu gọn truy vấn", false, false);
                     out.write(buf, 0, n);
                 }
+                keepAliveOk = true;
                 return out.toString("UTF-8");
             }
         } finally {
             if (token != null) token.detach(conn);
-            conn.disconnect();
+            // Keep healthy HTTP/1.1 TLS sockets warm in Android's connection pool; only tear down on error/cancel.
+            if (!keepAliveOk) conn.disconnect();
         }
     }
 
@@ -210,6 +247,18 @@ final class DriveApi {
         NavEngine.Point bias = campusBias != null ? campusBias : userBias;
         PlaceSearch.Category category = PlaceSearch.categoryFor(trimmed);
         boolean tightBox = category != null && bias != null;
+
+        // 2.5. Instant 0-ms in-memory LRU cache for repeated/backspaced/category queries.
+        String cacheKey = PlaceSearch.normalize(trimmed)
+            + "|" + (allowFallback ? "1" : "0")
+            + (bias == null ? "" : String.format(Locale.US, "|%.2f,%.2f", bias.lat, bias.lon));
+        long nowMs = System.currentTimeMillis();
+        synchronized (SEARCH_CACHE) {
+            CachedSearch hit = SEARCH_CACHE.get(cacheKey);
+            if (hit != null && nowMs - hit.atMs < SEARCH_CACHE_TTL_MS) {
+                return new SearchResult(new ArrayList<>(hit.result.items), hit.result.source + " · tức thì", hit.result.instantExact);
+            }
+        }
 
         ArrayList<PlaceSearch.Candidate> collected = new ArrayList<>();
         IOException photonError = null;
@@ -270,7 +319,13 @@ final class DriveApi {
         for (PlaceSearch.Candidate c : ranked) {
             out.add(new Destination(c.lat, c.lon, c.label, c.subtitle));
         }
-        return new SearchResult(out, source, false);
+        SearchResult res = new SearchResult(out, source, false);
+        if (!out.isEmpty()) {
+            synchronized (SEARCH_CACHE) {
+                SEARCH_CACHE.put(cacheKey, new CachedSearch(System.currentTimeMillis(), res));
+            }
+        }
+        return res;
     }
 
     private static String queryNominatim(String url, CancelToken token) throws IOException {
@@ -351,6 +406,90 @@ final class DriveApi {
 
     static DriveRoute route(NavEngine.Point from, Destination to, boolean alternate) throws Exception {
         return routes(from, to, alternate, Double.NaN, null).get(0);
+    }
+
+    /**
+     * Parallel dual-engine racing: prefers Valhalla motorcycle/auto routes while launching
+     * OSRM/OSM DE as a warm hedged backup after 700 ms, so stalled servers never block the rider.
+     */
+    static ArrayList<DriveRoute> raceRoutes(NavEngine.Point from, Destination to,
+                                            boolean motorcycle, boolean avoidHighways,
+                                            boolean preferValhalla, boolean preferAlternate,
+                                            double bearingDeg, CancelToken outer) throws IOException {
+        if (!motorcycle && !preferValhalla) {
+            return routes(from, to, preferAlternate, bearingDeg, outer);
+        }
+        final CancelToken primaryCancel = new CancelToken();
+        final CancelToken backupCancel = new CancelToken();
+        final Object lock = new Object();
+        final ArrayList<DriveRoute>[] primaryRes = new ArrayList[1];
+        final ArrayList<DriveRoute>[] backupRes = new ArrayList[1];
+        final Throwable[] primaryErr = new Throwable[1];
+        final Throwable[] backupErr = new Throwable[1];
+        final boolean[] done = {false, false};
+
+        Thread tPrimary = new Thread(() -> {
+            try {
+                ArrayList<DriveRoute> r = valhalla(from, to, motorcycle, avoidHighways, bearingDeg, primaryCancel);
+                synchronized (lock) { primaryRes[0] = r; done[0] = true; lock.notifyAll(); }
+            } catch (Throwable err) {
+                synchronized (lock) { primaryErr[0] = err; done[0] = true; lock.notifyAll(); }
+            }
+        }, "MotoHUDRoutePrimary");
+        Thread tBackup = new Thread(() -> {
+            try {
+                // Give Valhalla motorcycle a short head-start so healthy motorcycle routes always win.
+                synchronized (lock) {
+                    if (!done[0]) lock.wait(700L);
+                    if (done[0] && primaryRes[0] != null) return;
+                }
+                if (backupCancel.isCancelled() || (outer != null && outer.isCancelled())) return;
+                ArrayList<DriveRoute> r = routes(from, to, preferAlternate, bearingDeg, backupCancel);
+                synchronized (lock) { backupRes[0] = r; done[1] = true; lock.notifyAll(); }
+            } catch (InterruptedException ignored) {
+                synchronized (lock) { done[1] = true; lock.notifyAll(); }
+            } catch (Throwable err) {
+                synchronized (lock) { backupErr[0] = err; done[1] = true; lock.notifyAll(); }
+            }
+        }, "MotoHUDRouteBackup");
+        tPrimary.start();
+        tBackup.start();
+
+        long started = System.currentTimeMillis();
+        try {
+            synchronized (lock) {
+                while (true) {
+                    if (outer != null && outer.isCancelled()) {
+                        primaryCancel.cancel();
+                        backupCancel.cancel();
+                        throw new CancelledException();
+                    }
+                    // Primary (Valhalla motorcycle) won!
+                    if (primaryRes[0] != null) {
+                        backupCancel.cancel();
+                        return primaryRes[0];
+                    }
+                    // Primary failed -> accept backup immediately if ready, or wait for backup.
+                    if (done[0] && backupRes[0] != null) {
+                        return backupRes[0];
+                    }
+                    // Backup ready AND primary is lagging past 1.9s -> deliver instant route!
+                    if (backupRes[0] != null && System.currentTimeMillis() - started >= 1900L) {
+                        primaryCancel.cancel();
+                        return backupRes[0];
+                    }
+                    if (done[0] && done[1]) break;
+                    lock.wait(120L);
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            primaryCancel.cancel();
+            backupCancel.cancel();
+            throw new CancelledException();
+        }
+        Throwable err = primaryErr[0] != null ? primaryErr[0] : backupErr[0];
+        if (err instanceof IOException) throw (IOException) err;
+        throw new RouteError(describeNetworkError(err));
     }
 
     static ArrayList<DriveRoute> routes(NavEngine.Point from, Destination to, boolean preferAlternate,

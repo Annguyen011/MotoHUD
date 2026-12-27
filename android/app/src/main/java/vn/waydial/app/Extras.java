@@ -181,18 +181,22 @@ final class Extras {
 
     private static String fetch(double lat, double lon) throws java.io.IOException {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(address(lat, lon)).openConnection();
+        boolean keepAliveOk = false;
         try {
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(10000);
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(8000);
             connection.setRequestProperty("User-Agent", "WayDial");
             if (connection.getResponseCode() != 200) throw new java.io.IOException("HTTP " + connection.getResponseCode());
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream all = new ByteArrayOutputStream();
                 byte[] part = new byte[8192];
                 for (int size; (size = input.read(part)) > 0 && all.size() < 200000; ) all.write(part, 0, size);
+                keepAliveOk = true;
                 return all.toString("UTF-8");
             }
-        } finally { connection.disconnect(); }
+        } finally {
+            if (!keepAliveOk) connection.disconnect();
+        }
     }
 
     /** The answer as the screen's weather message, with the hours 3, 6 and 9 from now. */

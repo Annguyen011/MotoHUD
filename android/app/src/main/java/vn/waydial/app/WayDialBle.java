@@ -65,6 +65,14 @@ final class WayDialBle {
     private static final String BASIC_MODE = "basic_ble_mode";
     private static final String RAIN_LOCK_KEY = "rain_lock";
     private static final String AUTO_BRIGHT_KEY = "auto_bright";
+    private static final String HUD_THEME_KEY = "hud_theme";
+    private static final String HUD_CLOCK_STYLE_KEY = "hud_clock_style";
+    private static final String HUD_GAUGE_STYLE_KEY = "hud_gauge_style";
+    private static final String HUD_UNIT_MPH_KEY = "hud_unit_mph";
+    private static final String HUD_PULSE_KEY = "hud_pulse";
+    private static final String HUD_CLOCK_BAR_KEY = "hud_clock_bar";
+    private static final String HUD_SPEED_WARN_KEY = "hud_speed_warn";
+    private static final String HUD_RIDER_TAG_KEY = "hud_rider_tag";
     private static final long DIRECT_CONNECT_MS = 7000;
     private static final long AUTO_CONNECT_MS = 30000;
     private static final long DISCOVERY_MS = 6500;
@@ -484,6 +492,14 @@ final class WayDialBle {
     boolean basicMode() { return preferences.getBoolean(BASIC_MODE, false); }
     boolean rainLock() { return preferences.getBoolean(RAIN_LOCK_KEY, false); }
     boolean autoBright() { return preferences.getBoolean(AUTO_BRIGHT_KEY, true); }
+    int hudTheme() { return preferences.getInt(HUD_THEME_KEY, 0); }
+    int hudClockStyle() { return preferences.getInt(HUD_CLOCK_STYLE_KEY, 0); }
+    int hudGaugeStyle() { return preferences.getInt(HUD_GAUGE_STYLE_KEY, 0); }
+    boolean hudUnitMph() { return preferences.getBoolean(HUD_UNIT_MPH_KEY, false); }
+    boolean hudOverspeedPulse() { return preferences.getBoolean(HUD_PULSE_KEY, true); }
+    boolean hudShowClockBar() { return preferences.getBoolean(HUD_CLOCK_BAR_KEY, true); }
+    int hudSpeedWarnKmh() { return preferences.getInt(HUD_SPEED_WARN_KEY, 0); }
+    String hudRiderTag() { return preferences.getString(HUD_RIDER_TAG_KEY, ""); }
 
     void setRainLock(boolean enabled) {
         preferences.edit().putBoolean(RAIN_LOCK_KEY, enabled).apply();
@@ -497,9 +513,63 @@ final class WayDialBle {
         report();
     }
 
+    void setHudTheme(int theme) {
+        preferences.edit().putInt(HUD_THEME_KEY, ((theme % 6) + 6) % 6).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudClockStyle(int style) {
+        preferences.edit().putInt(HUD_CLOCK_STYLE_KEY, ((style % 4) + 4) % 4).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudGaugeStyle(int style) {
+        preferences.edit().putInt(HUD_GAUGE_STYLE_KEY, ((style % 3) + 3) % 3).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudUnitMph(boolean mph) {
+        preferences.edit().putBoolean(HUD_UNIT_MPH_KEY, mph).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudOverspeedPulse(boolean on) {
+        preferences.edit().putBoolean(HUD_PULSE_KEY, on).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudShowClockBar(boolean on) {
+        preferences.edit().putBoolean(HUD_CLOCK_BAR_KEY, on).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudSpeedWarnKmh(int kmh) {
+        int clean = kmh <= 0 ? 0 : Math.max(30, Math.min(150, kmh));
+        preferences.edit().putInt(HUD_SPEED_WARN_KEY, clean).apply();
+        sendHudPrefs();
+        report();
+    }
+
+    void setHudRiderTag(String tag) {
+        String clean = tag == null ? "" : tag.replaceAll("[\\p{Cntrl}]+", " ").trim();
+        preferences.edit().putString(HUD_RIDER_TAG_KEY, clean).apply();
+        sendHudPrefs();
+        report();
+    }
+
     void sendHudPrefs() {
         byte flags = (byte) ((rainLock() ? 1 : 0) | (autoBright() ? 2 : 0));
         sendExtra(new byte[]{11, flags});
+        sendExtra(NavPacket.customHud(
+            hudTheme(), hudClockStyle(), hudGaugeStyle(),
+            hudUnitMph(), hudOverspeedPulse(), hudShowClockBar(),
+            autoBright(), rainLock(), hudSpeedWarnKmh(), hudRiderTag()));
     }
 
     void setBasicMode(boolean enabled) {

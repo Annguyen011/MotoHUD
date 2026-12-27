@@ -24,6 +24,23 @@ final class HudPreviewCard extends View {
     private final Path arrowPath = new Path();
     private LinearGradient bgShader;
 
+    // Matches the 6 RGB565 palettes on ESP32-S3 (custom.rs):
+    // 0=Emerald Pro, 1=Cyber Neon, 2=Ducati Corsa, 3=Porsche Amber, 4=Ice Titanium, 5=Stealth Ghost
+    private static final int[] THEME_BANNER = {0xff0d594e, 0xff3b0b5e, 0xff6e1010, 0xff5a3706, 0xff103666, 0xff0d2d1d};
+    private static final int[] THEME_ACCENT = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
+    private static final int[] THEME_SUB    = {0xff8be8ce, 0xfff472b6, 0xffffc857, 0xffffe5b4, 0xffbae6fd, 0xff86efac};
+    private int hudTheme;
+    private String riderTag = "";
+
+    void setHudTheme(int theme, String tag) {
+        int t = ((theme % THEME_BANNER.length) + THEME_BANNER.length) % THEME_BANNER.length;
+        String cleanTag = tag == null ? "" : tag.trim();
+        if (this.hudTheme == t && eq(this.riderTag, cleanTag)) return;
+        this.hudTheme = t;
+        this.riderTag = cleanTag;
+        invalidate();
+    }
+
     private short[] line;
 
     void setLine(short[] points) {
@@ -155,16 +172,21 @@ final class HudPreviewCard extends View {
 
             c.restore();
         } else {
-            paint.setColor(0xff8be8ce);
+            paint.setColor(THEME_SUB[hudTheme]);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(dp(14));
             c.drawText(guiding ? (turn == 4 ? "⚑" : "HUD") : clockText, cx, (mapTop+mapBot)*.5f, paint);
+            if (!riderTag.isEmpty()) {
+                paint.setTextSize(dp(7.5f));
+                paint.setColor(THEME_ACCENT[hudTheme]);
+                c.drawText(truncate(riderTag, 14), cx, (mapTop+mapBot)*.5f + dp(14), paint);
+            }
             paint.setTextAlign(Paint.Align.LEFT);
         }
 
-        // Top emerald turn banner inside the miniature LCD147
+        // Top themed turn banner inside the miniature LCD147
         bannerRect.set(screenRect.left, screenRect.top, screenRect.right, mapTop);
-        paint.setColor(guiding ? 0xff0d594e : 0xff13222b);
+        paint.setColor(guiding ? THEME_BANNER[hudTheme] : 0xff13222b);
         c.drawRect(bannerRect, paint);
 
         // Turn glyph
@@ -198,7 +220,7 @@ final class HudPreviewCard extends View {
         paint.setTextSize(dp(8.5f));
         c.drawText(clockText, screenRect.left + dp(6), screenRect.bottom - dp(5), paint);
         if (!etaText.isEmpty()) {
-            paint.setColor(0xff22c58b);
+            paint.setColor(THEME_ACCENT[hudTheme]);
             paint.setTextAlign(Paint.Align.RIGHT);
             c.drawText(truncate(etaText, 10), screenRect.right - dp(6), screenRect.bottom - dp(5), paint);
             paint.setTextAlign(Paint.Align.LEFT);

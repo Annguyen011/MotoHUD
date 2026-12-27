@@ -64,6 +64,14 @@ public final class NavPacketTest {
         require(gInfo.length==5+sLen+eLen);
         require(new String(gInfo,4,sLen,java.nio.charset.StandardCharsets.UTF_8).equals("Trần Đại Nghĩa"));
         require(new String(gInfo,5+sLen,eLen,java.nio.charset.StandardCharsets.UTF_8).equals("12p · 4,8km"));
+        byte[] custom=NavPacket.customHud(2,3,1,true,false,true,true,false,70,"SH150i · 43-D1");
+        require(custom[0]==12 && custom[1]==1 && custom[2]==2 && custom[3]==3 && custom[4]==1);
+        require((custom[5]&255)==(1|4|8) && (custom[6]&255)==70);
+        int tagLen=custom[7]&255;
+        require(custom.length==8+tagLen && tagLen<=24);
+        require(new String(custom,8,tagLen,java.nio.charset.StandardCharsets.UTF_8).equals("SH150i · 43-D1"));
+        byte[] longCustom=NavPacket.customHud(99,-1,5,false,true,false,false,true,200,"Tên Rider siêu dài vượt quá giới hạn hai mươi bốn byte");
+        require(longCustom[2]==3 && longCustom[3]==3 && longCustom[4]==2 && (longCustom[6]&255)==150 && (longCustom[7]&255)<=24);
         System.out.println("WayDial upstream navigation wire tests PASS");
     }
 }

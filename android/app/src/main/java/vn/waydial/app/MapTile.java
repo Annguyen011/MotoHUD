@@ -44,6 +44,8 @@ final class MapTile {
     }
     final List<Label> labels=new ArrayList<>();
     private final List<Shape> shapes = new ArrayList<>();
+    private final int[] kindStart = new int[12];
+    private final int[] kindEnd = new int[12];
 
     private final boolean collectLabels;
     MapTile(byte[] data,boolean collectLabels) throws IOException {
@@ -59,19 +61,46 @@ final class MapTile {
         }
         // Areas first, then roads from narrow to wide, so main roads stay unbroken.
         shapes.sort((a, b) -> a.kind != b.kind ? a.kind - b.kind : Float.compare(a.width, b.width));
+        java.util.Arrays.fill(kindStart, -1);
+        for (int i = 0, n = shapes.size(); i < n; i++) {
+            int k = shapes.get(i).kind;
+            if (k >= 0 && k < kindStart.length) {
+                if (kindStart[k] < 0) kindStart[k] = i;
+                kindEnd[k] = i + 1;
+            }
+        }
     }
 
     /** Draws shapes of one kind; the matrix maps tile units (0..1 across the tile) to pixels. */
     void draw(Canvas canvas, Paint paint, Matrix toPixels, float pixelsPerMeter, int kind) {
+        boolean roadEdges = kind == ROAD_EDGE, outline = kind == BUILDING_EDGE;
+        int from, to;
+        if (roadEdges) {
+            from = shapes.size();
+            to = 0;
+            for (int k = PATH; k <= MAJOR; k++) {
+                if (kindStart[k] >= 0) {
+                    if (kindStart[k] < from) from = kindStart[k];
+                    if (kindEnd[k] > to) to = kindEnd[k];
+                }
+            }
+        } else {
+            int target = outline ? BUILDING : kind;
+            if (target < 0 || target >= kindStart.length || kindStart[target] < 0) return;
+            from = kindStart[target];
+            to = kindEnd[target];
+        }
+        if (from >= to) return;
         RectF seen = new RectF();
         Path placed = new Path();
-        boolean roadEdges = kind == ROAD_EDGE, outline = kind == BUILDING_EDGE;
-        for (Shape shape : shapes) {
-            if (roadEdges ? shape.kind < PATH || shape.kind > MAJOR : shape.kind != (outline ? BUILDING : kind)) continue;
+        float cw = canvas.getWidth(), ch = canvas.getHeight();
+        for (int i = from; i < to; i++) {
+            Shape shape = shapes.get(i);
             toPixels.mapRect(seen, shape.bounds);
             float width = outline ? 1 : shape.width * pixelsPerMeter + (roadEdges ? 2 * EDGE_PIXELS : 0);
             seen.inset(-width - 1, -width - 1);
-            if (seen.right < 0 || seen.bottom < 0 || seen.left > canvas.getWidth() || seen.top > canvas.getHeight()) continue;
+            if (seen.right < 0 || seen.bottom < 0 || seen.left > cw || seen.top > ch) continue;
+            placed.rewind();
             shape.path.transform(toPixels, placed);
             paint.setStyle(width > 0 ? Paint.Style.STROKE : Paint.Style.FILL);
             paint.setStrokeWidth(width);

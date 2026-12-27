@@ -520,6 +520,8 @@ pub enum Message<'a> {
     Guide(Option<GuideInfo>),
     /// MotoHUD LCD147 preferences: bit 0 = rain_lock, bit 1 = auto_bright.
     Prefs { rain_lock: bool, auto_bright: bool },
+    /// MotoHUD LCD147 Pro customization profile (themes, clock/gauge styles, units, rider tag).
+    Custom { config: crate::custom::CustomConfig, rain_lock: bool, auto_bright: bool },
     /// Part of a zlib-packed RGB565 picture.
     Picture { index: u16, count: u16, data: &'a [u8] },
 }
@@ -603,6 +605,10 @@ impl<'a> Message<'a> {
                 rain_lock: (data[0] & 1) != 0,
                 auto_bright: (data[0] & 2) != 0,
             },
+            12 => {
+                let (config, rain_lock, auto_bright) = crate::custom::CustomConfig::decode_ble(data)?;
+                Self::Custom { config, rain_lock, auto_bright }
+            }
             6 => { let &[value] = data else { return None; }; Self::View(View::from_wire(value)?) }
             _ => return None,
         })

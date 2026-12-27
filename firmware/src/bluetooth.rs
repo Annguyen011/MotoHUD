@@ -11,6 +11,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use waydial_firmware::{
+    custom::{CustomConfig, CLOCK_STYLE_COUNT, GAUGE_STYLE_COUNT, THEME_COUNT},
     faces::{button, Dial, Faces, GuideInfo, Message, Parts, Picture, Song, Weather, PICTURE_LIMIT},
     hlp, light,
     map::{Assembler, MapTexture},
@@ -51,12 +52,14 @@ pub struct Link {
     manual_light_until: u64,
     rain_lock: bool,
     auto_bright: bool,
+    custom: CustomConfig,
     quick_at: Option<u64>,
     phone_battery: Option<u8>,
     phone: Option<Arc<(u8,String)>>,
     panel_until: u64,
     panel_page: u8,
     sd_action: u8,
+    sd_ready: bool,
     sd_faces_count: u16,
     sd_face_active: u16,
     launcher_until:u64,
@@ -89,6 +92,10 @@ enum HudInput {
     Clock(u32),
     /// Rain lock & auto day/night brightness flags, persisted to NVS.
     Prefs(bool, bool),
+    /// Full custom HUD profile persisted to NVS off the NimBLE stack.
+    Custom(CustomConfig, bool, bool),
+    /// Real-ride 0-60 km/h personal best persisted to NVS.
+    BestDrag(u16),
     /// A tap for WayDial to act on.
     Button(u8),
     MapReady(u32,u8,bool),
@@ -212,7 +219,7 @@ impl Link {
             (own, waze) => waze.map(|(packet, _, _)| *packet).or(own),
         };
         let guide = self.guide.as_ref()
-            .filter(|(_, at)| !demo && hud.is_none() && now.saturating_sub(*at) < 15_000
+            .filter(|(g, at)| (!demo || g.source == 2) && hud.is_none() && now.saturating_sub(*at) < 15_000
                 && navigation.is_some_and(|n| n.has(waydial_firmware::navigation::GUIDANCE)))
             .map(|(g, _)| Arc::clone(g));
         let pose = navigation.and_then(|nav| nav.pose);
@@ -294,6 +301,8 @@ impl Link {
                 panel_page: self.panel_page,
                 sd: Default::default(),
                 hw: Default::default(),
+                custom: self.custom.clone(),
+                drag: Default::default(),
                 travelled_dm: if waydial.is_some() { self.navigation.travelled_dm(now) } else { 0 },
             },
             self.ota.reboot_due(now),
@@ -305,7 +314,8 @@ impl Link {
         std::mem::replace(&mut self.sd_action, 0)
     }
 
-    pub fn sync_sd_faces(&mut self, faces_count: u16, face_active: u16) {
+    pub fn sync_sd_faces(&mut self, sd_ready: bool, faces_count: u16, face_active: u16) {
+        self.sd_ready = sd_ready;
         self.sd_faces_count = faces_count;
         self.sd_face_active = face_active;
     }
@@ -360,6 +370,64 @@ fn store_u32(key: &CStr, value: u32) -> Result<(), sys::EspError> {
         sys::esp!(sys::nvs_set_u32(nvs, key.as_ptr(), value))?;
         sys::esp!(sys::nvs_commit(nvs))
     })
+}
+
+fn stored_str(key: &CStr) -> Option<String> {
+    with_storage(|nvs| unsafe {
+        let mut len: usize = 0;
+        sys::esp!(sys::nvs_get_str(nvs, key.as_ptr(), core::ptr::null_mut(), &mut len))?;
+        if len == 0 || len > 64 {
+            return Ok(String::new());
+        }
+        let mut buf = vec![0u8; len];
+        sys::esp!(sys::nvs_get_str(nvs, key.as_ptr(), buf.as_mut_ptr().cast(), &mut len))?;
+        if buf.last() == Some(&0) {
+            buf.pop();
+        }
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    })
+    .ok()
+}
+
+fn store_str(key: &CStr, value: &str) -> Result<(), sys::EspError> {
+    let clean = CustomConfig::sanitize_tag(value);
+    let Ok(cstr) = std::ffi::CString::new(clean) else {
+        return Ok(());
+    };
+    with_storage(|nvs| unsafe {
+        sys::esp!(sys::nvs_set_str(nvs, key.as_ptr(), cstr.as_ptr()))?;
+        sys::esp!(sys::nvs_commit(nvs))
+    })
+}
+
+fn stored_custom() -> CustomConfig {
+    let flags = stored(c"c_flg").unwrap_or(0b110); // overspeed_pulse=true, show_clock_hud=true
+    let warn = stored(c"sp_wrn").unwrap_or(0);
+    CustomConfig {
+        theme: stored(c"theme").unwrap_or(0) % THEME_COUNT,
+        clock_style: stored(c"clk_st").unwrap_or(0) % CLOCK_STYLE_COUNT,
+        gauge_style: stored(c"gau_st").unwrap_or(0) % GAUGE_STYLE_COUNT,
+        unit_mph: (flags & 1) != 0,
+        overspeed_pulse: (flags & 2) != 0,
+        show_clock_hud: (flags & 4) != 0,
+        speed_warn_kmh: if warn == 0 { 0 } else { warn.clamp(30, 150) },
+        rider_tag: stored_str(c"r_tag").map(|s| CustomConfig::sanitize_tag(&s)).unwrap_or_default(),
+    }
+}
+
+fn store_custom(cfg: &CustomConfig, rain_lock: bool, auto_bright: bool) {
+    let _ = store(c"theme", cfg.theme % THEME_COUNT);
+    let _ = store(c"clk_st", cfg.clock_style % CLOCK_STYLE_COUNT);
+    let _ = store(c"gau_st", cfg.gauge_style % GAUGE_STYLE_COUNT);
+    let _ = store(c"c_flg", cfg.flags_byte(rain_lock, auto_bright));
+    let _ = store(c"sp_wrn", cfg.speed_warn_kmh);
+    let _ = store_str(c"r_tag", &cfg.rider_tag);
+    let _ = store(c"rain", u8::from(rain_lock));
+    let _ = store(c"abrt", u8::from(auto_bright));
+}
+
+pub fn stored_best_0_60() -> u16 {
+    stored_u32(c"b060").unwrap_or(0).min(250) as u16
 }
 
 /// The brightness to start with, read before Bluetooth so the screen does not flash at night.
@@ -492,12 +560,17 @@ fn clear_pending_service_change(peer: sys::ble_addr_t) {
 }
 
 /// Changes the view or the brightness when the rider swipes and taps.
+#[derive(Clone)]
 pub struct Swiper {
     link: Arc<Mutex<Link>>,
     queue: std::sync::mpsc::SyncSender<HudInput>,
 }
 
 impl Swiper {
+    pub fn record_best_drag(&self, best_ds: u16) {
+        let _ = self.queue.try_send(HudInput::BestDrag(best_ds));
+    }
+
     pub fn swipe(&self, swipe: Swipe) {
         let mut state = self.link.lock().unwrap();
         if state.rain_lock || state.passkey.is_some() || state.ota.update() != Update::Idle {
@@ -507,10 +580,10 @@ impl Swiper {
         if now<state.launcher_until {state.launcher_until=0;return;}
         if now<state.panel_until {
             if swipe == Swipe::Left {
-                state.panel_page = (state.panel_page + 1) % 3;
+                state.panel_page = (state.panel_page + 1) % 4;
                 state.panel_until = now + 12000;
             } else if swipe == Swipe::Right {
-                state.panel_page = (state.panel_page + 2) % 3;
+                state.panel_page = (state.panel_page + 3) % 4;
                 state.panel_until = now + 12000;
             } else {
                 state.panel_until = 0;
@@ -555,15 +628,51 @@ impl Swiper {
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
         let now = millis();
         if free && now < state.panel_until {
-            // Interactive 3-page Control Center: 0 = Trạng thái, 1 = Hành trình/SD, 2 = Hệ thống PRO
+            // Interactive 4-page Control Center: 0 = Trạng thái, 1 = Hành trình/SD, 2 = Tùy biến PRO, 3 = Hệ thống PRO
+            if state.panel_page == 2 {
+                if y >= 215 {
+                    state.panel_page = if x < 120 { 1 } else { 3 };
+                    state.panel_until = now + 12000;
+                    return;
+                }
+                if y < 52 {
+                    state.custom.theme = (state.custom.theme + 1) % THEME_COUNT;
+                } else if y < 146 {
+                    if x < 120 {
+                        state.custom.clock_style = (state.custom.clock_style + 1) % CLOCK_STYLE_COUNT;
+                    } else {
+                        state.custom.gauge_style = (state.custom.gauge_style + 1) % GAUGE_STYLE_COUNT;
+                    }
+                } else if x < 120 {
+                    state.custom.unit_mph = !state.custom.unit_mph;
+                } else {
+                    state.custom.speed_warn_kmh = match state.custom.speed_warn_kmh {
+                        0 => 50,
+                        50 => 60,
+                        60 => 70,
+                        70 => 80,
+                        80 => 100,
+                        _ => 0,
+                    };
+                }
+                state.panel_until = now + 12000;
+                let cfg = state.custom.clone();
+                let (rain, abrt) = (state.rain_lock, state.auto_bright);
+                drop(state);
+                let _ = self.queue.try_send(HudInput::Custom(cfg, rain, abrt));
+                return;
+            }
             if y >= 175 {
                 if state.panel_page == 0 {
                     if x < 120 {
                         state.panel_page = 1;
                         state.panel_until = now + 12000;
-                    } else {
+                    } else if state.sd_ready {
                         state.panel_until = 0;
                         state.sd_action = 1;
+                    } else {
+                        state.panel_page = 2;
+                        state.panel_until = now + 12000;
                     }
                 } else if state.panel_page == 1 {
                     if x < 120 {
@@ -577,7 +686,7 @@ impl Swiper {
                     state.panel_page = 0;
                     state.panel_until = now + 12000;
                 } else {
-                    state.panel_page = 1;
+                    state.panel_page = 2;
                     state.panel_until = now + 12000;
                 }
             } else if state.panel_page == 1 && (70..=125).contains(&y) {
@@ -691,8 +800,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     let initial_clock = saved_clock.max(build_clock);
     let saved_rain = stored(c"rain").is_some_and(|v| v != 0);
     let saved_abrt = stored(c"abrt").map_or(true, |v| v != 0);
+    let saved_custom = stored_custom();
     let picture = saved_picture().map(Arc::new);
-    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}, rain_lock={saved_rain}, auto_bright={saved_abrt}", picture.is_some());
+    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}, theme={}, clock_style={}, gauge={}",
+        picture.is_some(), saved_custom.theme, saved_custom.clock_style, saved_custom.gauge_style);
     {
         let mut state = link.lock().unwrap();
         state.view = settings.view;
@@ -701,6 +812,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.light = stored_light();
         state.rain_lock = saved_rain;
         state.auto_bright = saved_abrt;
+        state.custom = saved_custom;
         state.picture = picture;
         if initial_clock > 0 {
             state.clock = Some((initial_clock, millis()));
@@ -974,6 +1086,13 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 if auto_bright { state.manual_light_until = 0; }
                 let _ = chosen.try_send(HudInput::Prefs(rain_lock, auto_bright));
             }
+            Some(Message::Custom { config, rain_lock, auto_bright }) => {
+                state.custom = config.clone();
+                state.rain_lock = rain_lock;
+                state.auto_bright = auto_bright;
+                if auto_bright { state.manual_light_until = 0; }
+                let _ = chosen.try_send(HudInput::Custom(config, rain_lock, auto_bright));
+            }
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
             Some(Message::Battery(level)) => state.phone_battery=Some(level),
             Some(Message::ClearWeather) => state.weather=None,
@@ -1110,6 +1229,17 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                     let _ = store(c"rain", u8::from(rain_lock));
                     let _ = store(c"abrt", u8::from(auto_bright));
                     log::info!("HUD prefs saved rain_lock={rain_lock} auto_bright={auto_bright}");
+                    continue;
+                }
+                HudInput::Custom(cfg, rain_lock, auto_bright) => {
+                    store_custom(&cfg, rain_lock, auto_bright);
+                    log::info!("HUD custom saved theme={} clock={} gauge={} mph={} warn={}",
+                        cfg.theme, cfg.clock_style, cfg.gauge_style, cfg.unit_mph, cfg.speed_warn_kmh);
+                    continue;
+                }
+                HudInput::BestDrag(best_ds) => {
+                    let _ = store_u32(c"b060", u32::from(best_ds));
+                    log::info!("New real 0-60 km/h record saved: {}.{}s", best_ds / 10, best_ds % 10);
                     continue;
                 }
                 HudInput::MapReady(epoch,id,ok) => {

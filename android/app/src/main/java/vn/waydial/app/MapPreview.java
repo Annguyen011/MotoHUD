@@ -18,6 +18,42 @@ final class MapPreview extends View {
         0xfff8fbfa,0xfff7dc9f,0xffbbc6c2,0xffbec9c4,0xffe4eae6,0xffe4eae6,
         0xffedf2ef,0xffedf2ef,0xffedf2ef,0xffedf2ef
     };
+    /** OLED Midnight Pro map palette for glare-free night riding. */
+    static final int[] PALETTE_DARK = {
+        0xff0b1218,0xff0f2722,0xff0b2235,0xff141e27,0xff1e2d3a,0xff263746,
+        0xff2f4558,0xff476278,0xff091016,0xff1d2b36,0xff101820,0xff101820,
+        0xff0b1218,0xff0b1218,0xff0b1218,0xff0b1218
+    };
+    private boolean darkMap;
+
+    boolean isDarkMap() { return darkMap; }
+
+    void setDarkMap(boolean dark) {
+        if (darkMap == dark) return;
+        darkMap = dark;
+        phone.setDarkMode(dark);
+        if (patch != null) {
+            final MapPatch current = patch;
+            final int request = ++generation;
+            final int[] pal = activePalette();
+            if (!decoder.isShutdown()) decoder.execute(() -> {
+                if (request != generation) return;
+                try {
+                    Bitmap decoded = current.preview(pal);
+                    ui.post(() -> {
+                        if (request != generation) { decoded.recycle(); return; }
+                        bitmap = decoded;
+                        postInvalidateOnAnimation();
+                    });
+                } catch (IOException ignored) {}
+            });
+        }
+        postInvalidateOnAnimation();
+    }
+
+    private int[] activePalette() {
+        return darkMap ? PALETTE_DARK : PALETTE;
+    }
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path reusedPath = new Path();
     private final Path arrowPath = new Path();
@@ -222,10 +258,11 @@ final class MapPreview extends View {
                 && frame != null && NavEngine.distance(next.center, patch.center) < MapPatch.SIZE / 2;
             if (!continuous) { bitmap = null; patch = null; drawScale = 0; recenter(); }
             if (following) { cancelCameraAnim(); scroller.abortAnimation(); shiftX = shiftY = 0; }
+            final int[] pal = activePalette();
             if (next != null && !decoder.isShutdown()) decoder.execute(() -> {
                 if (request != generation) return;
                 try {
-                    Bitmap decoded = next.preview(PALETTE);
+                    Bitmap decoded = next.preview(pal);
                     ui.post(() -> {
                         if (request != generation) { decoded.recycle(); return; }
                         patch = next;
@@ -322,7 +359,7 @@ final class MapPreview extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(PALETTE[0]);
+        canvas.drawColor(activePalette()[0]);
         float w = getWidth(), h = getHeight();
         if (pendingFit && inspecting && activeRoute != null) {
             applyFit(w, h);
@@ -333,12 +370,12 @@ final class MapPreview extends View {
         if (!live) phone.clear();
         boolean ground = live || shared;
         if (!ground) {
-            paint.setColor(0xffd9e5df);
+            paint.setColor(darkMap ? 0xff16212a : 0xffd9e5df);
             paint.setStrokeWidth(dp(1));
             float step = dp(28);
             for (float i = 0; i < w; i += step) canvas.drawLine(i, 0, i, h, paint);
             for (float i = 0; i < h; i += step) canvas.drawLine(0, i, w, i, paint);
-            paint.setColor(0xff48615a);
+            paint.setColor(darkMap ? 0xff9db5ad : 0xff48615a);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(dp(14));
             if (inspecting && destination != null) {
@@ -417,10 +454,10 @@ final class MapPreview extends View {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeJoin(Paint.Join.ROUND);
-                paint.setColor(0xfff8fffc);
+                paint.setColor(darkMap ? 0xff091a19 : 0xfff8fffc);
                 paint.setStrokeWidth(dp(10) / scale);
                 canvas.drawPath(reusedPath, paint);
-                paint.setColor(routeColor);
+                paint.setColor(darkMap ? 0xff22c58b : routeColor);
                 paint.setStrokeWidth(dp(6) / scale);
                 canvas.drawPath(reusedPath, paint);
                 paint.setStyle(Paint.Style.FILL);
@@ -454,11 +491,14 @@ final class MapPreview extends View {
         if (inspecting && routeOptions != null && routeOptions.size() > 1) {
             for (int i = 0; i < routeOptions.size(); i++) {
                 if (i == selectedOption) continue;
-                drawProjectedRoute(canvas, routeOptions.get(i).road, 0xc87f908d, 5f, 0xe8ffffff, 7.5f);
+                drawProjectedRoute(canvas, routeOptions.get(i).road,
+                    darkMap ? 0xb06b828e : 0xc87f908d, 5f,
+                    darkMap ? 0xd00d1720 : 0xe8ffffff, 7.5f);
             }
         }
-        int mainColor = routeDimmed ? withAlpha(routeColor, 115) : routeColor;
-        int casing = routeDimmed ? 0x99f8fffc : 0xfff8fffc;
+        int activeClr = darkMap ? 0xff22c58b : routeColor;
+        int mainColor = routeDimmed ? withAlpha(activeClr, 115) : activeClr;
+        int casing = darkMap ? (routeDimmed ? 0x80081715 : 0xff08241e) : (routeDimmed ? 0x99f8fffc : 0xfff8fffc);
         drawProjectedRoute(canvas, activeRoute.road, mainColor, 6.2f, casing, 9.8f);
 
         if (destination != null && activeRoute.endSnapMeters > 15) {

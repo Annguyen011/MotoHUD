@@ -1,7 +1,7 @@
 //! Native 172x320 map dashboard; keep non-map upstream faces undistorted.
 use crate::{
     map::MapTexture,
-    navigation::{DEMO, GUIDANCE, SPEED, LIMIT, WARNING, Maneuver, Navigation},
+    navigation::{DEMO, GUIDANCE, SPEED, LIMIT, Maneuver, Navigation},
     screen::{blend, color, draw_portrait_map, DisplayState, Framebuffer, MapLayer, Update, SIZE},
     settings::View,
     text::{self, Face},
@@ -49,9 +49,12 @@ pub fn dirty_rows(scratch: &mut [Rgb565], pixels: &[Rgb565], valid: bool) -> Opt
     Some((first as u16, last as u16))
 }
 
-pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, street_label: String, street_since: u64, pub scrolling:bool }
+pub struct Portrait { pub pixels: Vec<Rgb565>, now: u64, pin_label: String, pin_since:u64, street_label: String, street_since: u64, pub scrolling:bool, p: crate::custom::ThemePalette }
 impl Default for Portrait {
-    fn default() -> Self { Self { pixels: vec![BG; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, street_label:String::new(), street_since:0, scrolling:false } }
+    fn default() -> Self {
+        let p = *crate::custom::palette(0);
+        Self { pixels: vec![p.bg; usize::from(WIDTH) * usize::from(HEIGHT)], now: 0, pin_label:String::new(), pin_since:0, street_label:String::new(), street_since:0, scrolling:false, p }
+    }
 }
 impl OriginDimensions for Portrait {
     fn size(&self) -> Size { Size::new(WIDTH.into(),HEIGHT.into()) }
@@ -87,69 +90,89 @@ impl Portrait {
         sd_wallpaper: Option<&[Rgb565]>,
     ) {
         self.now = now;
-        self.scrolling=false;
+        self.scrolling = false;
+        self.p = *state.custom.palette();
+        let p = self.p;
         if state.destination.is_none() { self.pin_label.clear(); }
         if !state.navigation.is_some_and(|n| n.has(GUIDANCE)) { self.street_label.clear(); }
         if let Some(selected)=state.faces.launcher {
-            self.pixels.fill(BG);
+            self.pixels.fill(p.bg);
             let t = crate::faces::Time::new(state.faces.now);
             let head = if t.known { format!("{:02}:{:02} · Menu", t.hour, t.minute) } else { "MotoHUD Menu".into() };
-            self.centered(Face::Medium, &head, 86, 22, 164, WHITE);
-            let sub = state.faces.phone_battery
-                .map(|b| format!("Pin ĐT {b}% · {}", if state.connected { "BLE" } else { "Chờ" }))
-                .unwrap_or_else(|| if state.connected { "BLE đã nối".into() } else { "Chạm để mở".into() });
-            self.centered(Face::Small, &sub, 86, 46, 164, if state.connected { ACTIVE } else { MUTED });
-            self.h_line(62, 12, RIM);
+            self.centered(Face::Medium, &head, 86, 22, 164, p.text);
+            let sub = if !state.custom.rider_tag.is_empty() {
+                state.custom.rider_tag.clone()
+            } else {
+                state.faces.phone_battery
+                    .map(|b| format!("Pin ĐT {b}% · {}", if state.connected { "BLE" } else { "Chờ" }))
+                    .unwrap_or_else(|| if state.connected { "BLE đã nối".into() } else { "Chạm để mở".into() })
+            };
+            self.centered_scrolled(Face::Small, &sub, 86, 46, 164, if state.connected { p.accent } else { p.muted });
+            self.h_line(62, 12, p.rim);
             let labels = ["Bản đồ", "Chỉ đường", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc"];
             let codes = ["01", "02", "03", "04", "05", "06"];
-            let accents = [CYAN, ACTIVE, AMBER, WHITE, CYAN, ACTIVE];
+            let accents = [p.secondary, p.accent, p.warn, p.text, p.secondary, p.accent];
             for i in 0..6usize {
                 let x = 4 + 84 * (i % 2);
                 let y = 74 + 57 * (i / 2);
                 let on = i == selected as usize;
-                self.card_framed(x, y, x + 80, y + 51, 11, if on { GREEN } else { DIAL }, if on { ACTIVE } else { RIM });
-                self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 15, 74, if on { WHITE } else { accents[i] });
-                self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 35, 76, WHITE);
+                self.card_framed(x, y, x + 80, y + 51, 11, if on { p.primary } else { p.dial }, if on { p.accent } else { p.rim });
+                self.centered(Face::Small, codes[i], x as i32 + 40, y as i32 + 15, 74, if on { p.text } else { accents[i] });
+                self.centered(Face::Small, labels[i], x as i32 + 40, y as i32 + 35, 76, p.text);
             }
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.card_framed(10, 260, 162, 304, 12, DIAL, RIM);
-            self.centered(Face::Small, &format!("Sáng {pct}% · Vuốt đóng"), 86, 282, 146, CYAN);
+            self.card_framed(10, 260, 162, 304, 12, p.dial, p.rim);
+            self.centered(Face::Small, &format!("Sáng {pct}% · Vuốt đóng"), 86, 282, 146, p.secondary);
             return;
         }
         if state.faces.panel && state.passkey.is_none() && state.update==Update::Idle {
-            self.pixels.fill(BG);
-            self.plate(64,7,108,11,2,RIM);
+            self.pixels.fill(p.bg);
+            self.plate(64,7,108,11,2,p.rim);
+            // 4-dot page indicator at top
+            for dot in 0..4usize {
+                let cx = 66 + dot * 13;
+                self.plate(cx, 13, cx + 6, 16, 1, if dot == usize::from(state.panel_page) { p.accent } else { p.rim });
+            }
             if state.panel_page == 1 {
-                // Page 2: HÀNH TRÌNH · THẺ SD (Trip Computer, Oil Countdown & Blackbox)
+                // Page 2: HÀNH TRÌNH · THẺ SD (Trip Computer, 0-60 Sprint, Oil Countdown & Blackbox)
                 let head = if state.sd.recording { "● REC · HÀNH TRÌNH" } else { "HÀNH TRÌNH · SD" };
-                self.centered(Face::Small, head, 86, 26, 164, if state.sd.recording { RED } else { ACTIVE });
+                self.centered(Face::Small, head, 86, 28, 164, if state.sd.recording { p.danger } else { p.accent });
 
                 // ODO + Session Trip card
-                self.card_framed(6, 40, 166, 114, 14, DIAL, ACTIVE);
+                self.card_framed(6, 40, 166, 112, 14, p.dial, p.accent);
                 let odo = crate::trip::format_km(state.sd.odometer_m);
-                self.centered(Face::Small, "ODO TỔNG", 86, 56, 148, MUTED);
-                self.centered(Face::Medium, &odo, 86, 77, 150, WHITE);
+                self.centered(Face::Small, "ODO TỔNG", 86, 55, 148, p.muted);
+                self.centered(Face::Medium, &odo, 86, 76, 150, p.text);
                 let trip = crate::trip::format_km(state.sd.trip_m);
                 let mins = state.sd.trip_sec / 60;
-                self.centered(Face::Small, &format!("Chuyến {trip} · {mins}p"), 86, 100, 150, CYAN);
+                self.centered(Face::Small, &format!("Chuyến {trip} · {mins}p"), 86, 98, 150, p.secondary);
 
-                // 2-column telemetry: Max speed + Oil change countdown
-                self.card_framed(6, 122, 83, 188, 12, DIAL, RIM);
-                self.centered(Face::Small, "Max km/h", 44, 138, 70, MUTED);
+                // 2-column telemetry: Max speed + 0-60 sprint | Oil change countdown
+                self.card_framed(6, 118, 83, 188, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Max / 0-60", 44, 132, 72, p.muted);
                 let vmax = state.sd.trip_max_kmh.max(state.sd.best_kmh);
-                self.centered(Face::Medium, &format!("{vmax}"), 44, 161, 70, WHITE);
-                self.centered(Face::Small, &format!("TB {}", state.sd.avg_kmh()), 44, 178, 70, CYAN);
+                self.centered(Face::Medium, &format!("{vmax}"), 44, 154, 70, p.text);
+                let sprint = if state.drag.live_ds > 0 {
+                    crate::custom::DragSnapshot::format_ds(state.drag.live_ds)
+                } else if state.drag.best_0_60_ds > 0 {
+                    crate::custom::DragSnapshot::format_ds(state.drag.best_0_60_ds)
+                } else if state.drag.last_0_60_ds > 0 {
+                    crate::custom::DragSnapshot::format_ds(state.drag.last_0_60_ds)
+                } else {
+                    format!("TB {}", state.sd.avg_kmh())
+                };
+                self.centered(Face::Small, &sprint, 44, 176, 72, p.secondary);
 
                 let oil_km = state.sd.oil_rem_km;
-                let oil_col = if oil_km <= 0 { RED } else if oil_km <= 150 { AMBER } else { ACTIVE };
-                self.card_framed(89, 122, 166, 188, 12, DIAL, if oil_km <= 150 { oil_col } else { RIM });
-                self.centered(Face::Small, "Thay nhớt", 127, 138, 70, MUTED);
+                let oil_col = if oil_km <= 0 { p.danger } else if oil_km <= 150 { p.warn } else { p.accent };
+                self.card_framed(89, 118, 166, 188, 12, p.dial, if oil_km <= 150 { oil_col } else { p.rim });
+                self.centered(Face::Small, "Thay nhớt", 127, 132, 70, p.muted);
                 let oil_val = if oil_km <= 0 { "THAY!".into() } else { format!("{oil_km}km") };
-                self.centered(Face::Medium, &oil_val, 127, 161, 70, oil_col);
-                self.centered(Face::Small, "Chu kỳ 1500", 127, 178, 70, MUTED);
+                self.centered(Face::Medium, &oil_val, 127, 154, 70, oil_col);
+                self.centered(Face::Small, "Chu kỳ 1500", 127, 176, 70, p.muted);
 
                 // SD Storage & Blackbox summary card
-                self.card_framed(6, 196, 166, 250, 12, DIAL, RIM);
+                self.card_framed(6, 195, 166, 250, 12, p.dial, p.rim);
                 let sd_line1 = if state.sd.sd_ready {
                     let gb = (state.sd.sd_total_mb + 512) / 1024;
                     if gb > 0 {
@@ -160,102 +183,147 @@ impl Portrait {
                 } else {
                     "Chưa gắn thẻ SD FAT32".into()
                 };
-                self.centered(Face::Small, &sd_line1, 86, 214, 152, if state.sd.sd_ready { ACTIVE } else { AMBER });
+                self.centered(Face::Small, &sd_line1, 86, 213, 152, if state.sd.sd_ready { p.accent } else { p.warn });
                 let sd_line2 = format!("Ảnh nền: {} · Chụp: {}", state.sd.sd_faces_count, state.sd.shots_count);
-                self.centered(Face::Small, &sd_line2, 86, 235, 152, MUTED);
+                self.centered(Face::Small, &sd_line2, 86, 234, 152, p.muted);
 
-                // Bottom action buttons: System Pro | Reset Oil
-                self.card_framed(6, 260, 83, 308, 12, DIAL, CYAN);
-                self.centered(Face::Small, "Hệ thống ›", 44, 284, 72, CYAN);
-                self.card_framed(89, 260, 166, 308, 12, GREEN, ACTIVE);
-                self.centered(Face::Small, "Reset nhớt", 127, 284, 72, WHITE);
+                // Bottom action buttons: Custom Pro | Reset Oil
+                self.card_framed(6, 258, 83, 308, 12, p.dial, p.secondary);
+                self.centered(Face::Small, "Tùy biến ›", 44, 283, 72, p.secondary);
+                self.card_framed(89, 258, 166, 308, 12, p.primary, p.accent);
+                self.centered(Face::Small, "Reset nhớt", 127, 283, 72, p.text);
                 return;
             }
             if state.panel_page == 2 {
-                // Page 3: HỆ THỐNG PRO (Live FPS, Die Temp, RAM/PSRAM, Thermal Guard)
-                self.centered(Face::Small, "HỆ THỐNG · PRO", 86, 26, 164, CYAN);
+                // Page 3: TÙY BIẾN · PRO (Interactive on-device theme, clock, gauge, unit & speed ceiling!)
+                self.centered(Face::Small, "TÙY BIẾN · PRO", 86, 28, 164, p.accent);
+
+                // Row 1 (y 40..106): Theme switcher with 6 live color dots
+                self.card_framed(6, 40, 166, 106, 13, p.dial, p.accent);
+                self.centered(Face::Small, "CHỦ ĐỀ MÀU (CHẠM)", 86, 54, 152, p.muted);
+                self.centered(Face::Medium, p.name, 86, 75, 152, p.text);
+                for i in 0..crate::custom::THEME_COUNT {
+                    let sw = crate::custom::palette(i);
+                    let x0 = 26 + usize::from(i) * 21;
+                    let on = i == state.custom.theme;
+                    self.plate(x0, 91, x0 + 15, 100, 3, if on { p.text } else { sw.rim });
+                    self.plate(x0 + 2, 93, x0 + 13, 98, 2, sw.accent);
+                }
+
+                // Row 2 (y 113..176): Native Clock Style | Speed Gauge Style
+                self.card_framed(6, 113, 83, 176, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Mặt đồng hồ", 44, 130, 72, p.muted);
+                self.centered_scrolled(Face::Small, crate::custom::clock_style_name(state.custom.clock_style), 44, 154, 72, p.secondary);
+
+                self.card_framed(89, 113, 166, 176, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Thanh tốc độ", 127, 130, 72, p.muted);
+                self.centered_scrolled(Face::Small, crate::custom::gauge_style_name(state.custom.gauge_style), 127, 154, 72, p.accent);
+
+                // Row 3 (y 183..246): Unit km/h-mph | Personal Speed Ceiling
+                self.card_framed(6, 183, 83, 246, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Đơn vị", 44, 200, 72, p.muted);
+                self.centered(Face::Medium, state.custom.unit_label(), 44, 224, 72, p.text);
+
+                let warn_on = state.custom.speed_warn_kmh >= 30;
+                self.card_framed(89, 183, 166, 246, 12, p.dial, if warn_on { p.warn } else { p.rim });
+                self.centered(Face::Small, "Trần tốc độ", 127, 200, 72, p.muted);
+                let ceil = if warn_on { format!("{}", state.custom.speed_warn_kmh) } else { "Tắt".into() };
+                self.centered(Face::Medium, &ceil, 127, 224, 72, if warn_on { p.warn } else { p.muted });
+
+                // Bottom action buttons: Back to Trip | System Pro
+                self.card_framed(6, 258, 83, 308, 12, p.dial, p.rim);
+                self.centered(Face::Small, "‹ Hành trình", 44, 283, 72, p.text);
+                self.card_framed(89, 258, 166, 308, 12, p.primary, p.accent);
+                self.centered(Face::Small, "Hệ thống ›", 127, 283, 72, p.text);
+                return;
+            }
+            if state.panel_page == 3 {
+                // Page 4: HỆ THỐNG PRO (Live FPS, Die Temp, RAM/PSRAM, Thermal Guard)
+                self.centered(Face::Small, "HỆ THỐNG · PRO", 86, 28, 164, p.secondary);
 
                 // 2-column hero metrics: Live FPS + Chip Die Temperature
-                self.card_framed(6, 40, 83, 114, 14, DIAL, ACTIVE);
-                self.centered(Face::Small, "Tốc độ hình", 44, 58, 70, MUTED);
+                self.card_framed(6, 40, 83, 114, 14, p.dial, p.accent);
+                self.centered(Face::Small, "Tốc độ hình", 44, 58, 70, p.muted);
                 let fps_txt = if state.hw.fps > 0 { format!("{} FPS", state.hw.fps) } else { "60 Hz".into() };
-                self.centered(Face::Medium, &fps_txt, 44, 86, 70, ACTIVE);
+                self.centered(Face::Medium, &fps_txt, 44, 86, 70, p.accent);
 
                 let has_temp = state.hw.chip_temp_c != i8::MIN;
-                let temp_col = if !has_temp { MUTED }
-                    else if state.hw.chip_temp_c >= 75 { RED }
-                    else if state.hw.chip_temp_c >= 68 { AMBER }
-                    else { ACTIVE };
-                self.card_framed(89, 40, 166, 114, 14, DIAL, if state.hw.thermal_throttled { temp_col } else { RIM });
-                self.centered(Face::Small, "Nhiệt độ", 127, 58, 70, MUTED);
+                let temp_col = if !has_temp { p.muted }
+                    else if state.hw.chip_temp_c >= 75 { p.danger }
+                    else if state.hw.chip_temp_c >= 68 { p.warn }
+                    else { p.accent };
+                self.card_framed(89, 40, 166, 114, 14, p.dial, if state.hw.thermal_throttled { temp_col } else { p.rim });
+                self.centered(Face::Small, "Nhiệt độ", 127, 58, 70, p.muted);
                 let temp_txt = if has_temp { format!("{}°C", state.hw.chip_temp_c) } else { "--°C".into() };
                 self.centered(Face::Medium, &temp_txt, 127, 86, 70, temp_col);
 
                 // Memory card: Internal SRAM + 8MB Octal PSRAM
-                self.card_framed(6, 122, 166, 184, 12, DIAL, RIM);
-                self.centered(Face::Small, "ESP32-S3 · 240MHz · 2 nhân", 86, 140, 154, WHITE);
+                self.card_framed(6, 122, 166, 184, 12, p.dial, p.rim);
+                self.centered(Face::Small, "ESP32-S3 · 240MHz · 2 nhân", 86, 140, 154, p.text);
                 let psram_mb_t = (u32::from(state.hw.psram_kb) * 10) / 1024;
                 let mem_txt = format!("RAM {}KB · PSRAM {}.{}MB", state.hw.internal_kb, psram_mb_t / 10, psram_mb_t % 10);
-                self.centered(Face::Small, &mem_txt, 86, 165, 154, CYAN);
+                self.centered(Face::Small, &mem_txt, 86, 165, 154, p.secondary);
 
                 // Hardware protection & DMA status card
-                self.card_framed(6, 192, 166, 250, 12, DIAL, if state.hw.thermal_throttled { AMBER } else { ACTIVE });
+                self.card_framed(6, 192, 166, 250, 12, p.dial, if state.hw.thermal_throttled { p.warn } else { p.accent });
                 let prot = if state.hw.thermal_throttled {
                     "⚠ Giảm sáng bảo vệ nhiệt"
                 } else {
                     "● Bảo vệ nhiệt: An toàn"
                 };
-                self.centered(Face::Small, prot, 86, 211, 154, if state.hw.thermal_throttled { AMBER } else { ACTIVE });
-                self.centered(Face::Small, "DMA 16KB · SPI 40MHz", 86, 234, 154, MUTED);
+                self.centered(Face::Small, prot, 86, 211, 154, if state.hw.thermal_throttled { p.warn } else { p.accent });
+                self.centered(Face::Small, "DMA 16KB · SPI 40MHz", 86, 234, 154, p.muted);
 
-                // Bottom action buttons: Back to Status | Trip
-                self.card_framed(6, 260, 83, 308, 12, GREEN, ACTIVE);
-                self.centered(Face::Small, "‹ Trạng thái", 44, 284, 72, WHITE);
-                self.card_framed(89, 260, 166, 308, 12, DIAL, RIM);
-                self.centered(Face::Small, "Hành trình", 127, 284, 72, WHITE);
+                // Bottom action buttons: Back to Status | Custom
+                self.card_framed(6, 258, 83, 308, 12, p.primary, p.accent);
+                self.centered(Face::Small, "‹ Trạng thái", 44, 283, 72, p.text);
+                self.card_framed(89, 258, 166, 308, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Tùy biến", 127, 283, 72, p.text);
                 return;
             }
             // Page 0: TRẠNG THÁI + Quick SD actions
-            self.centered(Face::Small,"TRẠNG THÁI",86,26,160,CYAN);
-            self.card_framed(6,40,166,108,14,DIAL,if state.connected{ACTIVE}else{RIM});
+            self.centered(Face::Small,"TRẠNG THÁI",86,28,160,p.secondary);
+            self.card_framed(6,40,166,108,14,p.dial,if state.connected{p.accent}else{p.rim});
             let info=state.faces.phone.as_deref();
-            let model=if state.connected {info.map_or("Chờ tên máy",|p|p.1.as_str())}else{"Chưa kết nối"};
-            self.centered_scrolled(Face::Medium,model,86,64,150,WHITE);
+            let model=if !state.custom.rider_tag.is_empty() {
+                state.custom.rider_tag.as_str()
+            } else if state.connected {
+                info.map_or("Chờ tên máy",|p|p.1.as_str())
+            } else {
+                "Chưa kết nối"
+            };
+            self.centered_scrolled(Face::Medium,model,86,64,150,p.text);
             self.centered(Face::Small,if state.connected{"● BLE đã kết nối"}else{"○ Mở app MotoHUD"},86,91,150,
-                if state.connected{ACTIVE}else{AMBER});
+                if state.connected{p.accent}else{p.warn});
             // 2-column telemetry cards: Phone Battery + Brightness
             let pin=state.faces.phone_battery.map(|b|format!("{b}%")).unwrap_or_else(||"--".into());
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
-            self.card_framed(6,116,83,178,12,DIAL,RIM);
-            self.centered(Face::Small,"Pin ĐT",44,132,70,MUTED);
-            self.centered(Face::Medium,&pin,44,158,70,ACTIVE);
-            self.card_framed(89,116,166,178,12,DIAL,RIM);
-            self.centered(Face::Small,"Độ sáng",127,132,70,MUTED);
-            self.centered(Face::Medium,&format!("{pct}%"),127,158,70,CYAN);
+            self.card_framed(6,116,83,178,12,p.dial,p.rim);
+            self.centered(Face::Small,"Pin ĐT",44,132,70,p.muted);
+            self.centered(Face::Medium,&pin,44,158,70,p.accent);
+            self.card_framed(89,116,166,178,12,p.dial,p.rim);
+            self.centered(Face::Small,"Độ sáng",127,132,70,p.muted);
+            self.centered(Face::Medium,&format!("{pct}%"),127,158,70,p.secondary);
             // SD card + Network + Date/Time card
-            self.card_framed(6,186,166,250,12,DIAL,if state.sd.sd_ready { ACTIVE } else { RIM });
+            self.card_framed(6,186,166,250,12,p.dial,if state.sd.sd_ready { p.accent } else { p.rim });
             let sd_badge = if state.sd.sd_ready {
                 let gb = (state.sd.sd_total_mb + 512) / 1024;
                 let cap = if gb > 0 { format!("{gb}GB") } else { format!("{}MB", state.sd.sd_total_mb) };
                 format!("SD {cap} · ODO {}", crate::trip::format_km(state.sd.odometer_m))
             } else {
-                match info.map(|p|p.0){
-                    Some(1)=>"Mạng chưa xác thực".into(),Some(2)=>"Wi-Fi · Không thẻ SD".into(),
-                    Some(3)=>"4G · Không thẻ SD".into(),Some(4)=>"Internet · Không SD".into(),
-                    _=>"Chưa gắn thẻ SD".into(),
-                }
+                format!("Chủ đề: {}", p.name)
             };
-            self.centered(Face::Small,&sd_badge,86,206,152,if state.sd.sd_ready { ACTIVE } else { WHITE });
+            self.centered_scrolled(Face::Small,&sd_badge,86,206,152,if state.sd.sd_ready { p.accent } else { p.text });
             let t = crate::faces::Time::new(state.faces.now);
             let dt = if t.known {
                 format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month)
             } else { "Đang chờ giờ".into() };
-            self.centered(Face::Small,&dt,86,231,152,CYAN);
+            self.centered(Face::Small,&dt,86,231,152,p.secondary);
             // Bottom 2 action buttons: Trip/SD Dashboard | Capture BMP Screenshot
-            self.card_framed(6,260,83,308,12,GREEN,ACTIVE);
-            self.centered(Face::Small,"Hành trình ›",44,284,72,WHITE);
-            self.card_framed(89,260,166,308,12,DIAL,CYAN);
-            self.centered(Face::Small,if state.sd.sd_ready {"Chụp SD"} else {"Không SD"},127,284,72,if state.sd.sd_ready {CYAN} else {MUTED});
+            self.card_framed(6,258,83,308,12,p.primary,p.accent);
+            self.centered(Face::Small,"Hành trình ›",44,283,72,p.text);
+            self.card_framed(89,258,166,308,12,p.dial,p.secondary);
+            self.centered(Face::Small,if state.sd.sd_ready {"Chụp SD"} else {"Tùy biến"},127,283,72,p.secondary);
             return;
         }
         if matches!(state.view,View::Map|View::Bike|View::Turn) && state.update == Update::Idle && state.passkey.is_none() && !state.lighting {
@@ -482,12 +550,15 @@ impl Portrait {
     }
 
     fn native_digital_clock(&mut self, state: &DisplayState) {
-        self.pixels.fill(BG);
+        let p = self.p;
+        self.pixels.fill(p.bg);
         let t = crate::faces::Time::new(state.faces.now);
         // Top status pill
-        self.card_framed(8, 8, 164, 46, 12, DIAL, if state.rain_lock { AMBER } else if state.connected { ACTIVE } else { RIM });
+        self.card_framed(8, 8, 164, 42, 11, p.dial, if state.rain_lock { p.warn } else if state.connected { p.accent } else { p.rim });
         let top = if state.rain_lock {
             "KHÓA MƯA · BLE".into()
+        } else if !state.custom.rider_tag.is_empty() {
+            state.custom.rider_tag.clone()
         } else if let Some(b) = state.faces.phone_battery {
             format!("● BLE · Pin {b}%")
         } else if state.connected {
@@ -495,46 +566,144 @@ impl Portrait {
         } else {
             "Chạy giờ độc lập".into()
         };
-        self.centered(Face::Small, &top, 86, 27, 148, if state.rain_lock { AMBER } else if state.connected { ACTIVE } else { MUTED });
+        self.centered_scrolled(Face::Small, &top, 86, 25, 148, if state.rain_lock { p.warn } else if state.connected { p.accent } else { p.muted });
 
-        // Native 1:1 crisp giant clock card
-        self.card_framed(8, 56, 164, 212, 18, DIAL, RIM);
         let hh = format!("{:02}", t.hour);
         let mm = format!("{:02}", t.minute);
-        self.centered(Face::Giant, &hh, 52, 108, 72, WHITE);
-        self.centered(Face::Giant, ":", 86, 104, 16, ACTIVE);
-        self.centered(Face::Giant, &mm, 120, 108, 72, CYAN);
-
-        // Live 60-second progress bar
-        self.plate(20, 146, 152, 151, 2, BG);
-        let sec_w = (132 * (t.second as usize + 1) / 60).clamp(4, 132);
-        self.plate(20, 146, 20 + sec_w, 151, 2, CYAN);
-
         let date_str = t.date();
-        self.centered_scrolled(Face::Small, &date_str, 86, 172, 144, WHITE);
-        if let Some(w) = &state.faces.weather {
-            self.centered(Face::Small, &format!("{}°C · Mưa {}%", w.temperature, w.rain), 86, 196, 144, ACTIVE);
-        } else {
-            self.centered(Face::Small, if state.auto_bright { "Tự sáng Ngày/Đêm" } else { "Chạm giữa: Đổi mặt" }, 86, 196, 144, MUTED);
-        }
 
-        // Bottom smart hint / ODO & Oil reminder card
-        let oil_warn = state.sd.sd_ready && state.sd.oil_rem_km <= 150;
-        self.card_framed(12, 226, 160, 266, 12, DIAL, if oil_warn { AMBER } else { RIM });
-        let mid_hint = if oil_warn {
-            if state.sd.oil_rem_km <= 0 {
-                "⚠ ĐẾN HẠN THAY NHỚT!".into()
-            } else {
-                format!("Nhớt còn {} km", state.sd.oil_rem_km)
+        match state.custom.clock_style % crate::custom::CLOCK_STYLE_COUNT {
+            1 => {
+                // Style 1: Tua máy Moto — Circular tachometer arc around digital time
+                let cx = 86.0f32;
+                let cy = 134.0f32;
+                let mut layer = MapLayer { pixels: &mut self.pixels, width: WIDTH as i32 };
+                layer.disc((cx, cy), 75.0, p.rim, 1.0);
+                layer.disc((cx, cy), 72.0, p.dial, 1.0);
+                layer.disc((cx, cy), 58.0, p.bg, 1.0);
+                // 60 tachometer ticks around the bezel
+                for i in 0..60usize {
+                    let ang = (i as f32) * std::f32::consts::TAU / 60.0;
+                    let (s, c) = ang.sin_cos();
+                    let r_out = 70.0;
+                    let r_in = if i % 5 == 0 { 60.0 } else { 64.0 };
+                    let past = t.known && i <= t.second as usize;
+                    let ink = if past {
+                        if i >= 45 { p.warn } else { p.accent }
+                    } else {
+                        p.rim
+                    };
+                    let steps = if i % 5 == 0 { 5 } else { 3 };
+                    for st in 0..=steps {
+                        let r = r_in + (r_out - r_in) * (st as f32 / steps as f32);
+                        let px = (cx + s * r).round() as i32;
+                        let py = (cy - c * r).round() as i32;
+                        if (0..i32::from(WIDTH)).contains(&px) && (0..i32::from(HEIGHT)).contains(&py) {
+                            self.pixels[py as usize * usize::from(WIDTH) + px as usize] = ink;
+                        }
+                    }
+                }
+                self.centered(Face::Huge, &format!("{hh}:{mm}"), 86, 124, 108, p.text);
+                self.centered(Face::Small, &format!("{:02}s · {}", t.second, p.name), 86, 155, 104, p.secondary);
+                self.centered_scrolled(Face::Small, &date_str, 86, 224, 152, p.text);
+                let sub = if let Some(w) = &state.faces.weather {
+                    format!("{}°C · Mưa {}%", w.temperature, w.rain)
+                } else if state.sd.sd_ready {
+                    format!("ODO {}", crate::trip::format_km(state.sd.odometer_m))
+                } else {
+                    "Vuốt xuống · Tùy biến".into()
+                };
+                self.centered(Face::Small, &sub, 86, 248, 152, p.accent);
             }
-        } else if state.sd.sd_ready {
-            format!("SD · ODO {}", crate::trip::format_km(state.sd.odometer_m))
-        } else {
-            "Vuốt trái/phải · Đổi app".into()
-        };
-        self.centered(Face::Small, &mid_hint, 86, 246, 142, if oil_warn { AMBER } else if state.sd.sd_ready { ACTIVE } else { WHITE });
-        self.card_framed(16, 274, 156, 312, 12, GREEN, ACTIVE);
-        self.centered(Face::Small, "Chạm đáy · Menu", 86, 293, 134, WHITE);
+            2 => {
+                // Style 2: Tối giản Ultra — Apple Watch Ultra / Ducati stacked giant digits + vertical seconds bar
+                self.card_framed(10, 52, 146, 222, 18, p.dial, p.rim);
+                self.centered(Face::Giant, &hh, 78, 96, 120, p.text);
+                self.centered(Face::Giant, &mm, 78, 154, 120, p.accent);
+                self.centered_scrolled(Face::Small, &date_str, 78, 198, 124, p.secondary);
+                // Sleek vertical 60-second rail on the right edge
+                self.plate(154, 56, 162, 218, 3, p.dial);
+                let fill_h = (162 * (t.second as usize + 1) / 60).clamp(6, 162);
+                self.plate(154, 218 - fill_h, 162, 218, 3, p.secondary);
+
+                let foot = if let Some(w) = &state.faces.weather {
+                    format!("{}°C · Mưa {}% · Pin {}", w.temperature, w.rain,
+                        state.faces.phone_battery.map(|b| format!("{b}%")).unwrap_or_else(|| "--".into()))
+                } else if state.sd.sd_ready {
+                    format!("ODO {} · Nhớt {}km", crate::trip::format_km(state.sd.odometer_m), state.sd.oil_rem_km)
+                } else {
+                    format!("Chủ đề: {}", p.name)
+                };
+                self.card_framed(10, 232, 162, 266, 11, p.dial, p.rim);
+                self.centered_scrolled(Face::Small, &foot, 86, 249, 144, p.text);
+            }
+            3 => {
+                // Style 3: Thể thao ODO — Moto Cockpit Telemetry Dashboard
+                self.card_framed(8, 50, 164, 118, 14, p.dial, p.accent);
+                self.centered(Face::Huge, &format!("{hh}:{mm}"), 62, 80, 100, p.text);
+                let sec_pill = format!(":{:02}", t.second);
+                self.centered(Face::Medium, &sec_pill, 134, 82, 46, p.secondary);
+                self.centered_scrolled(Face::Small, &date_str, 86, 105, 146, p.muted);
+
+                // 2x2 Moto Telemetry Grid: ODO | Oil | Max km/h | 0-60 Sprint
+                self.card_framed(8, 125, 83, 192, 12, p.dial, p.rim);
+                self.centered(Face::Small, "ODO", 45, 141, 68, p.muted);
+                self.centered_scrolled(Face::Small, &crate::trip::format_km(state.sd.odometer_m), 45, 168, 68, p.text);
+
+                let oil_col = if state.sd.oil_rem_km <= 0 { p.danger } else if state.sd.oil_rem_km <= 150 { p.warn } else { p.accent };
+                self.card_framed(89, 125, 164, 192, 12, p.dial, if state.sd.oil_rem_km <= 150 { oil_col } else { p.rim });
+                self.centered(Face::Small, "Nhớt còn", 126, 141, 68, p.muted);
+                let oil_txt = if state.sd.sd_ready { format!("{}km", state.sd.oil_rem_km) } else { "Không SD".into() };
+                self.centered(Face::Small, &oil_txt, 126, 168, 68, oil_col);
+
+                self.card_framed(8, 198, 83, 264, 12, p.dial, p.rim);
+                self.centered(Face::Small, "Max km/h", 45, 214, 68, p.muted);
+                let vmax = state.sd.trip_max_kmh.max(state.sd.best_kmh);
+                self.centered(Face::Medium, &format!("{vmax}"), 45, 240, 68, p.secondary);
+
+                self.card_framed(89, 198, 164, 264, 12, p.dial, p.rim);
+                self.centered(Face::Small, "0-60 km/h", 126, 214, 68, p.muted);
+                let best_ds = if state.drag.best_0_60_ds > 0 { state.drag.best_0_60_ds } else { state.drag.last_0_60_ds };
+                self.centered(Face::Small, &crate::custom::DragSnapshot::format_ds(best_ds), 126, 240, 68, p.accent);
+            }
+            _ => {
+                // Style 0: Số lớn Pro (Default flagship)
+                self.card_framed(8, 50, 164, 212, 18, p.dial, p.rim);
+                self.centered(Face::Giant, &hh, 52, 104, 72, p.text);
+                self.centered(Face::Giant, ":", 86, 100, 16, p.accent);
+                self.centered(Face::Giant, &mm, 120, 104, 72, p.secondary);
+
+                // Live 60-second progress bar
+                self.plate(20, 142, 152, 147, 2, p.bg);
+                let sec_w = (132 * (t.second as usize + 1) / 60).clamp(4, 132);
+                self.plate(20, 142, 20 + sec_w, 147, 2, p.secondary);
+
+                self.centered_scrolled(Face::Small, &date_str, 86, 168, 144, p.text);
+                if let Some(w) = &state.faces.weather {
+                    self.centered(Face::Small, &format!("{}°C · Mưa {}%", w.temperature, w.rain), 86, 193, 144, p.accent);
+                } else {
+                    self.centered(Face::Small, if state.auto_bright { "Tự sáng Ngày/Đêm" } else { "Chạm giữa: Đổi mặt" }, 86, 193, 144, p.muted);
+                }
+
+                // Bottom smart hint / ODO & Oil reminder card
+                let oil_warn = state.sd.sd_ready && state.sd.oil_rem_km <= 150;
+                self.card_framed(12, 222, 160, 264, 12, p.dial, if oil_warn { p.warn } else { p.rim });
+                let mid_hint = if oil_warn {
+                    if state.sd.oil_rem_km <= 0 {
+                        "⚠ ĐẾN HẠN THAY NHỚT!".into()
+                    } else {
+                        format!("Nhớt còn {} km", state.sd.oil_rem_km)
+                    }
+                } else if state.sd.sd_ready {
+                    format!("SD · ODO {}", crate::trip::format_km(state.sd.odometer_m))
+                } else {
+                    format!("{} · Vuốt xuống", p.name)
+                };
+                self.centered_scrolled(Face::Small, &mid_hint, 86, 243, 142, if oil_warn { p.warn } else if state.sd.sd_ready { p.accent } else { p.text });
+            }
+        }
+        self.card_framed(16, 272, 156, 312, 12, p.primary, p.accent);
+        self.centered(Face::Small, "Chạm đáy · Menu", 86, 292, 134, p.text);
     }
 
     fn native_sd_wallpaper(&mut self, state: &DisplayState, wp: &[Rgb565]) {
@@ -666,16 +835,27 @@ impl Portrait {
     }
 
     fn status(&mut self, state: &DisplayState, nav: Navigation) {
+        let p = self.p;
         self.band(0, 19, BLACK);
         if nav.has(DEMO) {
-            self.centered(Face::Small, "DEMO · KHÔNG GPS", 86, 9, 164, AMBER);
+            let txt = if state.drag.live_ds > 0 {
+                format!("DEMO · 0-60: {}", crate::custom::DragSnapshot::format_ds(state.drag.live_ds))
+            } else {
+                "DEMO · KHÔNG GPS".into()
+            };
+            self.centered(Face::Small, &txt, 86, 9, 164, p.warn);
             return;
         }
         if state.hw.thermal_throttled {
             let txt = if state.hw.chip_temp_c != i8::MIN {
                 format!("⚠ NÓNG {}°C · GIẢM SÁNG", state.hw.chip_temp_c)
             } else { "⚠ BẢO VỆ NHIỆT".into() };
-            self.centered(Face::Small, &txt, 86, 9, 164, AMBER);
+            self.centered(Face::Small, &txt, 86, 9, 164, p.warn);
+            return;
+        }
+        if state.drag.live_ds > 0 {
+            let txt = format!("⚡ 0-60: {}", crate::custom::DragSnapshot::format_ds(state.drag.live_ds));
+            self.centered(Face::Small, &txt, 86, 9, 164, p.secondary);
             return;
         }
         if state.rain_lock {
@@ -683,16 +863,20 @@ impl Portrait {
             let txt = if clock.known {
                 format!("{:02}:{:02} · KHÓA MƯA", clock.hour, clock.minute)
             } else { "KHÓA MƯA · BLE".into() };
-            self.centered(Face::Small, &txt, 86, 9, 164, AMBER);
+            self.centered(Face::Small, &txt, 86, 9, 164, p.warn);
+            return;
+        }
+        if !state.custom.show_clock_hud && !state.custom.rider_tag.is_empty() {
+            self.centered_scrolled(Face::Small, &state.custom.rider_tag, 86, 9, 164, p.accent);
             return;
         }
         let clock = crate::faces::Time::new(state.faces.now);
         let bat = state.faces.phone_battery;
         let (text, ink) = match (clock.known, bat) {
-            (true, Some(b)) => (format!("{:02}:{:02} · Pin {b}%", clock.hour, clock.minute), if b <= 15 { AMBER } else { ACTIVE }),
-            (true, None) => (format!("{:02}:{:02} · {}", clock.hour, clock.minute, if state.connected { "BLE" } else { "CHỜ" }), if state.connected { ACTIVE } else { MUTED }),
-            (false, Some(b)) => (format!("BLE · Pin ĐT {b}%"), if b <= 15 { AMBER } else { ACTIVE }),
-            (false, None) => (if state.connected { "MOTOHUD · BLE".into() } else { "CHƯA KẾT NỐI".into() }, MUTED),
+            (true, Some(b)) => (format!("{:02}:{:02} · Pin {b}%", clock.hour, clock.minute), if b <= 15 { p.warn } else { p.accent }),
+            (true, None) => (format!("{:02}:{:02} · {}", clock.hour, clock.minute, if state.connected { "BLE" } else { "CHỜ" }), if state.connected { p.accent } else { p.muted }),
+            (false, Some(b)) => (format!("BLE · Pin ĐT {b}%"), if b <= 15 { p.warn } else { p.accent }),
+            (false, None) => (if state.connected { "MOTOHUD · BLE".into() } else { "CHƯA KẾT NỐI".into() }, p.muted),
         };
         self.centered(Face::Small, &text, 86, 9, 164, ink);
     }
@@ -702,8 +886,10 @@ impl Portrait {
             if let Some(street)=state.waze.as_deref().map(|w|w.next_street.as_str()).filter(|v|!v.is_empty()) {
                 return street;
             }
-            if let Some(street)=state.guide.as_deref().map(|g|g.street.as_str()).filter(|v|!v.is_empty()) {
-                return street;
+        }
+        if let Some(guide) = state.guide.as_deref() {
+            if (!nav.has(DEMO) || guide.source == 2) && !guide.street.is_empty() {
+                return guide.street.as_str();
             }
         }
         match nav.maneuver {
@@ -767,18 +953,20 @@ impl Portrait {
         }
     }
 
-    fn speed_value(&mut self,nav:Navigation,x:i32,y:i32,unit_y:i32,room:i32,ink:Rgb565) {
-        self.number(&views::speed_text(nav),x,y,room,ink);
-        self.centered(Face::Small,"km/h",x,unit_y,room,MUTED);
+    fn speed_value(&mut self, state: &DisplayState, nav: Navigation, x: i32, y: i32, unit_y: i32, room: i32, ink: Rgb565) {
+        let val = state.custom.format_speed(nav);
+        self.number(&val, x, y, room, ink);
+        self.centered(Face::Small, state.custom.unit_label(), x, unit_y, room, self.p.muted);
     }
 
-    fn dial(&mut self,nav:Navigation,x:i32,y:i32,r:f32) {
-        let over=nav.has(WARNING);
-        let mut layer=MapLayer{pixels:&mut self.pixels,width:WIDTH as i32};
-        layer.disc((x as f32,y as f32+2.0),r+1.0,BLACK,0.5);
-        layer.disc((x as f32,y as f32),r,if over {WHITE}else{RIM},1.0);
-        layer.disc((x as f32,y as f32),r-2.0,if over {RED}else{DIAL},1.0);
-        self.speed_value(nav,x,y-7,y+20,(r*1.7) as i32,WHITE);
+    fn dial(&mut self, state: &DisplayState, nav: Navigation, x: i32, y: i32, r: f32) {
+        let p = self.p;
+        let over = state.custom.is_overspeed(nav);
+        let mut layer = MapLayer { pixels: &mut self.pixels, width: WIDTH as i32 };
+        layer.disc((x as f32, y as f32 + 2.0), r + 1.0, BLACK, 0.5);
+        layer.disc((x as f32, y as f32), r, if over { p.text } else { p.rim }, 1.0);
+        layer.disc((x as f32, y as f32), r - 2.0, if over { p.danger } else { p.dial }, 1.0);
+        self.speed_value(state, nav, x, y - 7, y + 20, (r * 1.7) as i32, p.text);
     }
 
     fn alert_icon(&mut self,alert:&views::Ahead,x:i32,y:i32,r:f32) {
@@ -855,21 +1043,25 @@ impl Portrait {
     }
 
     fn footer(&mut self,state:&DisplayState,nav:Navigation,matching:bool,map_view:bool) {
+        let p = self.p;
         self.band(MAP_END,HEIGHT as usize,BLACK);
-        self.h_line(MAP_END, 0, RIM);
-        if !nav.has(DEMO) && nav.has(GUIDANCE) {
-            if let Some(guide) = state.guide.as_deref().filter(|g| !g.eta.is_empty()) {
-                self.centered_scrolled(Face::Small, &guide.eta, 86, 311, 164, ACTIVE);
+        self.h_line(MAP_END, 0, p.rim);
+        if nav.has(GUIDANCE) {
+            if let Some(guide) = state.guide.as_deref().filter(|g| (!nav.has(DEMO) || g.source == 2) && !g.eta.is_empty()) {
+                self.centered_scrolled(Face::Small, &guide.eta, 86, 311, 164, p.accent);
                 return;
             }
         }
         let label=if nav.has(DEMO) {"TUYẾN MÔ PHỎNG"} else if map_view && matching {"© OpenStreetMap"} else if map_view {
             if nav.pose.is_none() && nav.route.is_empty() {"Chờ GPS / bản đồ"} else {"Chờ nền bản đồ"}
+        } else if !state.custom.rider_tag.is_empty() {
+            state.custom.rider_tag.as_str()
         } else if state.connected {"BLE · MOTOHUD"} else {"Chưa kết nối"};
-        self.centered(Face::Small,label,86,311,164,MUTED);
+        self.centered_scrolled(Face::Small,label,86,311,164,p.muted);
     }
 
     fn native_turn(&mut self,state:&DisplayState,nav:Navigation) {
+        let p = self.p;
         self.pixels.fill(BLACK);
         self.status(state,nav);
         self.header(state,nav);
@@ -877,52 +1069,76 @@ impl Portrait {
         let primary=signs.main.as_ref().or(signs.small.as_ref());
         let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
         let limit=nav.has(LIMIT) && nav.speed_limit>0;
-        let speed_ink=if nav.has(WARNING){RED}else{WHITE};
+        let over=state.custom.is_overspeed(nav);
+        let speed_ink=if over{p.danger}else{p.text};
         if let Some(a)=primary {
             if limit {
                 self.limit(nav,43,130,37.0);
-                self.speed_value(nav,43,194,225,77,speed_ink);
+                self.speed_value(state,nav,43,194,225,77,speed_ink);
             } else {
-                self.speed_value(nav,43,129,158,77,speed_ink);
+                self.speed_value(state,nav,43,129,158,77,speed_ink);
             }
             self.alert_icon(a,129,130,37.0);
             self.alert_distance(a,129,194,81);
             if a.distance().is_some() {
-                self.centered_scrolled(Face::Small,&a.label,129,225,81,AMBER);
+                self.centered_scrolled(Face::Small,&a.label,129,225,81,p.warn);
             }
         } else if limit {
             self.limit(nav,86,130,45.0);
-            self.speed_value(nav,86,218,252,145,speed_ink);
+            self.speed_value(state,nav,86,218,252,145,speed_ink);
         } else {
-            let speed=views::speed_text(nav);
+            let speed=state.custom.format_speed(nav);
             let face=if text::width(Face::Giant,&speed)<=158 {Face::Giant}else{Face::Huge};
             self.centered(face,&speed,86,162,158,speed_ink);
-            self.centered(Face::Medium,"km/h",86,213,100,MUTED);
+            self.centered(Face::Medium,state.custom.unit_label(),86,213,100,p.muted);
         }
         if let Some(a)=secondary {self.small_alert(a,267);}
-        self.speed_bar(nav, 296);
-        self.overspeed_pulse(nav);
+        self.speed_bar(state, nav, 296);
+        self.overspeed_pulse(state, nav);
         self.footer(state,nav,false,false);
     }
 
-    /// Dynamic BMW/Ducati-style segmented speed bar (0..100 km/h) shifting emerald -> cyan -> amber -> crimson.
-    fn speed_bar(&mut self, nav: Navigation, y: usize) {
+    /// Customizable speed bar (0..100 km/h): 0 = 16-segment Sport, 1 = Smooth Neon racing bar, 2 = Minimal (off).
+    fn speed_bar(&mut self, state: &DisplayState, nav: Navigation, y: usize) {
         if !nav.has(SPEED) || y + 4 >= HEIGHT as usize { return; }
+        let style = state.custom.gauge_style % crate::custom::GAUGE_STYLE_COUNT;
+        if style == 2 { return; }
+        let p = self.p;
         let kmh = ((nav.speed_tenths + 5) / 10).min(100) as usize;
+        let over = state.custom.is_overspeed(nav);
+        let w = WIDTH as usize;
+        if style == 1 {
+            // Smooth Neon continuous racing bar with crisp white peak tip
+            let x0 = 6usize;
+            let bar_len = 160usize;
+            let fill = (kmh * bar_len / 100).min(bar_len);
+            for row in y..y + 4 {
+                self.pixels[row * w + x0..row * w + x0 + bar_len].fill(p.dial);
+                for dx in 0..fill {
+                    let ink = if over || dx >= 130 { p.danger }
+                        else if dx >= 92 { p.warn }
+                        else if dx >= 50 { p.secondary }
+                        else { p.accent };
+                    self.pixels[row * w + x0 + dx] = ink;
+                }
+                if fill >= 3 {
+                    self.pixels[row * w + x0 + fill - 2..row * w + x0 + fill].fill(p.text);
+                }
+            }
+            return;
+        }
         let segments = 16usize;
         let lit = (kmh * segments + 50) / 100;
-        let over = nav.has(WARNING);
-        let w = WIDTH as usize;
         for i in 0..segments {
             let x0 = 6 + i * 10;
             let x1 = x0 + 8;
             let ink = if i < lit {
-                if over || i >= 13 { RED }
-                else if i >= 9 { AMBER }
-                else if i >= 5 { CYAN }
-                else { ACTIVE }
+                if over || i >= 13 { p.danger }
+                else if i >= 9 { p.warn }
+                else if i >= 5 { p.secondary }
+                else { p.accent }
             } else {
-                DIAL
+                p.dial
             };
             for row in y..y + 4 {
                 self.pixels[row * w + x0..row * w + x1].fill(ink);
@@ -930,16 +1146,17 @@ impl Portrait {
         }
     }
 
-    /// Peripheral-vision crimson edge pulse when exceeding a known speed limit.
-    fn overspeed_pulse(&mut self, nav: Navigation) {
-        if !nav.has(WARNING) || (self.now / 260) % 2 != 0 { return; }
+    /// Peripheral-vision crimson edge pulse when exceeding a road limit or personal speed ceiling.
+    fn overspeed_pulse(&mut self, state: &DisplayState, nav: Navigation) {
+        if !state.custom.overspeed_pulse || !state.custom.is_overspeed(nav) || (self.now / 260) % 2 != 0 { return; }
+        let danger = self.p.danger;
         let w = WIDTH as usize;
         for y in 20..MAP_END {
             let row = y * w;
-            self.pixels[row] = RED;
-            self.pixels[row + 1] = RED;
-            self.pixels[row + w - 2] = RED;
-            self.pixels[row + w - 1] = RED;
+            self.pixels[row] = danger;
+            self.pixels[row + 1] = danger;
+            self.pixels[row + w - 2] = danger;
+            self.pixels[row + w - 1] = danger;
         }
     }
 
@@ -976,35 +1193,37 @@ impl Portrait {
         let signs=views::Signs::of(state,nav);
         let primary=signs.main.as_ref().or(signs.small.as_ref());
         let secondary=if signs.main.is_some(){signs.small.as_ref()}else{None};
+        let p = self.p;
         if bike {
             self.limit(nav,37,76,32.0);
             if let Some(a)=primary {
                 self.alert_icon(a,37,151,32.0);
-                self.plate(3,188,71,231,9,DIAL);
+                self.plate(3,188,71,231,9,p.dial);
                 self.alert_distance(a,37,200,64);
-                if a.distance().is_some(){self.centered_scrolled(Face::Small,&a.label,37,221,64,AMBER);}
+                if a.distance().is_some(){self.centered_scrolled(Face::Small,&a.label,37,221,64,p.warn);}
             }
             if nav.has(GUIDANCE) {
-                self.card_framed(103,43,169,128,10,GREEN,ACTIVE);
+                self.card_framed(103,43,169,128,10,p.primary,p.accent);
                 self.arrow(state,nav,136.0,67.0,16.0);
                 if nav.maneuver==Maneuver::Arrived {
-                    self.centered(Face::Small,"Đến nơi",136,101,60,WHITE);
+                    self.centered(Face::Small,"Đến nơi",136,101,60,p.text);
                 } else {
-                    self.number(&views::metres(nav.meters),136,101,60,WHITE);
+                    self.number(&views::metres(nav.meters),136,101,60,p.text);
                 }
-                self.card_framed(5,20,167,37,7,DIAL,RIM);
+                self.card_framed(5,20,167,37,7,p.dial,p.rim);
                 let st = self.street(state,nav).to_owned();
-                self.street_scrolled(Face::Small,&st,86,28,154,CYAN);
+                self.street_scrolled(Face::Small,&st,86,28,154,p.secondary);
             }
-            self.card_framed(103,213,169,273,10,if nav.has(WARNING){RED}else{GREEN},if nav.has(WARNING){WHITE}else{ACTIVE});
-            self.speed_value(nav,136,235,260,62,WHITE);
+            let over = state.custom.is_overspeed(nav);
+            self.card_framed(103,213,169,273,10,if over{p.danger}else{p.primary},if over{p.text}else{p.accent});
+            self.speed_value(state,nav,136,235,260,62,p.text);
             if let Some(a)=secondary {self.small_alert(a,273);}
         } else {
             if nav.has(GUIDANCE) {
                 let fast = nav.has(SPEED) && nav.speed_tenths >= 450;
                 let urgent_dist = if fast { 100 } else { 50 };
                 let urgent=nav.meters<=urgent_dist && nav.maneuver!=Maneuver::Straight && nav.maneuver!=Maneuver::Arrived;
-                self.band(19,62,if urgent {color(0x036e)} else {color(0x09e6)});
+                self.band(19,62,if urgent {p.urgent_bg} else {p.banner_bg});
                 self.arrow(state,nav,22.0,40.0,18.0);
                 let name=match nav.maneuver {
                     Maneuver::Straight=>"Đi thẳng", Maneuver::Left=>"Rẽ trái", Maneuver::Right=>"Rẽ phải",
@@ -1012,41 +1231,42 @@ impl Portrait {
                     Maneuver::Arrived=>"Đã đến nơi",
                 };
                 if nav.maneuver==Maneuver::Arrived {
-                    self.centered(Face::Medium,name,104,40,125,WHITE);
+                    self.centered(Face::Medium,name,104,40,125,p.text);
                 } else {
-                    self.centered(Face::Small,name,71,40,60,WHITE);
-                    self.number(&views::metres(nav.meters),136,40,66,if urgent {AMBER}else{WHITE});
+                    self.centered(Face::Small,name,71,40,60,p.text);
+                    self.number(&views::metres(nav.meters),136,40,66,if urgent {p.warn}else{p.text});
                 }
                 let bar_w = if nav.maneuver == Maneuver::Arrived {
                     172
                 } else {
                     (172 * (300 - nav.meters.min(300) as usize)) / 300
                 }.max(12);
-                let bar_ink = if urgent { AMBER } else if nav.meters <= 180 { ACTIVE } else { CYAN };
+                let bar_ink = if urgent { p.warn } else if nav.meters <= 180 { p.accent } else { p.secondary };
                 self.pixels[60 * w..60 * w + bar_w].fill(bar_ink);
                 self.pixels[61 * w..61 * w + bar_w].fill(bar_ink);
-                if !nav.has(DEMO) {
+                let show_street_top = !nav.has(DEMO) || state.guide.as_deref().is_some_and(|g| g.source == 2 && !g.street.is_empty());
+                if show_street_top {
                     self.band(0,19,BLACK);
                     let st = self.street(state,nav).to_owned();
-                    self.street_scrolled(Face::Small,&st,86,9,164,CYAN);
+                    self.street_scrolled(Face::Small,&st,86,9,164,p.secondary);
                 }
             }
             // Leave the upper part of the route clear for distant bends.
             self.limit(nav,36,131,31.0);
             if let Some(a)=primary {
                 self.alert_icon(a,136,125,31.0);
-                self.plate(101,160,171,195,11,DIAL);
+                self.plate(101,160,171,195,11,p.dial);
                 self.alert_distance(a,136,177,66);
             }
-            self.dial(nav,37,233,34.0);
+            self.dial(state,nav,37,233,34.0);
             if let Some(a)=secondary {
-                self.plate(99,263,171,296,10,DIAL);
+                self.plate(99,263,171,296,10,p.dial);
                 self.alert_icon(a,113,279,12.0);
-                self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,WHITE);
+                self.centered(Face::Small,&a.distance().unwrap_or_else(||a.label.clone()),148,279,42,p.text);
             }
         }
-        self.speed_bar(nav, 297);
-        self.overspeed_pulse(nav);
+        self.speed_bar(state, nav, 297);
+        self.overspeed_pulse(state, nav);
         self.footer(state,nav,matching.is_some(),true);
     }
 
@@ -1307,5 +1527,47 @@ mod tests {
         assert_eq!(taps.tapped(80),Some((x,y)));
         r[3]=172;assert!(axs_point(&r).is_none());
         assert_eq!(touch_sample(23,45,false),[0,0x40,23,0,45]);
+    }
+
+    #[test]
+    fn custom_themes_clocks_gauges_and_panel_pages_render() {
+        let mut out = Portrait::default();
+        let src = Framebuffer::default();
+        let mut base = DisplayState {
+            connected: true,
+            view: View::Clock,
+            faces: crate::faces::Faces {
+                now: Some(1_750_000_000),
+                dial: crate::faces::Dial::Digital,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // Each clock style renders a distinct native 172x320 layout.
+        let mut clock_frames = Vec::new();
+        for style in 0..crate::custom::CLOCK_STYLE_COUNT {
+            base.custom.clock_style = style;
+            base.custom.theme = style;
+            base.custom.rider_tag = "SH150i".into();
+            out.compose(&src, &base, None, false, 1000);
+            clock_frames.push(out.pixels.clone());
+        }
+        assert_ne!(clock_frames[0], clock_frames[1]);
+        assert_ne!(clock_frames[1], clock_frames[2]);
+        assert_ne!(clock_frames[2], clock_frames[3]);
+
+        // All 4 Control Center pages render distinctly.
+        base.faces.panel = true;
+        let mut pages = Vec::new();
+        for page in 0..4u8 {
+            base.panel_page = page;
+            out.compose(&src, &base, None, false, 1000);
+            pages.push(out.pixels.clone());
+        }
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                assert_ne!(pages[i], pages[j], "panel page {i} and {j} must differ");
+            }
+        }
     }
 }

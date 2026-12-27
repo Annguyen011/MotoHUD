@@ -1,3 +1,4 @@
+pub mod custom;
 pub mod faces;
 pub mod map;
 pub mod hlp;

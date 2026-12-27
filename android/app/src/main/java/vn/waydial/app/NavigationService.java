@@ -306,11 +306,7 @@ public final class NavigationService extends Service implements LocationListener
             java.util.ArrayList<DriveRoute> found = null;
             String err = null;
             try {
-                found = moto
-                    ? DriveApi.valhalla(start, target, true, noHwy, cancel)
-                    : (independent
-                        ? DriveApi.valhalla(start, target, false, noHwy, cancel)
-                        : DriveApi.routes(start, target, backup, Double.NaN, cancel));
+                found = DriveApi.raceRoutes(start, target, moto, noHwy, independent, backup, Double.NaN, cancel);
             } catch (DriveApi.CancelledException ignored) {
                 return;
             } catch (Exception e) {
@@ -523,11 +519,7 @@ public final class NavigationService extends Service implements LocationListener
             String reason="Không đọc được tuyến · Chọn điểm trên đường";
             boolean network=false;
             try {
-                results = moto
-                    ? DriveApi.valhalla(startFix, goal, true, noHwy, bearing, cancel)
-                    : (independent
-                        ? DriveApi.valhalla(startFix, goal, false, noHwy, bearing, cancel)
-                        : DriveApi.routes(startFix, goal, backup, bearing, cancel));
+                results = DriveApi.raceRoutes(startFix, goal, moto, noHwy, independent, backup, bearing, cancel);
             }
             catch(DriveApi.CancelledException cancelled){return;}
             catch(DriveApi.RouteError e){reason=e.getMessage();network=e.retryAlternate;}
@@ -1021,6 +1013,7 @@ public final class NavigationService extends Service implements LocationListener
 
     @Override public void onCreate() {
         super.onCreate();
+        DriveApi.warmupHosts();
         waze.restore();
         waze.reader = (snapshot, at) -> { if (running && demo == null) watch.read(snapshot, at, bluetooth.vehicle()); };
         // Left behind by 0.7.0, whose warnings buzzed the wrist.

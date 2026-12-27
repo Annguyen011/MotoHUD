@@ -32,8 +32,9 @@ mod device {
     use embedded_graphics::pixelcolor::Rgb565;
     use std::sync::{mpsc, Arc, Mutex};
     use waydial_firmware::{
+        custom::DragTimer,
         light,
-        navigation::{Maneuver, CAMERA, GUIDANCE, HAZARD, LIMIT, SPEED, WARNING},
+        navigation::{Maneuver, CAMERA, DEMO, GUIDANCE, HAZARD, LIMIT, SPEED},
         scene,
         settings::View,
         screen::{self, Framebuffer, Update},
@@ -179,6 +180,8 @@ mod device {
 
         let link = Arc::new(Mutex::new(Link::default()));
         let swiper = bluetooth::start(Arc::clone(&link))?;
+        let mut drag = DragTimer::new(bluetooth::stored_best_0_60());
+        let drag_reporter = swiper.clone();
         let sd = sdcard::start(SdPins {
             slot: peripherals.sdmmc1,
             cmd: pins.gpio15,
@@ -277,13 +280,19 @@ mod device {
             let sd_info = sd.info();
             let (mut state, reboot, map, sd_action) = {
                 let mut guard = link.lock().unwrap();
-                guard.sync_sd_faces(sd_info.sd_faces_count, sd_info.sd_face_active);
+                guard.sync_sd_faces(sd_info.sd_ready, sd_info.sd_faces_count, sd_info.sd_face_active);
                 let action = guard.take_sd_action();
                 let (st, rb, mp) = guard.snapshot(now);
                 (st, rb, mp, action)
             };
             state.sd = sd_info;
-            state.hw = if state.faces.panel && state.panel_page == 2 {
+            if let Some(nav) = state.navigation {
+                if let Some(new_best) = drag.update(now, nav.speed_tenths, nav.has(SPEED), nav.has(DEMO)) {
+                    drag_reporter.record_best_drag(new_best);
+                }
+            }
+            state.drag = drag.snapshot();
+            state.hw = if state.faces.panel && state.panel_page == 3 {
                 hw_info
             } else if hw_info.thermal_throttled {
                 HwTelemetry {
@@ -367,7 +376,8 @@ mod device {
                 else if now<feedback_until {3}
                 else {TOUCH_FAULT.load(Ordering::Relaxed)};
             // Only schedule animation when text is scrolling or overspeed edge pulse is active.
-            let pulse_due = state.navigation.is_some_and(|n| n.has(WARNING))
+            let pulse_due = state.custom.overspeed_pulse
+                && state.navigation.is_some_and(|n| state.custom.is_overspeed(n))
                 && now.saturating_sub(last_scroll_paint) >= 130;
             let scroll_due = (portrait.scrolling && now.saturating_sub(last_scroll_paint) >= 18) || pulse_due;
             if last_state.as_ref() != Some(&state) || last_frame != frame || last_map_id != map_id || feedback != last_feedback || scroll_due {

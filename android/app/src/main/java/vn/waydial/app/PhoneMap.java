@@ -21,13 +21,15 @@ final class PhoneMap {
         }
     }
 
-    private final LruCache<Integer, Tile> cache = new LruCache<>(24);
-    private final LruCache<Integer, Long> retry = new LruCache<>(48);
+    private final LruCache<Integer, Tile> cache = new LruCache<>(36);
+    private final LruCache<Integer, Long> retry = new LruCache<>(64);
     private final Set<Integer> inFlight = new HashSet<>();
-    private final ExecutorService worker = Executors.newFixedThreadPool(3);
+    private final ExecutorService worker = Executors.newFixedThreadPool(4);
     private final MapSource source;
     private final MapPreview view;
     private final float dp;
+    private boolean darkMode;
+    private volatile int themeGen;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final android.text.TextPaint textPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tileDst = new RectF();
@@ -56,39 +58,52 @@ final class PhoneMap {
     void close() { worker.shutdownNow(); source.close(); cache.evictAll(); inFlight.clear(); }
     void clear() { hitCount = 0; span = 0; }
 
+    void setDarkMode(boolean dark) {
+        if (darkMode == dark) return;
+        darkMode = dark;
+        themeGen++;
+        cache.evictAll();
+        inFlight.clear();
+        retry.evictAll();
+        view.postInvalidateOnAnimation();
+    }
+
     private void load(int x, int y, double unit) {
         int key = y * N + x;
         Long wait = retry.get(key);
-        if (inFlight.size() >= 4 || inFlight.contains(key) || worker.isShutdown()
+        if (inFlight.size() >= 8 || inFlight.contains(key) || worker.isShutdown()
             || (wait != null && wait > SystemClock.elapsedRealtime())) return;
+        final int gen = themeGen;
+        final int[] pal = darkMode ? MapPreview.PALETTE_DARK : MapPreview.PALETTE;
         inFlight.add(key);
         worker.execute(() -> {
             try {
                 MapTile data = source.tile(x, y);
                 Bitmap b = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.RGB_565);
                 Canvas c = new Canvas(b);
-                c.drawColor(MapPreview.PALETTE[0]);
+                c.drawColor(pal[0]);
                 Matrix matrix = new Matrix();
                 matrix.setScale(SIDE, SIDE);
                 Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                 p.setStrokeCap(Paint.Cap.ROUND);
                 p.setStrokeJoin(Paint.Join.ROUND);
                 for (int kind : MapTile.ORDER) {
-                    p.setColor(MapPreview.PALETTE[kind]);
+                    p.setColor(pal[kind]);
                     data.draw(c, p, matrix, (float) (SIDE / unit), kind);
                 }
                 Tile tile = new Tile(b, data.labels);
                 view.post(() -> {
                     inFlight.remove(key);
-                    if (!worker.isShutdown()) cache.put(key, tile);
+                    if (!worker.isShutdown() && gen == themeGen) cache.put(key, tile);
+                    else b.recycle();
                     view.postInvalidateOnAnimation();
                 });
             } catch (Exception error) {
                 view.post(() -> {
                     inFlight.remove(key);
-                    retry.put(key, SystemClock.elapsedRealtime() + 20000);
+                    retry.put(key, SystemClock.elapsedRealtime() + 15000);
                     view.postInvalidateOnAnimation();
-                    view.postInvalidateDelayed(20100);
+                    view.postInvalidateDelayed(15100);
                 });
             }
         });
@@ -156,14 +171,25 @@ final class PhoneMap {
             }
         }
         if (!allowFetch && !visible) {
-            paint.setColor(0xffd9e5df);
+            paint.setColor(darkMode ? 0xff16212a : 0xffd9e5df);
             paint.setStrokeWidth(dp);
             float step = 28 * dp;
             for (float gx = 0; gx < w; gx += step) c.drawLine(gx, 0, gx, h, paint);
             for (float gy = 0; gy < h; gy += step) c.drawLine(0, gy, w, gy, paint);
         }
+        // Proactive 1-ring neighbor prefetch once viewport is visible so panning feels instant (0ms).
+        if (visible && allowFetch && inFlight.size() <= 2 && tileCount <= 9) {
+            int px0 = Math.max(0, x0 - 1), px1 = Math.min(N - 1, x1 + 1);
+            int py0 = Math.max(0, y0 - 1), py1 = Math.min(N - 1, y1 + 1);
+            for (int px = px0; px <= px1 && inFlight.size() < 4; px++) {
+                for (int py = py0; py <= py1 && inFlight.size() < 4; py++) {
+                    if (px >= x0 && px <= x1 && py >= y0 && py <= y1) continue;
+                    if (cache.get(py * N + px) == null) load(px, py, unit);
+                }
+            }
+        }
         NavEngine.Point ahead = view.upcoming;
-        if (visible && inFlight.isEmpty() && ahead != null && tileCount < 10) {
+        if (visible && inFlight.size() < 4 && ahead != null && tileCount < 10) {
             int x = (int) MapPatch.tileX(ahead.lon), y = (int) MapPatch.tileY(ahead.lat);
             if (x >= 0 && x < N && y >= 0 && y < N && cache.get(y * N + x) == null) {
                 load(x, y, MapPatch.pixelsPerTile(ahead.lat));
@@ -171,12 +197,12 @@ final class PhoneMap {
         }
         if (!visible && allowFetch) {
             paint.setTextSize(12 * dp);
-            paint.setColor(0xff48615a);
+            paint.setColor(darkMode ? 0xff8ea7a0 : 0xff48615a);
             c.drawText(!inFlight.isEmpty() ? "Đang tải bản đồ…" : "Chưa tải được nền · Kiểm tra mạng", 12 * dp, 22 * dp, paint);
         }
         if (!allowFetch) {
             paint.setTextSize(11 * dp);
-            paint.setColor(0xff48615a);
+            paint.setColor(darkMode ? 0xff8ea7a0 : 0xff48615a);
             c.drawText("Đang xem toàn tuyến · Phóng to để tải chi tiết nền", 12 * dp, 20 * dp, paint);
             return;
         }
@@ -231,11 +257,13 @@ final class PhoneMap {
 
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(Color.WHITE);
+        paint.setColor(darkMode ? 0xff091017 : Color.WHITE);
         paint.setStrokeWidth(dp * 3);
         c.drawText(title, tx, ty, paint);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(rank <= 1 ? 0xff244caa : rank == 2 ? 0xff586268 : 0xff00685e);
+        paint.setColor(darkMode
+            ? (rank <= 1 ? 0xff6ee7b7 : rank == 2 ? 0xffa7b8c4 : 0xff5eead4)
+            : (rank <= 1 ? 0xff244caa : rank == 2 ? 0xff586268 : 0xff00685e));
         c.drawText(title, tx, ty, paint);
         if (rank != 2) c.drawCircle(x, y, dp * (rank == 0 ? 5 : 3), paint);
     }

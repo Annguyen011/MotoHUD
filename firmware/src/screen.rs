@@ -187,6 +187,10 @@ pub struct DisplayState {
     pub sd: crate::trip::SdHudInfo,
     /// Live ESP32-S3 hardware health & performance snapshot.
     pub hw: crate::trip::HwTelemetry,
+    /// Rider-selected theme, clock face, speed gauge, units, and callsign.
+    pub custom: crate::custom::CustomConfig,
+    /// Real-time 0-60 km/h sprint telemetry.
+    pub drag: crate::custom::DragSnapshot,
     /// Metres ridden since the last packet at its speed, in decimetres, so the map scrolls
     /// smoothly between packets instead of jumping about once a second.
     pub travelled_dm: u16,

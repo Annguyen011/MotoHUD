@@ -28,19 +28,25 @@ import org.json.JSONObject;
  */
 final class MapSource {
     private static final String TILE_INDEX = "https://tiles.openfreemap.org/planet";
+    private static final String PREF_META = "motohud_map_meta";
+    private static final String KEY_TILE_URL = "tile_url";
+    private static final String KEY_TILE_AT = "tile_url_at";
+    private static final long TILE_URL_TTL_MS = 6L * 3600_000L;
     private static final double MOVE_METERS = 80;
     private static final long RETRY_MS = 5000;
-    private static final int TILES_IN_MEMORY = 16, TILES_ON_DISK = 256, MAX_TILE_BYTES = 4 * 1024 * 1024;
-    private static final int MAX_PREFETCH_TILES = 28;
+    private static final int TILES_IN_MEMORY = 32, TILES_ON_DISK = 512, MAX_TILE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_PREFETCH_TILES = 36;
+    private static volatile String sharedAddress;
 
     private final File folder;
+    private final android.content.SharedPreferences metaPrefs;
     private final Consumer<MapPatch> ready;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final ExecutorService prefetcher = Executors.newSingleThreadExecutor();
+    private final ExecutorService prefetcher = Executors.newFixedThreadPool(2);
     private volatile int prefetchGen;
     /** Worker only. */
-    private final Map<String, MapTile> tiles = new LinkedHashMap<String, MapTile>(8, .75f, true) {
+    private final Map<String, MapTile> tiles = new LinkedHashMap<String, MapTile>(16, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, MapTile> eldest) { return size() > TILES_IN_MEMORY; }
     };
     private volatile String address;
@@ -58,6 +64,16 @@ final class MapSource {
 
     MapSource(Context context, Consumer<MapPatch> ready, String cache) {
         folder = new File(context.getCacheDir(), cache);
+        metaPrefs = context.getApplicationContext().getSharedPreferences(PREF_META, Context.MODE_PRIVATE);
+        String saved = sharedAddress;
+        if (saved == null) {
+            long at = metaPrefs.getLong(KEY_TILE_AT, 0L);
+            if (System.currentTimeMillis() - at < TILE_URL_TTL_MS) {
+                saved = metaPrefs.getString(KEY_TILE_URL, null);
+                if (saved != null && saved.startsWith("https://")) sharedAddress = saved;
+            }
+        }
+        address = saved;
         this.ready = ready;
     }
 
@@ -153,9 +169,13 @@ final class MapSource {
             } catch (IOException broken) { file.delete(); }
         }
         if (tile == null) {
-            String base = address;
+            String base = address != null ? address : sharedAddress;
             if (base == null) {
                 base = new JSONObject(new String(download(TILE_INDEX), "UTF-8")).getJSONArray("tiles").getString(0);
+                address = base;
+                sharedAddress = base;
+                metaPrefs.edit().putString(KEY_TILE_URL, base).putLong(KEY_TILE_AT, System.currentTimeMillis()).apply();
+            } else {
                 address = base;
             }
             byte[] data = download(base.replace("{z}", String.valueOf(MapPatch.ZOOM))
@@ -194,10 +214,11 @@ final class MapSource {
     private static byte[] downloadTile(URL url,boolean alternateTls) throws IOException {
         if (!"https".equals(url.getProtocol())) throw new IOException("Map source is not HTTPS");
         HttpsURLConnection connection = NavigationHttps.open(url,alternateTls);
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(12000);
+        connection.setConnectTimeout(6000);
+        connection.setReadTimeout(10000);
         connection.setInstanceFollowRedirects(false);
-        connection.setRequestProperty("User-Agent", "MotoHUD/0.9 (github.com/Annguyen011/MotoHUD)");
+        connection.setRequestProperty("User-Agent", "MotoHUD/0.19 (github.com/Annguyen011/MotoHUD)");
+        boolean keepAliveOk = false;
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Map server said " + connection.getResponseCode());
             try (InputStream stream = connection.getInputStream(); ByteArrayOutputStream body = new ByteArrayOutputStream()) {
@@ -206,8 +227,12 @@ final class MapSource {
                     if (body.size() + size > MAX_TILE_BYTES) throw new IOException("Map tile too large");
                     body.write(block, 0, size);
                 }
+                keepAliveOk = true;
                 return body.toByteArray();
             }
-        } finally { connection.disconnect(); }
+        } finally {
+            // Preserve HTTP/1.1 TLS keep-alive pool across vector tile fetches.
+            if (!keepAliveOk) connection.disconnect();
+        }
     }
 }
