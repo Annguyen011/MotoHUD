@@ -23,3 +23,8 @@ Cập nhật gần nhất: 2026-12-28 — **ĐÃ SẮP XẾP THƯ MỤC & BỔ S
 ## Đồng bộ vào báo cáo chính
 - [x] Đã sao lưu bản gốc tại `_report/academic_review/05_du_lieu_tham_chieu/Bao_cao_do_an_tot_nghiep_MotoHUD_VN.orig.docx`.
 - [x] Đã ghi toàn bộ bản nâng cấp học thuật (`4,786,614` B, 25 OMML, 19 ảnh nhúng, 46 headings, 15 bảng, 18 hình gồm Mục 3.7 với 3 sơ đồ chi tiết mới) trực tiếp vào `/home/an/esp/MotoHUD/_report/Bao_cao_do_an_tot_nghiep_MotoHUD_VN.docx`.
+
+## Cải thiện định lượng thật (không bịa số liệu)
+- [x] Bổ sung Bảng 4.2 (đo trực tiếp `ls -lh` cho `waydial-firmware` ELF 3,8 MB, `bootloader.bin` 21 KB, `partition-table.bin` 3,0 KB, APK 4,8M), Bảng 4.2a (ma trận phân mảnh BLE MTU 23 / DLE 244 / MTU 517) và Bảng 4.2b (benchmark thật `zlib` level 1 trên máy chủ cho khung 172×320 RGB565).
+- [x] Giữ nguyên các ô `[chưa đo]` trong Bảng 4.4–4.5 cho các phép đo vật lý/thực địa chưa thực hiện trên phần cứng thật.
+- [x] Đã đồng bộ lại vào `_report/Bao_cao_do_an_tot_nghiep_MotoHUD_VN.docx`, `MotoHUD_BaoCao_HocThuat.docx` và `MotoHUD_BaoCao_HocThuat.pdf`.

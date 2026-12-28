@@ -28,21 +28,43 @@ BLOCKS = [
     ),
     note("Ghi chú minh bạch: Kết quả test_port.py báo lỗi thiếu thư viện PIL (Pillow) khi chạy scripts/test-host.sh bằng Python hệ thống. Do nguyên tắc không sửa mã nguồn và không bỏ qua lỗi, báo cáo ghi nhận trung thực 13/13 ca Python không phụ thuộc PIL đạt PASS và 1 mô-đun test_port.py chưa chạy được trong môi trường này."),
 
-    h2("4.3. Kết quả biên dịch và thống kê tài nguyên bộ nhớ"),
-    p("Bảng 4.2 tổng hợp các số liệu kích thước tệp nhị phân được ghi nhận từ báo cáo gốc và tệp cấu hình hiện hành (cần lưu ý phân biệt giữa số liệu biên dịch ghi nhận trước đó và số liệu ước tính lý thuyết)."),
+    h2("4.3. Kết quả biên dịch, đo nén dữ liệu và phân tích mô hình BLE/SPI"),
+    p("Bảng 4.2 tổng hợp các số liệu kích thước tệp nhị phân thực tế trên đĩa và ghi nhận biên dịch (phân biệt rõ số liệu đọc trực tiếp từ tệp, số liệu tính toán lý thuyết và phần chưa đo trên phần cứng)."),
     table(
         "Bảng 4.2: Thống kê kích thước nhị phân và tài nguyên hệ thống",
         ["Hạng mục", "Giá trị", "Nguồn / Loại số liệu", "Giới hạn / Đánh giá"],
         [
-            ["Firmware WayDialBLE.app.bin", "3.308.624 byte (3,15 MiB)", "Số liệu ghi nhận từ báo cáo gốc", "78,88% khe OTA 4 MiB; còn dư 885.680 B (~21,12%)."],
+            ["Firmware WayDialBLE.app.bin", "3.308.624 byte (3,15 MiB)", "Ghi nhận từ báo cáo gốc", "78,88% khe OTA 4 MiB; còn dư 885.680 B (~21,12%)."],
+            ["ELF release (waydial-firmware)", "3,8 MB (trên cache NVMe)", "Đo trực tiếp bằng ls -lh", "Chứa thêm ký hiệu debug/ELF header so với .bin."],
+            ["bootloader.bin / partition-table.bin", "21 KB / 3,0 KB", "Đo trực tiếp bằng ls -lh", "Khớp offset NVS 0x9000, PHY 0xF000."],
             ["Gói OTA WayDialBLE.mnav", "3.308.728 byte", "Tính từ app.bin + header 104 B", "Gồm SHA-256 & chữ ký số ECDSA P-256."],
-            ["APK WayDial-LCD147-debug.apk", "4.961.696 byte (~4,73 MiB)", "Số liệu ghi nhận từ báo cáo gốc", "32 lớp Java (DEX D8) + Conscrypt AAR 2.10.0."],
+            ["APK WayDial-LCD147-debug.apk", "4.961.696 byte (~4,73 MiB)", "Ghi nhận từ báo cáo gốc / ls -lh 4,8M", "32 lớp Java (DEX D8) + Conscrypt AAR 2.10.0."],
             ["Bộ đệm khung hình RGB565", "110.080 byte / khung", "Tính toán lý thuyết (172×320×2)", "Hai khung kép chiếm ≈ 215 KiB trong PSRAM."],
             ["Bộ đệm DMA SPI2", "16.384 byte (16 KiB)", "Cấu hình mã nguồn (main.rs:115,119)", "Cấp phát tĩnh trong SRAM nội."],
             ["Bộ nén ảnh SD (trip.rs)", "< 1 KB stack + 16 KB heap", "Phân tích cấu trúc code trip.rs", "Tránh lỗi tràn stack ~150 KB của miniz_oxide::deflate."],
             ["Dung lượng PSRAM khả dụng", "8 MiB Octal PSRAM (80 MHz)", "Thông số phần cứng / sdkconfig", "Chưa đo đỉnh heap PSRAM khi chạy tải thực tế kéo dài."],
         ]
     ),
+    table(
+        "Bảng 4.2a: Ma trận phân mảnh BLE & thời gian truyền lý thuyết (tiêu đề ứng dụng 6 B, nhịp 12 ms/gói)",
+        ["Kích thước nén S", "MTU=23 (14 B tải)", "DLE=244 B (238 B tải)", "MTU=517 (508 B tải)", "Ghi chú thực tế"],
+        [
+            ["6.000 B", "429 gói · 5,136 s", "26 gói · 0,300 s", "12 gói · 0,132 s", "Firmware kẹp ở DLE 244 B (bluetooth.rs:1362)"],
+            ["10.000 B", "715 gói · 8,568 s", "43 gói · 0,504 s", "20 gói · 0,228 s", "Ảnh giao diện ít chi tiết"],
+            ["15.000 B", "1.072 gói · 12,852 s", "64 gói · 0,756 s", "30 gói · 0,348 s", "Ảnh chụp màn HUD điển hình"],
+            ["22.000 B", "1.572 gói · 18,852 s", "93 gói · 1,104 s", "44 gói · 0,516 s", "Ảnh nhiều chi tiết/bản đồ 3D"],
+        ]
+    ),
+    table(
+        "Bảng 4.2b: Benchmark nén zlib (level 1) trên máy chủ với khung 172×320 RGB565 (110.080 B gốc)",
+        ["Kịch bản ảnh tổng hợp", "Kích thước sau nén", "Tỷ lệ nén", "Thời gian host (ms)", "Số gói DLE 244 B"],
+        [
+            ["Solid OLED (đen đồng nhất)", "130 B", "0,1%", "0,20 ms", "1 gói"],
+            ["UI Horizontal (dải ngang)", "1.504 B", "1,4%", "0,10 ms", "7 gói"],
+            ["Diagonal Gradient (entropy cao)", "109.192 B", "99,2%", "2,16 ms", "459 gói"],
+        ]
+    ),
+    note("Ghi chú minh bạch: Bảng 4.2a là kết quả tính toán giải tích (chưa tính độ trễ xếp hàng hoặc mất gói RF thực tế); Bảng 4.2b đo bằng zlib của Python 3.14 trên máy chủ x86_64 với dữ liệu khung tổng hợp để minh họa biên nén, KHÔNG thay thế cho đo thời gian truyền thực tế trên bo mạch ESP32-S3."),
 
     h2("4.4. Phương pháp đánh giá định lượng và các công thức thống kê"),
     p("Để đánh giá khách quan hiệu năng hệ thống trên bàn thử nghiệm và ngoài thực địa, mỗi chỉ tiêu (độ trễ đầu cuối, FPS thực tế, thông lượng BLE, tỷ lệ mất gói ứng dụng, thời gian kết nối/phục hồi, sai số vị trí, thời gian tìm kiếm/tính tuyến, RAM/PSRAM/Flash và dòng tiêu thụ điện) cần được đo lặp lại nhiều lần (tối thiểu n = 30 mẫu cho phép đo mạng/BLE) và xử lý bằng các đại lượng thống kê chuẩn:"),
