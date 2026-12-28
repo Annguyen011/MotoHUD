@@ -21,9 +21,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PNG_DIR = HERE.parent / "03_so_do_va_hinh_anh" / "png"
-OUT_PPTX = HERE.parent / "01_bao_cao_chinh" / "MotoHUD_Slide_BaoVe_VN.pptx"
+OUT_PPTX = HERE.parent / "06_slide_va_kich_ban_bao_ve" / "MotoHUD_Slide_BaoVe_VN.pptx"
 MAIN_PPTX = HERE.parent.parent / "MotoHUD_Slide_BaoVe_VN.pptx"
-OUT_PDF = HERE.parent / "01_bao_cao_chinh" / "MotoHUD_Slide_BaoVe_VN.pdf"
+OUT_PDF = HERE.parent / "06_slide_va_kich_ban_bao_ve" / "MotoHUD_Slide_BaoVe_VN.pdf"
 
 # 16:9 Widescreen coordinates:
 # SVG/PDF: 1280 x 720 pt
