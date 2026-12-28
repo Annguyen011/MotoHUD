@@ -12,6 +12,8 @@
 
 # MotoHUD — Hệ thống hiển thị dẫn đường xe máy thông minh (ESP32-S3 & Android qua BLE)
 
+> ⚡ **Web Flasher (nạp trực tiếp trên Chrome/Edge)**: [`docs/index.html`](docs/index.html) (GitHub Pages: `https://annguyen011.github.io/MotoHUD/` hoặc chạy cục bộ bằng `bash scripts/web-flasher.sh`) · 📦 **Tải APK & Firmware `.bin`**: [Release `v0.18.0-motohud`](https://github.com/Annguyen011/MotoHUD/releases/tag/v0.18.0-motohud)
+
 **MotoHUD** là hệ thống hiển thị dẫn đường phụ (Head-Up Display) hai nút dành cho xe máy, kết nối giữa **ứng dụng Android chạy nền độc lập** (`vn.waydial.app`, Java 8, API 26–34) và bo mạch nhúng **Waveshare ESP32-S3-Touch-LCD-1.47** (Rust + ESP-IDF v5.5.3 + Apache NimBLE 5.0 thuần, **không bật Wi-Fi AP**).
 
 Điện thoại được cất an toàn trong túi áo hoặc cốp xe để xử lý GPS/GNSS, định tuyến xe máy, tải bản đồ vector và đọc giọng nói tiếng Việt (TTS), trong khi màn hình phụ `172×320` gắn ghi-đông hiển thị trực quan bản đồ 3D phối cảnh, hướng rẽ, giới hạn tốc độ, cảnh báo và lưu hộp đen hành trình trên thẻ nhớ MicroSD.

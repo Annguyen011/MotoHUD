@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MotoHUD Web Flasher — ESP32-S3-Touch-LCD-1.47</title>
+  <meta name="description" content="Trình nạp firmware trực tuyến qua Web Serial cho hệ thống hiển thị dẫn đường xe máy MotoHUD (ESP32-S3 LCD147 + Android BLE 5.0)." />
+  <link rel="stylesheet" href="style.css" />
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand"><span class="brand-dot"></span> MotoHUD Flasher</div>
+      <nav class="nav-links">
+        <a href="#flasher">Nạp Firmware</a>
+        <a href="#hardware">Phần cứng &amp; GPIO</a>
+        <a href="#partitions">Phân vùng Flash</a>
+        <a href="#console">Serial Monitor</a>
+        <a href="#diagrams">Kiến trúc</a>
+        <a href="https://github.com/Annguyen011/MotoHUD" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- HERO & WEB FLASHER -->
+    <section class="hero" id="flasher">
+      <div class="hero-grid">
+        <div>
+          <div class="pill">● v0.18.0-motohud · Rust ESP-IDF v5.5.3 · NimBLE 5.0 thuần</div>
+          <h1>Nạp firmware <span>MotoHUD</span> trực tiếp trên trình duyệt</h1>
+          <p class="hero-sub">
+            Cắm cáp USB-C vào bo mạch <strong>Waveshare ESP32-S3-Touch-LCD-1.47</strong> và nạp firmware không cần cài đặt công cụ dòng lệnh.
+            Bảo toàn hoàn toàn phân vùng <code>NVS</code> (khóa ghép đôi BLE) và thẻ nhớ <code>MicroSD FAT32</code>.
+          </p>
+
+          <div class="flash-panel">
+            <div class="flash-actions">
+              <esp-web-install-button id="esp-install-btn" manifest="manifest.json">
+                <button slot="activate" class="btn btn-primary">⚡ Kết nối &amp; Nạp ESP32-S3 (USB-C)</button>
+                <span slot="unsupported" class="badge-warn">Trình duyệt chưa hỗ trợ Web Serial — hãy dùng Chrome, Edge hoặc Opera trên máy tính.</span>
+                <span slot="not-allowed" class="badge-warn">Web Serial yêu cầu chạy qua HTTPS hoặc http://localhost.</span>
+              </esp-web-install-button>
+              <a class="btn btn-secondary" href="https://github.com/Annguyen011/MotoHUD/releases/download/v0.18.0-motohud/MotoHUD-debug.apk">📱 Tải Android APK (4.8 MB)</a>
+              <a class="btn btn-ghost" href="https://github.com/Annguyen011/MotoHUD/releases/tag/v0.18.0-motohud" target="_blank" rel="noopener">📦 Release v0.18.0</a>
+            </div>
+            <div class="status-row">
+              <span id="serial-support">Đang kiểm tra Web Serial...</span>
+              <span>•</span>
+              <span>Chip mục tiêu: <strong>ESP32-S3R8 (16 MB QIO, 8 MB Octal PSRAM)</strong></span>
+            </div>
+            <div class="safety-note">
+              <strong>An toàn dữ liệu:</strong> Chỉ ghi <code>bootloader.bin</code> (<code>0x0</code>), <code>partition-table.bin</code> (<code>0x8000</code>) và <code>WayDialBLE.app.bin</code> (<code>0x10000</code>). <strong>KHÔNG</strong> xóa toàn bộ Flash, <strong>KHÔNG</strong> ghi đè <code>NVS (0x9000)</code> và <strong>KHÔNG</strong> định dạng MicroSD.
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-frame">
+          <img src="assets/fig3_1_firmware_renders.png" alt="Giao diện thực tế 172x320 từ firmware Rust MotoHUD" />
+          <div class="hud-caption">5 khung hình thực tế 172×320 RGB565 kết xuất trực tiếp từ firmware Rust LCD147</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HARDWARE SPECS -->
+    <section id="hardware">
+      <div class="sec-head">
+        <h2>Phần cứng yêu cầu &amp; Thông số kỹ thuật</h2>
+        <p>Hệ thống được thiết kế riêng cho bo mạch tích hợp Waveshare ESP32-S3-Touch-LCD-1.47 và điện thoại Android 8.0–15.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-tag">Bo mạch trung tâm</div>
+          <h3>Waveshare ESP32-S3-Touch-LCD-1.47</h3>
+          <ul>
+            <li>SoC: <strong>ESP32-S3R8</strong> (2× Xtensa LX7 @ 240 MHz)</li>
+            <li>Bộ nhớ: <strong>512 KB SRAM</strong> + <strong>8 MB Octal PSRAM</strong> (80 MHz)</li>
+            <li>Flash: <strong>16 MB QIO</strong> · USB-Serial-JTAG tích hợp</li>
+            <li>Vô tuyến: <strong>BLE 5.0 NimBLE</strong> thuần (tắt Wi-Fi AP)</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="card-tag">Hiển thị &amp; Tương tác</div>
+          <h3>IPS 1,47" JD9853 &amp; AXS5106L</h3>
+          <ul>
+            <li>Độ phân giải: <strong>172×320 RGB565</strong> (X-offset = 34 px)</li>
+            <li>Bus màn hình: <strong>SPI2 Mode 3 @ 40 MHz</strong> (DMA 16 KB)</li>
+            <li>Đèn nền: <strong>PWM 12 kHz</strong> (GPIO46, ngủ <code>SLPIN</code>)</li>
+            <li>Cảm ứng: <strong>AXS5106L</strong> I2C 400 kHz (<code>0x63</code>), Rain Lock, DoubleTap</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="card-tag">Lưu trữ &amp; Di động</div>
+          <h3>MicroSD FAT32 &amp; Android App</h3>
+          <ul>
+            <li>Thẻ nhớ: <strong>MicroSD ≤ 128 GB FAT32</strong> (SDMMC 4-bit → 1-bit)</li>
+            <li>Hộp đen: <code>stats.json</code> nguyên tử, CSV, ảnh BMP nén zlib &lt; 1 KB stack</li>
+            <li>Điện thoại: <strong>Android 8.0–15</strong> (API 26–34), không cần Google Play</li>
+            <li>Cáp nạp: Cáp <strong>USB Type-C truyền dữ liệu</strong> (cổng <code>/dev/ttyACM0</code>)</li>
+          </ul>
+        </div>
+      </div>
+
+      <div style="margin-top: 28px;">
+        <div class="tabs" id="gpio-tabs">
+          <button class="tab-btn active" data-filter="all">Tất cả chân GPIO</button>
+          <button class="tab-btn" data-filter="lcd">Màn hình SPI2 &amp; PWM</button>
+          <button class="tab-btn" data-filter="touch">Cảm ứng I2C0</button>
+          <button class="tab-btn" data-filter="sd">Thẻ nhớ SDMMC</button>
+          <button class="tab-btn" data-filter="usb">USB Debug</button>
+        </div>
+        <div class="table-wrap">
+          <table id="gpio-table">
+            <thead>
+              <tr><th>Phân hệ</th><th>Chuẩn Bus / Tốc độ</th><th>Tín hiệu</th><th>Chân GPIO</th><th>Cấu hình thực tế (main.rs / sdcard.rs)</th></tr>
+            </thead>
+            <tbody>
+              <tr data-cat="lcd"><td>IPS JD9853</td><td>SPI2 Mode 3 · 40 MHz</td><td><code>SCLK / MOSI</code></td><td><code>GPIO38 / GPIO39</code></td><td>DMA tĩnh 16 KB trong SRAM nội; trần lý thuyết 45,42 FPS</td></tr>
+              <tr data-cat="lcd"><td>IPS JD9853</td><td>Điều khiển số</td><td><code>CS / DC / RST</code></td><td><code>GPIO21 / 45 / 40</code></td><td>GRAM 240×320, cửa sổ hiển thị 172×320, X-offset = 34</td></tr>
+              <tr data-cat="lcd"><td>Đèn nền LCD</td><td>LEDC Timer0 PWM</td><td><code>BL_PWM</code></td><td><code>GPIO46</code></td><td>12 kHz, fade mượt ~200 ms, mức 0 khi vào chế độ Ngủ</td></tr>
+              <tr data-cat="touch"><td>AXS5106L (0x63)</td><td>I2C0 Fast · 400 kHz</td><td><code>SDA / SCL</code></td><td><code>GPIO42 / GPIO41</code></td><td>Thanh ghi <code>0x01</code> (14 B), tự đổi Split/Repeated-START khi NACK</td></tr>
+              <tr data-cat="touch"><td>AXS5106L</td><td>Điều khiển số</td><td><code>TP_RST / TP_INT</code></td><td><code>GPIO47 / GPIO48</code></td><td>Reset Low 200 ms, INT <code>Pull::Up</code></td></tr>
+              <tr data-cat="sd"><td>MicroSD (TF)</td><td>SDMMC Slot 1 (4-bit)</td><td><code>CLK / CMD</code></td><td><code>GPIO16 / GPIO15</code></td><td>20/10 MHz, <code>INTERNAL_PULLUP</code>, không tự format</td></tr>
+              <tr data-cat="sd"><td>MicroSD (TF)</td><td>SDMMC Slot 1 (4-bit)</td><td><code>D0 / D1 / D2 / D3</code></td><td><code>GPIO17 / 18 / 13 / 14</code></td><td>Tự hạ 1-bit (D0) khi nhiễu, POSIX VFS + DMA nội 4 KB</td></tr>
+              <tr data-cat="usb"><td>USB-C</td><td>USB-Serial-JTAG</td><td><code>D- / D+</code></td><td><code>GPIO19 / GPIO20</code></td><td>Nạp trực tiếp &amp; đọc log 115200 baud không cần chip cầu UART</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- FLASH PARTITIONS -->
+    <section id="partitions">
+      <div class="sec-head">
+        <h2>Bảng phân vùng Flash 16 MB &amp; Vùng được bảo vệ</h2>
+        <p>Sơ đồ trực quan hóa <code>firmware/partitions.csv</code> — chỉ ghi vào bootloader, bảng phân vùng và khe <code>app0</code>.</p>
+      </div>
+      <div class="card">
+        <div class="part-bar">
+          <div class="part-seg" style="width:4%; background:#10b981;" title="NVS 24KB (0x9000) - BẢO TOÀN">NVS</div>
+          <div class="part-seg" style="width:25%; background:#38bdf8;" title="app0 / ota_0 (4 MiB @ 0x10000) - NẠP FIRMWARE">app0 (4 MiB · 78,88%)</div>
+          <div class="part-seg" style="width:25%; background:#818cf8;" title="app1 / ota_1 (4 MiB @ 0x410000) - OTA ROLLBACK">app1 (4 MiB OTA)</div>
+          <div class="part-seg" style="width:44%; background:#f59e0b;" title="ffat (7.80 MiB @ 0x812000)">ffat (7,80 MiB)</div>
+          <div class="part-seg" style="width:2%; background:#ef4444;" title="coredump 64KB">CD</div>
+        </div>
+        <div class="part-legend">
+          <span><i class="dot" style="background:#10b981;"></i><strong>NVS (0x9000, 24 KB)</strong>: Khóa ghép đôi BLE &amp; cấu hình — <em>Giữ nguyên</em></span>
+          <span><i class="dot" style="background:#38bdf8;"></i><strong>app0 (0x10000, 4 MiB)</strong>: Firmware chính 3,15 MiB — <em>Ghi mới</em></span>
+          <span><i class="dot" style="background:#818cf8;"></i><strong>app1 (0x410000, 4 MiB)</strong>: Khe OTA ký số ECDSA P-256</span>
+          <span><i class="dot" style="background:#f59e0b;"></i><strong>ffat (0x812000, 7,80 MiB)</strong>: Ảnh nền đồng hồ WDF1</span>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top:20px;">
+        <div class="card">
+          <div class="card-tag">Hướng dẫn nhanh (3 bước)</div>
+          <h3>Quy trình nạp firmware an toàn</h3>
+          <ul>
+            <li><strong>Bước 1:</strong> Đóng Serial Monitor / Terminal đang giữ cổng <code>/dev/ttyACM0</code> (hoặc <code>COMx</code>).</li>
+            <li><strong>Bước 2:</strong> Cắm cáp USB-C dữ liệu vào bo LCD147 → bấm nút <strong>Kết nối &amp; Nạp ESP32-S3</strong> ở đầu trang → chọn cổng USB JTAG/Serial.</li>
+            <li><strong>Bước 3:</strong> Nếu bo không tự vào chế độ nạp, giữ nút <code>BOOT</code>, nhấn nhả <code>RESET</code>, rồi thả <code>BOOT</code> và bấm nạp lại.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="card-tag">Chạy máy chủ cục bộ (Không lỗi CORS)</div>
+          <h3>Nạp trực tiếp từ máy phát triển Linux</h3>
+          <p style="margin-bottom:10px;">Nếu trình duyệt chặn tải tệp <code>.bin</code> từ GitHub Releases do chính sách CORS, chạy lệnh sau trong thư mục dự án:</p>
+          <p><code>bash scripts/web-flasher.sh</code></p>
+          <p style="margin-top:10px;">Mở <code>http://localhost:8080</code> trên Chrome/Edge để nạp trực tiếp từ bộ nhớ đệm biên dịch cục bộ, hoặc dùng CLI: <code>bash scripts/flash-menu.sh</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- BUILT-IN WEB SERIAL MONITOR -->
+    <section id="console">
+      <div class="sec-head">
+        <h2>Web Serial Monitor (Chỉ đọc · 115200 baud)</h2>
+        <p>Xem trực tiếp nhật ký chẩn đoán <code>LCD147 alive</code>, trạng thái BLE, MicroSD và FPS ngay trên trình duyệt mà không cần reset bo mạch.</p>
+      </div>
+      <div class="console-box">
+        <div class="console-bar">
+          <div style="display:flex; gap:10px; align-items:center;">
+            <button id="btn-serial-connect" class="btn btn-secondary" style="padding:8px 14px; font-size:0.85rem;">🔌 Kết nối Serial Monitor</button>
+            <button id="btn-serial-disconnect" class="btn btn-ghost" style="padding:8px 14px; font-size:0.85rem;" disabled>Ngắt kết nối</button>
+            <button id="btn-serial-clear" class="btn btn-ghost" style="padding:8px 14px; font-size:0.85rem;">Xóa màn hình</button>
+          </div>
+          <span id="serial-state" style="font-size:0.84rem; color:var(--muted);">Chưa kết nối</span>
+        </div>
+        <pre id="serial-log" class="console-out">[MotoHUD Web Serial] Sẵn sàng. Nhấn "Kết nối Serial Monitor" để đọc log 115200 baud từ ESP32-S3 LCD147...</pre>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE DIAGRAMS -->
+    <section id="diagrams">
+      <div class="sec-head">
+        <h2>Sơ đồ kiến trúc &amp; Giao thức hệ thống</h2>
+        <p>Trích từ bộ sơ đồ vector kỹ thuật đối chiếu trực tiếp với mã nguồn MotoHUD.</p>
+      </div>
+      <div class="grid-2">
+        <div class="diag-card">
+          <img src="assets/fig3_1_block_diagram.png" alt="Sơ đồ khối tổng thể MotoHUD" />
+          <p>Sơ đồ khối tổng thể hệ thống (Android ↔ BLE 5.0 GATT ↔ ESP32-S3 LCD147)</p>
+        </div>
+        <div class="diag-card">
+          <img src="assets/fig3_2_hardware_arch.png" alt="Sơ đồ phần cứng LCD147" />
+          <p>Sơ đồ phần cứng &amp; ánh xạ chân GPIO trên Waveshare ESP32-S3-Touch-LCD-1.47</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p><strong>MotoHUD</strong> — Đồ án tốt nghiệp VKU · Nguyễn Văn An (21CE002 · Lớp 21CE1)</p>
+      <p style="margin-top:6px;">
+        Kế thừa nền tảng giao thức &amp; bảo mật OTA từ <a href="https://github.com/trungtranchplay/waydial-source" target="_blank" rel="noopener">WayDial (MIT License)</a> ·
+        Mã nguồn &amp; Báo cáo tại <a href="https://github.com/Annguyen011/MotoHUD" target="_blank" rel="noopener">Annguyen011/MotoHUD</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
