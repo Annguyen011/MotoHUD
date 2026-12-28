@@ -269,19 +269,20 @@ impl Portrait {
                 let prot = if state.hw.thermal_throttled {
                     "⚠ Giảm sáng bảo vệ nhiệt"
                 } else {
-                    "● Bảo vệ nhiệt: An toàn"
+                    "● Chạm 2 lần mở màn hình"
                 };
                 self.centered(Face::Small, prot, 86, 211, 154, if state.hw.thermal_throttled { p.warn } else { p.accent });
-                self.centered(Face::Small, "DMA 16KB · SPI 40MHz", 86, 234, 154, p.muted);
+                self.centered(Face::Small, "DMA 16KB · Bảo vệ nhiệt", 86, 234, 154, p.muted);
 
-                // Bottom action buttons: Back to Status | Custom
+                // Bottom action buttons: Back to Status | Auto-Sleep preset cycle
                 self.card_framed(6, 258, 83, 308, 12, p.primary, p.accent);
                 self.centered(Face::Small, "‹ Trạng thái", 44, 283, 72, p.text);
-                self.card_framed(89, 258, 166, 308, 12, p.dial, p.rim);
-                self.centered(Face::Small, "Tùy biến", 127, 283, 72, p.text);
+                let slp_lbl = format!("Ngủ: {}", crate::touch::sleep_preset_label(state.auto_sleep_s));
+                self.card_framed(89, 258, 166, 308, 12, p.dial, if state.auto_sleep_s > 0 { p.secondary } else { p.rim });
+                self.centered(Face::Small, &slp_lbl, 127, 283, 72, if state.auto_sleep_s > 0 { p.secondary } else { p.muted });
                 return;
             }
-            // Page 0: TRẠNG THÁI + Quick SD actions
+            // Page 0: TRẠNG THÁI + Quick Sleep & SD actions
             self.centered(Face::Small,"TRẠNG THÁI",86,28,160,p.secondary);
             self.card_framed(6,40,166,108,14,p.dial,if state.connected{p.accent}else{p.rim});
             let info=state.faces.phone.as_deref();
@@ -295,29 +296,29 @@ impl Portrait {
             self.centered_scrolled(Face::Medium,model,86,64,150,p.text);
             self.centered(Face::Small,if state.connected{"● BLE đã kết nối"}else{"○ Mở app MotoHUD"},86,91,150,
                 if state.connected{p.accent}else{p.warn});
-            // 2-column telemetry cards: Phone Battery + Brightness
+            // 2-column cards: Phone Battery | Instant Sleep button (tap to sleep, double-tap to wake)
             let pin=state.faces.phone_battery.map(|b|format!("{b}%")).unwrap_or_else(||"--".into());
             let pct = (u32::from(state.light) * 100 / u32::from(crate::light::LEVELS.max(1))).min(100);
             self.card_framed(6,116,83,178,12,p.dial,p.rim);
             self.centered(Face::Small,"Pin ĐT",44,132,70,p.muted);
             self.centered(Face::Medium,&pin,44,158,70,p.accent);
-            self.card_framed(89,116,166,178,12,p.dial,p.rim);
-            self.centered(Face::Small,"Độ sáng",127,132,70,p.muted);
-            self.centered(Face::Medium,&format!("{pct}%"),127,158,70,p.secondary);
-            // SD card + Network + Date/Time card
+            self.card_framed(89,116,166,178,12,p.primary,p.secondary);
+            self.centered(Face::Small,"Tiết kiệm",127,132,70,p.secondary);
+            self.centered(Face::Medium,"Ngủ",127,158,70,p.text);
+            // SD card + Brightness + Date/Time card
             self.card_framed(6,186,166,250,12,p.dial,if state.sd.sd_ready { p.accent } else { p.rim });
             let sd_badge = if state.sd.sd_ready {
                 let gb = (state.sd.sd_total_mb + 512) / 1024;
                 let cap = if gb > 0 { format!("{gb}GB") } else { format!("{}MB", state.sd.sd_total_mb) };
                 format!("SD {cap} · ODO {}", crate::trip::format_km(state.sd.odometer_m))
             } else {
-                format!("Chủ đề: {}", p.name)
+                format!("Sáng {pct}% · {}", p.name)
             };
             self.centered_scrolled(Face::Small,&sd_badge,86,206,152,if state.sd.sd_ready { p.accent } else { p.text });
             let t = crate::faces::Time::new(state.faces.now);
             let dt = if t.known {
-                format!("{:02}:{:02} · {:02}/{:02}", t.hour, t.minute, t.day, t.month)
-            } else { "Đang chờ giờ".into() };
+                format!("{:02}:{:02} · {:02}/{:02} · {pct}%", t.hour, t.minute, t.day, t.month)
+            } else { format!("Sáng {pct}% · Chờ giờ") };
             self.centered(Face::Small,&dt,86,231,152,p.secondary);
             // Bottom 2 action buttons: Trip/SD Dashboard | Capture BMP Screenshot
             self.card_framed(6,258,83,308,12,p.primary,p.accent);

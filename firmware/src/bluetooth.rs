@@ -18,7 +18,7 @@ use waydial_firmware::{
     navigation::{Navigation, Receiver, DEMO, FEATURE_MAP, FEATURE_ROAD_SIGNS, FEATURE_ROUTE_SHAPE, FEATURE_SIGN_DETAIL},
     scene::{new_decoder, Vehicle},
     settings::{Settings, View},
-    touch::Swipe,
+    touch::{next_sleep_preset, DoubleTapWake, Swipe},
     screen::{DisplayState, Update},
 };
 
@@ -63,6 +63,11 @@ pub struct Link {
     sd_ready: bool,
     sd_faces_count: u16,
     sd_face_active: u16,
+    sleeping: bool,
+    auto_sleep_s: u16,
+    last_activity_at: u64,
+    wake_guard_until: u64,
+    double_tap: DoubleTapWake,
     launcher_until:u64,
     preview_until:u64,
     touch_view: Option<View>,
@@ -97,6 +102,8 @@ enum HudInput {
     Custom(CustomConfig, bool, bool),
     /// Real-ride 0-60 km/h personal best persisted to NVS.
     BestDrag(u16),
+    /// Automatic idle sleep timeout in seconds (0 = disabled, 30, 60, 120), persisted to NVS.
+    SleepTimeout(u16),
     /// Chunked MicroSD gallery reply (0x60 = JSON list, 0x61 = zlib RGB565 shot) over TAPS.
     SdReply { kind: u8, payload: Vec<u8> },
     /// Short MicroSD status notice (0x62, code, errno) over TAPS.
@@ -237,6 +244,23 @@ impl Link {
         let parked=destination.is_none() && View::Map.for_display(navigation)==View::Clock;
         if !parked || self.passkey.is_some() || self.ota.update()!=Update::Idle {
             self.launcher_until=0;self.preview_until=0;
+            self.last_activity_at = now;
+            if self.sleeping {
+                self.sleeping = false;
+                self.double_tap.reset();
+                log::info!("ESP32 auto-woke for active ride/event");
+            }
+        } else if !self.sleeping
+            && self.auto_sleep_s > 0
+            && now >= self.panel_until
+            && now >= self.launcher_until
+            && now >= self.preview_until
+            && !self.lighting(now)
+            && now.saturating_sub(self.last_activity_at) >= u64::from(self.auto_sleep_s) * 1000
+        {
+            self.sleeping = true;
+            self.double_tap.reset();
+            log::info!("ESP32 auto-sleep after {}s idle", self.auto_sleep_s);
         }
         if now<self.preview_until {view=self.view;}
         // Touch task only needs the visible mode, never a second render snapshot.
@@ -304,6 +328,8 @@ impl Link {
                 rain_lock: self.rain_lock,
                 auto_bright: self.auto_bright,
                 panel_page: self.panel_page,
+                sleeping: self.sleeping,
+                auto_sleep_s: self.auto_sleep_s,
                 sd: Default::default(),
                 hw: Default::default(),
                 custom: self.custom.clone(),
@@ -588,12 +614,20 @@ impl Swiper {
         let _ = self.queue.try_send(HudInput::SdNotice(code, errno));
     }
 
+    pub fn wake_pending(&self, now: u64) -> bool {
+        self.link.lock().unwrap().double_tap.waiting_second(now)
+    }
+
     pub fn swipe(&self, swipe: Swipe) {
         let mut state = self.link.lock().unwrap();
+        let now = millis();
+        if state.sleeping || now < state.wake_guard_until {
+            return;
+        }
+        state.last_activity_at = now;
         if state.rain_lock || state.passkey.is_some() || state.ota.update() != Update::Idle {
             return;
         }
-        let now = millis();
         if now<state.launcher_until {state.launcher_until=0;return;}
         if now<state.panel_until {
             if swipe == Swipe::Left {
@@ -641,9 +675,25 @@ impl Swiper {
 
     pub fn tap(&self, x: i32, y: i32) {
         let mut state = self.link.lock().unwrap();
+        let now = millis();
+        if state.sleeping {
+            // Double-tap anywhere on the sleeping screen wakes the ESP32 cleanly.
+            if state.double_tap.register_tap(now, x, y) {
+                state.sleeping = false;
+                state.last_activity_at = now;
+                state.wake_guard_until = now + 450;
+                state.panel_until = 0;
+                state.launcher_until = 0;
+                log::info!("ESP32 woke from sleep via double-tap ({x}, {y})");
+            }
+            return;
+        }
+        if now < state.wake_guard_until {
+            return;
+        }
+        state.last_activity_at = now;
         if state.rain_lock { return; }
         let free = state.passkey.is_none() && state.ota.update() == Update::Idle;
-        let now = millis();
         if free && now < state.panel_until {
             // Interactive 4-page Control Center: 0 = Trạng thái, 1 = Hành trình/SD, 2 = Tùy biến PRO, 3 = Hệ thống PRO
             if state.panel_page == 2 {
@@ -703,9 +753,23 @@ impl Swiper {
                     state.panel_page = 0;
                     state.panel_until = now + 12000;
                 } else {
-                    state.panel_page = 2;
+                    // Page 3 bottom-right button: cycle auto-sleep timeout (60s -> 2p -> Tắt -> 30s).
+                    let next = next_sleep_preset(state.auto_sleep_s);
+                    state.auto_sleep_s = next;
                     state.panel_until = now + 12000;
+                    drop(state);
+                    let _ = self.queue.try_send(HudInput::SleepTimeout(next));
+                    return;
                 }
+            } else if state.panel_page == 0 && x >= 120 && (50..=155).contains(&y) {
+                // Page 0 middle-right card: enter battery-saving sleep mode immediately.
+                state.sleeping = true;
+                state.panel_until = 0;
+                state.launcher_until = 0;
+                state.lit_at = None;
+                state.double_tap.reset();
+                log::info!("ESP32 manual sleep requested from Control Center");
+                return;
             } else if state.panel_page == 1 && (70..=125).contains(&y) {
                 state.sd_action = 3;
                 state.panel_until = now + 12000;
@@ -817,10 +881,11 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
     let initial_clock = saved_clock.max(build_clock);
     let saved_rain = stored(c"rain").is_some_and(|v| v != 0);
     let saved_abrt = stored(c"abrt").map_or(true, |v| v != 0);
+    let saved_sleep_s = stored_u32(c"sleep_s").map_or(60u16, |v| (v as u16).min(300));
     let saved_custom = stored_custom();
     let picture = saved_picture().map(Arc::new);
-    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}, theme={}, clock_style={}, gauge={}",
-        picture.is_some(), saved_custom.theme, saved_custom.clock_style, saved_custom.gauge_style);
+    log::info!("Watch face {saved_dial:?}, own picture {}, initial clock {initial_clock}, theme={}, clock_style={}, gauge={}, sleep={}s",
+        picture.is_some(), saved_custom.theme, saved_custom.clock_style, saved_custom.gauge_style, saved_sleep_s);
     {
         let mut state = link.lock().unwrap();
         state.view = settings.view;
@@ -829,6 +894,8 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
         state.light = stored_light();
         state.rain_lock = saved_rain;
         state.auto_bright = saved_abrt;
+        state.auto_sleep_s = saved_sleep_s;
+        state.last_activity_at = millis();
         state.custom = saved_custom;
         state.picture = picture;
         if initial_clock > 0 {
@@ -1111,6 +1178,11 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 let _ = chosen.try_send(HudInput::Custom(config, rain_lock, auto_bright));
             }
             Some(Message::SdRequest { sub, name }) => {
+                if sub == 2 {
+                    state.sleeping = false;
+                    state.last_activity_at = now;
+                    state.double_tap.reset();
+                }
                 state.sd_ble_req = Some((sub, name));
             }
             Some(Message::Phone(net,name)) => state.phone=Some(Arc::new((net,name))),
@@ -1124,6 +1196,9 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             }
             Some(Message::View(view)) => {
                 state.launcher_until=0;
+                state.sleeping = false;
+                state.last_activity_at = now;
+                state.double_tap.reset();
                 if state.idle_touch {state.preview_until=now+10000;}
                 // Same save/schema path as a swipe, no new GATT characteristic.
                 if state.view != view && chosen.try_send(HudInput::Swiped(view)).is_ok() {
@@ -1261,6 +1336,11 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::BestDrag(best_ds) => {
                     let _ = store_u32(c"b060", u32::from(best_ds));
                     log::info!("New real 0-60 km/h record saved: {}.{}s", best_ds / 10, best_ds % 10);
+                    continue;
+                }
+                HudInput::SleepTimeout(secs) => {
+                    let _ = store_u32(c"sleep_s", u32::from(secs));
+                    log::info!("Auto-sleep timeout saved: {}s", secs);
                     continue;
                 }
                 HudInput::SdNotice(code, errno) => {

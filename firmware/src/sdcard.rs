@@ -1,9 +1,11 @@
 //! Non-blocking SDMMC background worker for Waveshare ESP32-S3-Touch-LCD-1.47.
 //! Verified TF slot pins (SDMMC slot 1):
 //!   CLK=16, CMD=15, D0=17, D1=18, D2=13, D3=14.
-//! Never formats the card; all I/O runs off the display/BLE threads.
+//! Uses ESP-IDF's direct `esp_vfs_fat_sdmmc_mount` + POSIX VFS `sys::` calls
+//! (never formats the card; all I/O streams through a 4 KB internal DMA SRAM buffer).
 
 use crate::bluetooth::Swiper;
+use core::ffi::{c_char, c_int};
 use embedded_graphics::pixelcolor::Rgb565;
 use esp_idf_svc::{
     hal::{
@@ -14,9 +16,8 @@ use esp_idf_svc::{
     sys,
 };
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    path::{Path, PathBuf},
+    ffi::{CStr, CString},
+    path::PathBuf,
     sync::{
         mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
@@ -29,6 +30,7 @@ use waydial_firmware::trip::{
     PORTRAIT_PIXELS,
 };
 
+const SD_BASE: &str = "/sdcard";
 const ROOT: &str = "/sdcard/motohud";
 const STATS_PATH: &str = "/sdcard/motohud/stats.json";
 const STATS_TMP: &str = "/sdcard/motohud/stats.tmp";
@@ -37,6 +39,8 @@ const SHOTS_DIR: &str = "/sdcard/motohud/shots";
 const FACES_DIR: &str = "/sdcard/motohud/faces";
 const BOOT_LOG: &str = "/sdcard/motohud/boot.log";
 const README_PATH: &str = "/sdcard/motohud/README.txt";
+const PROBE_SUB_PATH: &str = "/sdcard/motohud/probe.tmp";
+const PROBE_ROOT_PATH: &str = "/sdcard/probe.tmp";
 
 /// Holds exclusive ownership of SDMMC1 and TF slot GPIO pins (13..=18)
 /// for the lifetime of the SD worker while ESP-IDF's native C SDMMC driver runs.
@@ -116,7 +120,6 @@ pub fn start(pins: SdPins, ble: Swiper) -> anyhow::Result<SdHandle> {
 }
 
 const MOUNT_BASE_CSTR: &[u8] = b"/sdcard\0";
-const PROBE_PATH: &str = "/sdcard/motohud/.probe";
 const DMA_CHUNK: usize = 4096;
 
 // Exact ESP-IDF v5.5.3 SDMMC bitflags (defined as BIT(n) C macros in sd_protocol_types.h / sdmmc_host.h).
@@ -160,10 +163,6 @@ impl Drop for DmaBuf {
 }
 
 /// RAII handle for a FAT32 SD card mounted via ESP-IDF's `esp_vfs_fat_sdmmc_mount`.
-///
-/// We intentionally bypass `esp_idf_svc::fs::fatfs::Fatfs` + `MountedFatfs` because
-/// `esp-idf-svc 0.54.2` has a bug in `Fatfs::drive_path_from(0)` that passes `[0, 0]` (`""`)
-/// instead of `"0:"` to VFS FatFs and ignores the `f_mount` return code.
 struct MountedSd {
     card: *mut sys::sdmmc_card_t,
     capacity_mb: u32,
@@ -183,67 +182,187 @@ impl Drop for MountedSd {
     }
 }
 
-fn dma_write_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        let _ = fs::create_dir_all(parent);
+fn c_path(path: &str) -> std::io::Result<CString> {
+    CString::new(path).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad path"))
+}
+
+fn c_mkdir_one(path: &str) -> std::io::Result<()> {
+    let cp = c_path(path)?;
+    let rc = unsafe { sys::mkdir(cp.as_ptr(), 0o777) };
+    if rc == 0 {
+        return Ok(());
     }
-    let mut file = File::create(path)?;
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(sys::EEXIST as i32) {
+        return Ok(());
+    }
+    Err(err)
+}
+
+fn ensure_sd_tree() -> std::io::Result<()> {
+    c_mkdir_one(ROOT)?;
+    let _ = c_mkdir_one(TRIPS_DIR);
+    let _ = c_mkdir_one(FACES_DIR);
+    c_mkdir_one(SHOTS_DIR)
+}
+
+fn c_stat_size(path: &str) -> Option<usize> {
+    let cp = CString::new(path).ok()?;
+    let mut st: sys::stat = unsafe { core::mem::zeroed() };
+    if unsafe { sys::stat(cp.as_ptr(), &mut st) } == 0 {
+        Some(st.st_size.max(0) as usize)
+    } else {
+        None
+    }
+}
+
+fn c_exists(path: &str) -> bool {
+    c_stat_size(path).is_some()
+}
+
+fn c_unlink(path: &str) {
+    if let Ok(cp) = CString::new(path) {
+        unsafe {
+            let _ = sys::unlink(cp.as_ptr());
+        }
+    }
+}
+
+fn c_rename(src: &str, dst: &str) {
+    if let (Ok(cs), Ok(cd)) = (CString::new(src), CString::new(dst)) {
+        unsafe {
+            let _ = sys::unlink(cd.as_ptr());
+            let _ = sys::rename(cs.as_ptr(), cd.as_ptr());
+        }
+    }
+}
+
+fn c_list_dir(dir: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let Ok(cp) = CString::new(dir) else {
+        return names;
+    };
+    let dp = unsafe { sys::opendir(cp.as_ptr()) };
+    if dp.is_null() {
+        return names;
+    }
+    loop {
+        let ent = unsafe { sys::readdir(dp) };
+        if ent.is_null() {
+            break;
+        }
+        let raw = unsafe { CStr::from_ptr((*ent).d_name.as_ptr() as *const c_char) };
+        if let Ok(name) = raw.to_str() {
+            if name != "." && name != ".." {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    unsafe {
+        let _ = sys::closedir(dp);
+    }
+    names
+}
+
+fn dma_write_fd(dma: &mut DmaBuf, fd: c_int, data: &[u8]) -> std::io::Result<()> {
     let buf = dma.as_mut_slice();
     for chunk in data.chunks(buf.len()) {
         buf[..chunk.len()].copy_from_slice(chunk);
-        file.write_all(&buf[..chunk.len()])?;
+        let mut off = 0usize;
+        while off < chunk.len() {
+            let n = unsafe {
+                sys::write(fd, buf.as_ptr().add(off).cast(), chunk.len() - off)
+            };
+            if n <= 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            off += n as usize;
+        }
     }
-    file.flush()?;
-    file.sync_all()?;
     Ok(())
+}
+
+fn dma_write_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<()> {
+    let cp = c_path(path)?;
+    let flags = (sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC) as c_int;
+    let fd = unsafe { sys::open(cp.as_ptr(), flags, 0o666 as c_int) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let res = dma_write_fd(dma, fd, data);
+    unsafe {
+        let _ = sys::fsync(fd);
+        let _ = sys::close(fd);
+    }
+    res
 }
 
 fn dma_append_file(dma: &mut DmaBuf, path: &str, data: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        let _ = fs::create_dir_all(parent);
+    let cp = c_path(path)?;
+    let flags = (sys::O_WRONLY | sys::O_CREAT | sys::O_APPEND) as c_int;
+    let fd = unsafe { sys::open(cp.as_ptr(), flags, 0o666 as c_int) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    let buf = dma.as_mut_slice();
-    for chunk in data.chunks(buf.len()) {
-        buf[..chunk.len()].copy_from_slice(chunk);
-        file.write_all(&buf[..chunk.len()])?;
+    let res = dma_write_fd(dma, fd, data);
+    unsafe {
+        let _ = sys::close(fd);
     }
-    file.flush()?;
-    Ok(())
+    res
 }
 
 fn dma_read_file(dma: &mut DmaBuf, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
-    let mut file = File::open(path)?;
-    let meta_len = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
-    if meta_len > max_bytes {
+    let cp = c_path(path)?;
+    let fd = unsafe { sys::open(cp.as_ptr(), sys::O_RDONLY as c_int, 0 as c_int) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let hint = c_stat_size(path).unwrap_or(0);
+    if hint > max_bytes {
+        unsafe { let _ = sys::close(fd); }
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"));
     }
-    let mut out = Vec::with_capacity(meta_len.min(max_bytes));
+    let mut out = Vec::with_capacity(hint.min(max_bytes));
     let buf = dma.as_mut_slice();
     loop {
-        let n = file.read(buf)?;
+        let n = unsafe { sys::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe { let _ = sys::close(fd); }
+            return Err(err);
+        }
         if n == 0 {
             break;
         }
-        if out.len().saturating_add(n) > max_bytes {
+        let got = n as usize;
+        if out.len().saturating_add(got) > max_bytes {
+            unsafe { let _ = sys::close(fd); }
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds limit"));
         }
-        out.extend_from_slice(&buf[..n]);
+        out.extend_from_slice(&buf[..got]);
     }
+    unsafe { let _ = sys::close(fd); }
     Ok(out)
 }
 
-fn probe_write(dma: &mut DmaBuf) -> std::io::Result<()> {
-    fs::create_dir_all(SHOTS_DIR)?;
+fn probe_one(dma: &mut DmaBuf, path: &str) -> std::io::Result<()> {
     let sample = [0x5Au8; 512];
-    dma_write_file(dma, PROBE_PATH, &sample)?;
-    let back = dma_read_file(dma, PROBE_PATH, 1024)?;
-    let _ = fs::remove_file(PROBE_PATH);
+    dma_write_file(dma, path, &sample)?;
+    let back = dma_read_file(dma, path, 1024)?;
+    c_unlink(path);
     if back.len() == sample.len() && back[0] == 0x5A && back[511] == 0x5A {
         Ok(())
     } else {
         Err(std::io::Error::new(std::io::ErrorKind::Other, "probe mismatch"))
     }
+}
+
+fn probe_write(dma: &mut DmaBuf) -> std::io::Result<()> {
+    if ensure_sd_tree().is_ok() && probe_one(dma, PROBE_SUB_PATH).is_ok() {
+        return Ok(());
+    }
+    // Fallback: verify root directory write even if a conflicting entry exists for /motohud.
+    probe_one(dma, PROBE_ROOT_PATH)
 }
 
 fn errno_byte(err: &std::io::Error) -> u8 {
@@ -394,12 +513,11 @@ fn mount_card(dma: &mut DmaBuf) -> Option<MountedSd> {
 }
 
 fn ensure_dirs(dma: &mut DmaBuf) {
-    for dir in [ROOT, TRIPS_DIR, SHOTS_DIR, FACES_DIR] {
-        if let Err(e) = fs::create_dir_all(dir) {
-            log::warn!("SD create_dir_all({dir}) failed: {e}");
-        }
+    if let Err(e) = ensure_sd_tree() {
+        log::warn!("SD ensure_sd_tree failed: {e} (os_err={:?})", e.raw_os_error());
+        return;
     }
-    if !Path::new(README_PATH).exists() {
+    if !c_exists(README_PATH) {
         let _ = dma_write_file(
             dma,
             README_PATH,
@@ -416,25 +534,12 @@ fn ensure_dirs(dma: &mut DmaBuf) {
 
 fn scan_faces() -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if let Ok(entries) = fs::read_dir(FACES_DIR) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let ok = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| {
-                    let low = e.to_ascii_lowercase();
-                    low == "bmp" || low == "rgb565" || low == "raw"
-                })
-                .unwrap_or(false);
-            if ok {
-                files.push(path);
-                if files.len() >= 32 {
-                    break;
-                }
+    for name in c_list_dir(FACES_DIR) {
+        let low = name.to_ascii_lowercase();
+        if low.ends_with(".bmp") || low.ends_with(".rgb565") || low.ends_with(".raw") {
+            files.push(PathBuf::from(format!("{FACES_DIR}/{name}")));
+            if files.len() >= 32 {
+                break;
             }
         }
     }
@@ -452,16 +557,15 @@ fn load_stats(dma: &mut DmaBuf) -> TripStats {
 
 fn save_stats(dma: &mut DmaBuf, stats: &TripStats) {
     let payload = stats.to_json();
+    let _ = c_mkdir_one(ROOT);
     if dma_write_file(dma, STATS_TMP, payload.as_bytes()).is_ok() {
-        let _ = fs::rename(STATS_TMP, STATS_PATH);
+        c_rename(STATS_TMP, STATS_PATH);
     }
 }
 
 fn append_boot_log(dma: &mut DmaBuf, sd_mb: u32, trips: u32, odo_m: u64) {
-    if let Ok(meta) = fs::metadata(BOOT_LOG) {
-        if meta.len() > 65_536 {
-            let _ = fs::remove_file(BOOT_LOG);
-        }
+    if c_stat_size(BOOT_LOG).is_some_and(|len| len > 65_536) {
+        c_unlink(BOOT_LOG);
     }
     let line = format!("boot sd_mb={sd_mb} trips={trips} odo_m={odo_m}\n");
     let _ = dma_append_file(dma, BOOT_LOG, line.as_bytes());
@@ -469,26 +573,43 @@ fn append_boot_log(dma: &mut DmaBuf, sd_mb: u32, trips: u32, odo_m: u64) {
 
 fn scan_shots() -> Vec<String> {
     let mut names = Vec::new();
-    if let Ok(entries) = fs::read_dir(SHOTS_DIR) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                if is_safe_shot_name(name) {
-                    names.push(name.to_owned());
-                }
-            }
+    for name in c_list_dir(SHOTS_DIR) {
+        if is_safe_shot_name(&name) && !names.iter().any(|n| n == &name) {
+            names.push(name);
         }
     }
-    // Newest screenshots first (e.g. shot_0012.bmp before shot_0011.bmp).
+    // Also check root fallback `/sdcard/shot*.bmp` in case `/motohud/shots` could not be created.
+    for name in c_list_dir(SD_BASE) {
+        let low = name.to_ascii_lowercase();
+        if low.starts_with("shot") && is_safe_shot_name(&name) && !names.iter().any(|n| n == &name)
+        {
+            names.push(name);
+        }
+    }
+    // Newest screenshots first (e.g. shot0012.bmp before shot0011.bmp).
     names.sort_by(|a, b| b.cmp(a));
     names.truncate(40);
     names
 }
 
-fn build_ble_list_json(sd_ready: bool, sd_total_mb: u32, face_count: u16, tracker: &TripTracker) -> Vec<u8> {
+fn resolve_shot_path(name: &str) -> String {
+    let primary = format!("{SHOTS_DIR}/{name}");
+    if c_exists(&primary) {
+        return primary;
+    }
+    let fallback = format!("{SD_BASE}/{name}");
+    if c_exists(&fallback) {
+        return fallback;
+    }
+    primary
+}
+
+fn build_ble_list_json(
+    sd_ready: bool,
+    sd_total_mb: u32,
+    face_count: u16,
+    tracker: &TripTracker,
+) -> Vec<u8> {
     let shots = if sd_ready { scan_shots() } else { Vec::new() };
     serde_json::json!({
         "ready": sd_ready,
@@ -527,7 +648,7 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
     let mut face_count = face_files.len().min(u16::MAX as usize) as u16;
     let mut active_face: u16 = 0; // 0 = built-in dials, 1..=face_count = SD wallpaper
     let mut shot_flash_until: u64 = 0;
-    let mut current_csv: Option<PathBuf> = None;
+    let mut current_csv: Option<String> = None;
     let mut csv_buf = String::with_capacity(512);
     let mut csv_lines = 0usize;
     let mut last_shot_cache: Option<(String, Vec<u8>)> = None;
@@ -586,13 +707,11 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                 let act = tracker.tick(now_ms, speed_tenths, has_speed, demo);
                 if sd_ready {
                     if act.start_ride {
-                        let path = PathBuf::from(format!(
-                            "{TRIPS_DIR}/ride_{:06}.csv",
-                            tracker.stats.trips_count
-                        ));
+                        let _ = ensure_sd_tree();
+                        let path = format!("{TRIPS_DIR}/ride_{:06}.csv", tracker.stats.trips_count);
                         let _ = dma_write_file(
                             &mut dma,
-                            &path.to_string_lossy(),
+                            &path,
                             b"elapsed_s,clock,speed_kmh,limit_kmh,turn,dist_m,trip_m,street\n",
                         );
                         current_csv = Some(path);
@@ -615,11 +734,7 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                             ));
                             csv_lines += 1;
                             if csv_lines >= 5 || csv_buf.len() >= 384 {
-                                let _ = dma_append_file(
-                                    &mut dma,
-                                    &path.to_string_lossy(),
-                                    csv_buf.as_bytes(),
-                                );
+                                let _ = dma_append_file(&mut dma, path, csv_buf.as_bytes());
                                 csv_buf.clear();
                                 csv_lines = 0;
                             }
@@ -628,11 +743,7 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                     if act.save_stats {
                         if !csv_buf.is_empty() {
                             if let Some(path) = &current_csv {
-                                let _ = dma_append_file(
-                                    &mut dma,
-                                    &path.to_string_lossy(),
-                                    csv_buf.as_bytes(),
-                                );
+                                let _ = dma_append_file(&mut dma, path, csv_buf.as_bytes());
                             }
                             csv_buf.clear();
                             csv_lines = 0;
@@ -657,22 +768,36 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                 let mut last_err_no = 0u8;
                 if sd_ready && pixels.len() >= PORTRAIT_PIXELS {
                     if let Some(bmp) = encode_bmp_172x320(&pixels) {
+                        let sub_ok = ensure_sd_tree().is_ok();
                         // Pick next unused 8.3-compatible filename (shot0001.bmp) so reboots never collide.
                         let mut num = tracker.stats.shots_count.saturating_add(1);
                         let mut name = format!("shot{num:04}.bmp");
-                        let mut path = format!("{SHOTS_DIR}/{name}");
                         for _ in 0..1000 {
-                            if !Path::new(&path).exists() {
+                            let p1 = format!("{SHOTS_DIR}/{name}");
+                            let p2 = format!("{SD_BASE}/{name}");
+                            if !c_exists(&p1) && !c_exists(&p2) {
                                 break;
                             }
                             num = num.saturating_add(1);
                             name = format!("shot{num:04}.bmp");
-                            path = format!("{SHOTS_DIR}/{name}");
                         }
-                        match dma_write_file(&mut dma, &path, &bmp) {
+                        let primary = format!("{SHOTS_DIR}/{name}");
+                        let fallback = format!("{SD_BASE}/{name}");
+                        let write_res = if sub_ok {
+                            dma_write_file(&mut dma, &primary, &bmp).or_else(|e| {
+                                log::warn!(
+                                    "Primary shot path failed ({primary}): {e} (os_err={:?}), trying root fallback {fallback}",
+                                    e.raw_os_error()
+                                );
+                                dma_write_file(&mut dma, &fallback, &bmp)
+                            })
+                        } else {
+                            dma_write_file(&mut dma, &fallback, &bmp)
+                        };
+                        match write_res {
                             Ok(()) => {
                                 tracker.stats.shots_count = num;
-                                log::info!("Saved HUD screenshot via DMA: {path} ({} bytes)", bmp.len());
+                                log::info!("Saved HUD screenshot via DMA: {name} ({} bytes)", bmp.len());
                                 save_stats(&mut dma, &tracker.stats);
                                 shot_flash_until = now_ms + 2400;
                                 saved = true;
@@ -683,7 +808,7 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                             Err(e) => {
                                 last_err_no = errno_byte(&e);
                                 log::warn!(
-                                    "SaveScreenshot DMA write failed path={path}: {e} (os_err={:?})",
+                                    "SaveScreenshot DMA write failed name={name}: {e} (os_err={:?})",
                                     e.raw_os_error()
                                 );
                             }
@@ -696,7 +821,10 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                         ble.send_sd_notice_err(1, 0);
                     } else if saved {
                         ble.send_sd_notice_err(4, 0);
-                        ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
+                        ble.send_sd_reply(
+                            0x60,
+                            build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker),
+                        );
                     } else {
                         ble.send_sd_notice_err(3, last_err_no);
                     }
@@ -714,7 +842,10 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                     &mut face_count,
                 );
                 publish(sd_ready, sd_total_mb, face_count, &tracker, active_face, shot_flash_until);
-                ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
+                ble.send_sd_reply(
+                    0x60,
+                    build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker),
+                );
             }
             SdCmd::DownloadShot(name) => {
                 try_remount(
@@ -737,16 +868,22 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                 }
                 if let Some((cached_name, cached_zlib)) = &last_shot_cache {
                     if cached_name == &name {
-                        log::info!("Sending cached SD shot {name} compressed={} bytes", cached_zlib.len());
+                        log::info!(
+                            "Sending cached SD shot {name} compressed={} bytes",
+                            cached_zlib.len()
+                        );
                         ble.send_sd_reply(0x61, cached_zlib.clone());
                         continue;
                     }
                 }
-                let path = format!("{SHOTS_DIR}/{name}");
+                let path = resolve_shot_path(&name);
                 match dma_read_file(&mut dma, &path, 512 * 1024) {
                     Ok(bmp) => match compress_shot_bmp_to_zlib_rgb565(&bmp) {
                         Some(zlib_rgb565) => {
-                            log::info!("Sending SD shot {name} compressed={} bytes", zlib_rgb565.len());
+                            log::info!(
+                                "Sending SD shot {name} compressed={} bytes",
+                                zlib_rgb565.len()
+                            );
                             last_shot_cache = Some((name, zlib_rgb565.clone()));
                             ble.send_sd_reply(0x61, zlib_rgb565);
                         }
@@ -757,7 +894,10 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                     },
                     Err(e) => {
                         let code = errno_byte(&e);
-                        log::warn!("SD shot DMA read failed {path}: {e} (os_err={:?})", e.raw_os_error());
+                        log::warn!(
+                            "SD shot DMA read failed {path}: {e} (os_err={:?})",
+                            e.raw_os_error()
+                        );
                         ble.send_sd_notice_err(2, code);
                     }
                 }
@@ -768,14 +908,19 @@ fn worker_loop(_pins: SdPins, rx: Receiver<SdCmd>, shared: Arc<Mutex<Shared>>, b
                     continue;
                 }
                 if is_safe_shot_name(&name) {
-                    let path = format!("{SHOTS_DIR}/{name}");
-                    let _ = fs::remove_file(&path);
+                    c_unlink(&format!("{SHOTS_DIR}/{name}"));
+                    if name.to_ascii_lowercase().starts_with("shot") {
+                        c_unlink(&format!("{SD_BASE}/{name}"));
+                    }
                     if last_shot_cache.as_ref().is_some_and(|(n, _)| n == &name) {
                         last_shot_cache = None;
                     }
-                    log::info!("Deleted SD shot: {path}");
+                    log::info!("Deleted SD shot: {name}");
                 }
-                ble.send_sd_reply(0x60, build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker));
+                ble.send_sd_reply(
+                    0x60,
+                    build_ble_list_json(sd_ready, sd_total_mb, face_count, &tracker),
+                );
             }
             SdCmd::ResetOil => {
                 tracker.reset_oil();

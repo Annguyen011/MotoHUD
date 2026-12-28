@@ -5,6 +5,68 @@ pub fn center_tap(x:i32,y:i32,last:Option<u64>,now:u64)->bool {
         && last.map_or(true,|at|now.saturating_sub(at)>=450)
 }
 
+/// Minimum gap between 2 taps so mechanical/I2C bounce never false-wakes.
+const DOUBLE_TAP_MIN_MS: u64 = 40;
+/// Maximum gap between 2 taps for a comfortable human double-tap wake.
+const DOUBLE_TAP_MAX_MS: u64 = 650;
+/// Maximum logical distance (240x240 space) between tap 1 and tap 2.
+const DOUBLE_TAP_RADIUS: i32 = 76;
+
+/// Cycles automatic idle sleep timeout in seconds: 60s -> 120s -> Off (0) -> 30s -> 60s.
+pub fn next_sleep_preset(current_s: u16) -> u16 {
+    match current_s {
+        0 => 30,
+        1..=45 => 60,
+        46..=90 => 120,
+        _ => 0,
+    }
+}
+
+pub fn sleep_preset_label(secs: u16) -> &'static str {
+    match secs {
+        0 => "Tắt",
+        1..=45 => "30s",
+        46..=90 => "60s",
+        _ => "2p",
+    }
+}
+
+/// Detects an intentional double-tap anywhere on the sleeping ESP32 touchscreen.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct DoubleTapWake {
+    first: Option<(u64, i32, i32)>,
+}
+
+impl DoubleTapWake {
+    pub fn reset(&mut self) {
+        self.first = None;
+    }
+
+    /// True right after the first tap while waiting for tap 2 so polling can speed up.
+    pub fn waiting_second(&self, now: u64) -> bool {
+        self.first
+            .is_some_and(|(t0, _, _)| now.saturating_sub(t0) <= DOUBLE_TAP_MAX_MS)
+    }
+
+    /// Registers a completed tap while sleeping. Returns `true` on a valid double-tap wake.
+    pub fn register_tap(&mut self, now: u64, x: i32, y: i32) -> bool {
+        if let Some((t0, x0, y0)) = self.first {
+            let dt = now.saturating_sub(t0);
+            if dt < DOUBLE_TAP_MIN_MS {
+                return false;
+            }
+            if dt <= DOUBLE_TAP_MAX_MS
+                && (x - x0).abs().max((y - y0).abs()) <= DOUBLE_TAP_RADIUS
+            {
+                self.first = None;
+                return true;
+            }
+        }
+        self.first = Some((now, x, y));
+        false
+    }
+}
+
 /// Far enough not to be a tap or a shaky glove, short enough for a quick flick on 240 pixels.
 const DISTANCE: i32 = 45;
 /// The panel is silent once the finger is gone, and its last report can get lost.
@@ -150,5 +212,36 @@ mod tests {
         assert_eq!(swipes.sample(40, [1, 0x40, 120, 0, 120]), Some(Swipe::Left));
         assert_eq!(swipes.sample(60, [1, 0, 200, 0, 120]), None);
         assert_eq!(swipes.sample(80, [0, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn double_tap_wakes_reliably_and_ignores_single_or_bounce() {
+        let mut w = DoubleTapWake::default();
+        // Single tap arms waiting_second but does not wake.
+        assert!(!w.register_tap(1000, 120, 120));
+        assert!(w.waiting_second(1100));
+        // Mechanical bounce (< 40 ms) does not wake.
+        assert!(!w.register_tap(1020, 120, 120));
+        // Second tap within 650 ms and within radius wakes and clears state.
+        assert!(w.register_tap(1280, 140, 110));
+        assert!(!w.waiting_second(1300));
+        // Third tap immediately after wake does not re-trigger.
+        assert!(!w.register_tap(1450, 140, 110));
+
+        // Too slow (> 650 ms) restarts as tap 1, then a quick follow-up wakes.
+        w.reset();
+        assert!(!w.register_tap(2000, 100, 100));
+        assert!(!w.register_tap(2800, 100, 100));
+        assert!(w.register_tap(3050, 110, 95));
+
+        // Opposite corners (> 76 px apart) do not false-wake.
+        w.reset();
+        assert!(!w.register_tap(4000, 20, 20));
+        assert!(!w.register_tap(4200, 200, 200));
+
+        assert_eq!(next_sleep_preset(60), 120);
+        assert_eq!(next_sleep_preset(120), 0);
+        assert_eq!(next_sleep_preset(0), 30);
+        assert_eq!(next_sleep_preset(30), 60);
     }
 }

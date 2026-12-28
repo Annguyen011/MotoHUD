@@ -45,18 +45,23 @@ mod device {
 
     // Waveshare-compatible ESP32-S3-Touch-LCD-1.47 (JD9853/AXS5106L).
     const TOUCH: u8 = 0x63;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     // One-way feedback from the touch and DMA tasks. Never block the LCD on I2C.
     static TOUCH_EVENTS: AtomicU32 = AtomicU32::new(0);
     static TOUCH_FAULT: AtomicU32 = AtomicU32::new(0);
     static DMA_FRAMES: AtomicU32 = AtomicU32::new(0);
     static DMA_ROWS: AtomicU32 = AtomicU32::new(0);
     static DMA_SPI_MS: AtomicU32 = AtomicU32::new(0);
+    static IS_SLEEPING: AtomicBool = AtomicBool::new(false);
 
-    struct FrameJob {
-        first: u16,
-        last: u16,
-        pixels: Vec<Rgb565>,
+    enum LcdJob {
+        Frame {
+            first: u16,
+            last: u16,
+            pixels: Vec<Rgb565>,
+        },
+        Sleep,
+        Wake,
     }
 
     fn init_temp_sensor() -> sys::temperature_sensor_handle_t {
@@ -135,7 +140,7 @@ mod device {
         log::info!("LCD147 portrait {}x{} initialized (16KB DMA dual-core pipeline)", WIDTH, HEIGHT);
 
         // Spawn dedicated SPI DMA flush thread so frame N+1 renders in parallel with SPI TX of frame N.
-        let (frame_tx, frame_rx) = mpsc::sync_channel::<FrameJob>(1);
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<LcdJob>(1);
         let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<Rgb565>>(1);
         let mut spare_buf = vec![Rgb565::new(0, 0, 0); portrait.pixels.len()];
         let mut dma_in_flight = false;
@@ -143,24 +148,39 @@ mod device {
             .name("lcd-dma".into())
             .stack_size(6144)
             .spawn(move || {
+                let mut delay = Delay::new_default();
                 for job in frame_rx {
-                    let t0 = bluetooth::millis();
-                    let start = job.first as usize * WIDTH as usize;
-                    let end = (job.last as usize + 1) as usize * WIDTH as usize;
-                    if let Err(err) = display.set_pixels(
-                        0,
-                        job.first,
-                        WIDTH - 1,
-                        job.last,
-                        job.pixels[start..end].iter().copied(),
-                    ) {
-                        log::warn!("LCD147 SPI flush error: {err:?}");
+                    match job {
+                        LcdJob::Frame { first, last, pixels } => {
+                            let t0 = bluetooth::millis();
+                            let start = first as usize * WIDTH as usize;
+                            let end = (last as usize + 1) as usize * WIDTH as usize;
+                            if let Err(err) = display.set_pixels(
+                                0,
+                                first,
+                                WIDTH - 1,
+                                last,
+                                pixels[start..end].iter().copied(),
+                            ) {
+                                log::warn!("LCD147 SPI flush error: {err:?}");
+                            }
+                            let dt = bluetooth::millis().saturating_sub(t0) as u32;
+                            DMA_SPI_MS.fetch_add(dt, Ordering::Relaxed);
+                            DMA_FRAMES.fetch_add(1, Ordering::Relaxed);
+                            DMA_ROWS.fetch_add(u32::from(last - first + 1), Ordering::Relaxed);
+                            let _ = recycle_tx.send(pixels);
+                        }
+                        LcdJob::Sleep => {
+                            if let Err(err) = display.sleep(&mut delay) {
+                                log::warn!("LCD147 sleep command error: {err:?}");
+                            }
+                        }
+                        LcdJob::Wake => {
+                            if let Err(err) = display.wake(&mut delay) {
+                                log::warn!("LCD147 wake command error: {err:?}");
+                            }
+                        }
                     }
-                    let dt = bluetooth::millis().saturating_sub(t0) as u32;
-                    DMA_SPI_MS.fetch_add(dt, Ordering::Relaxed);
-                    DMA_FRAMES.fetch_add(1, Ordering::Relaxed);
-                    DMA_ROWS.fetch_add(u32::from(job.last - job.first + 1), Ordering::Relaxed);
-                    let _ = recycle_tx.send(job.pixels);
                 }
             })?;
 
@@ -244,6 +264,7 @@ mod device {
         let mut last_sd_tick = 0u64;
         let mut pending_shot = false;
         let mut pending_shot_ble = false;
+        let mut panel_asleep = false;
         let mut frames = scene::Frames::default();
         loop {
             let now = bluetooth::millis();
@@ -360,6 +381,35 @@ mod device {
             if reboot {
                 unsafe { sys::esp_restart() };
             }
+            // Battery-saving sleep mode: shut off backlight PWM + JD9853 SLPIN and halt render/SPI loop.
+            if state.sleeping {
+                if !panel_asleep {
+                    current_duty = 0;
+                    backlight.set_duty(0)?;
+                    if dma_in_flight {
+                        if let Ok(recycled) = recycle_rx.recv() {
+                            spare_buf = recycled;
+                        }
+                        dma_in_flight = false;
+                    }
+                    let _ = frame_tx.send(LcdJob::Sleep);
+                    panel_asleep = true;
+                    IS_SLEEPING.store(true, Ordering::Relaxed);
+                    cache_valid = false;
+                    last_state = None;
+                    log::info!("LCD147 sleep mode active (backlight=0, SLPIN, double-tap to wake)");
+                }
+                FreeRtos::delay_ms(80);
+                continue;
+            } else if panel_asleep {
+                IS_SLEEPING.store(false, Ordering::Relaxed);
+                let _ = frame_tx.send(LcdJob::Wake);
+                panel_asleep = false;
+                cache_valid = false;
+                last_state = None;
+                current_duty = 0;
+                log::info!("LCD147 woken from sleep mode");
+            }
             // Thermal-protected smooth PWM backlight ramp (~200 ms OLED-style fade).
             let safe_light = state.light.min(thermal_cap);
             target_duty = light::duty(safe_light, max_duty);
@@ -449,7 +499,7 @@ mod device {
                     }
                     let send_pixels = std::mem::replace(&mut portrait.pixels, spare_buf);
                     spare_buf = Vec::new();
-                    if frame_tx.send(FrameJob { first, last, pixels: send_pixels }).is_ok() {
+                    if frame_tx.send(LcdJob::Frame { first, last, pixels: send_pixels }).is_ok() {
                         dma_in_flight = true;
                     } else {
                         spare_buf = vec![Rgb565::new(0, 0, 0); portrait.pixels.len()];
@@ -479,7 +529,15 @@ mod device {
         let mut connected=false;
         let mut invalid=false;
         loop {
-            FreeRtos::delay_ms(if active { 8 } else { 12 });
+            let sleeping = IS_SLEEPING.load(Ordering::Relaxed);
+            let poll_ms = if active {
+                8
+            } else if sleeping {
+                if swiper.wake_pending(bluetooth::millis()) { 10 } else { 42 }
+            } else {
+                12
+            };
+            FreeRtos::delay_ms(poll_ms);
             let mut packet = [0u8; 14];
             let now = bluetooth::millis();
             // The original panel driver explicitly sent STOP before requestFrom.

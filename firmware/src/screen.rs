@@ -181,8 +181,11 @@ pub struct DisplayState {
     /// Touch locked against raindrop ghost touches, and day/night auto-brightness enabled.
     pub rain_lock: bool,
     pub auto_bright: bool,
-    /// Status panel page: 0 = Status/Quick actions, 1 = Trip computer & SD card stats, 2 = Hardware Pro telemetry.
+    /// Status panel page: 0 = Status/Quick actions, 1 = Trip computer & SD card stats, 2 = Custom Pro, 3 = Hardware Pro telemetry.
     pub panel_page: u8,
+    /// Battery-saving sleep mode active (display off, wake via double-tap) and auto-sleep timeout in seconds.
+    pub sleeping: bool,
+    pub auto_sleep_s: u16,
     /// Persistent SD card & trip computer snapshot.
     pub sd: crate::trip::SdHudInfo,
     /// Live ESP32-S3 hardware health & performance snapshot.
