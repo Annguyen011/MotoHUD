@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="520" fill="#FFFFFF"/>
+  <rect x="8" y="8" width="984" height="504" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="500.0" y="32" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="17" font-weight="bold" fill="#0F2942">KIẾN TRÚC NGĂN XẾP CÔNG NGHỆ (TECHNOLOGY STACK) MOTOHUD</text>
+  <text x="500.0" y="52" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="13" fill="#64748B">Bốn tầng tích hợp từ dịch vụ bản đồ mở đến phần cứng ESP32-S3-Touch-LCD-1.47</text>
+<rect x="60" y="82" width="880" height="82" rx="6" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <rect x="60" y="82" width="880" height="24" rx="6" fill="#1D4ED8" stroke="#1D4ED8" stroke-width="0.5"/>
+  <rect x="60" y="100" width="880" height="6" fill="#1D4ED8"/>
+  <text x="500.0" y="98.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">TẦNG 1: DỊCH VỤ BẢN ĐỒ, ĐỊNH TUYẾN &amp; BẢO MẬT MẠNG (HTTPS/TLS 1.3)</text>
+  <rect x="70.0" y="114" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.0"/>
+  <text x="173.75" y="133" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Valhalla (motorcycle)</text>
+  <text x="173.75" y="150" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Định tuyến xe máy, tránh cao tốc/thu phí</text>
+  <rect x="287.5" y="114" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.0"/>
+  <text x="391.25" y="133" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">OSRM / OSM DE</text>
+  <text x="391.25" y="150" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Đua tuyến dự phòng tự động</text>
+  <rect x="505.0" y="114" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.0"/>
+  <text x="608.75" y="133" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">OpenFreeMap (MVT 2.1)</text>
+  <text x="608.75" y="150" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Mảnh bản đồ vector Protobuf</text>
+  <rect x="722.5" y="114" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.0"/>
+  <text x="826.25" y="133" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Photon / Nominatim / Open-Meteo</text>
+  <text x="826.25" y="150" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Tìm kiếm tiếng Việt &amp; thời tiết</text><rect x="60" y="184" width="880" height="82" rx="6" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="60" y="184" width="880" height="24" rx="6" fill="#0F766E" stroke="#0F766E" stroke-width="0.5"/>
+  <rect x="60" y="202" width="880" height="6" fill="#0F766E"/>
+  <text x="500.0" y="200.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">TẦNG 2: ỨNG DỤNG ANDROID MOTOHUD (Java 8 · API 26–34 · 32 lớp · 13.092 LOC)</text>
+  <rect x="70.0" y="216" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.0"/>
+  <text x="173.75" y="235" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Giao diện 3 tab + SimDrive</text>
+  <text x="173.75" y="252" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">MainActivity, PhoneMap OLED, HudPreviewCard</text>
+  <rect x="287.5" y="216" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.0"/>
+  <text x="391.25" y="235" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">NavigationService (FGS)</text>
+  <text x="391.25" y="252" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">GPS ≤35 m, ≤5 s · TTS Việt · WakeLock</text>
+  <rect x="505.0" y="216" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.0"/>
+  <text x="608.75" y="235" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">DriveRoute &amp; MapPatch</text>
+  <text x="608.75" y="252" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Bám tuyến theo hướng · Patch 448×448</text>
+  <rect x="722.5" y="216" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.0"/>
+  <text x="826.25" y="235" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">RouteTls + Conscrypt 2.10</text>
+  <text x="826.25" y="252" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">6 CA Mozilla ghim miền · Không HTTP thường</text><rect x="60" y="286" width="880" height="82" rx="6" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <rect x="60" y="286" width="880" height="24" rx="6" fill="#B45309" stroke="#B45309" stroke-width="0.5"/>
+  <rect x="60" y="304" width="880" height="6" fill="#B45309"/>
+  <text x="500.0" y="302.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">TẦNG 3: TRUYỀN THÔNG BLUETOOTH LOW ENERGY 5.0 (Apache NimBLE · MITM Passkey)</text>
+  <rect x="70.0" y="318" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#B45309" stroke-width="1.0"/>
+  <text x="173.75" y="337" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">WayDial Service 9e4d0001</text>
+  <text x="173.75" y="354" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">PACKET, MAP, OTA, EXTRAS (1..13), TAPS</text>
+  <rect x="287.5" y="318" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#B45309" stroke-width="1.0"/>
+  <text x="391.25" y="337" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">HLP Service 8a7e0001</text>
+  <text x="391.25" y="354" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Kênh liên kết HUD độc lập OTA</text>
+  <rect x="505.0" y="318" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#B45309" stroke-width="1.0"/>
+  <text x="608.75" y="337" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">ATT MTU 517 / DLE 244 B</text>
+  <text x="608.75" y="354" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Truyền bản đồ &amp; ảnh SD nén zlib</text>
+  <rect x="722.5" y="318" width="207.5" height="42" rx="6" fill="#FFFFFF" stroke="#B45309" stroke-width="1.0"/>
+  <text x="826.25" y="337" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Bảo mật WRITE_ENC|AUTHEN</text>
+  <text x="826.25" y="354" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Bonding NVS tối đa 8 thiết bị</text><rect x="60" y="388" width="880" height="96" rx="6" fill="#F1F5F9" stroke="#0F2942" stroke-width="1.5"/>
+  <rect x="60" y="388" width="880" height="24" rx="6" fill="#0F2942" stroke="#0F2942" stroke-width="0.5"/>
+  <rect x="60" y="406" width="880" height="6" fill="#0F2942"/>
+  <text x="500.0" y="404.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF">TẦNG 4: FIRMWARE RUST &amp; PHẦN CỨNG ESP32-S3-TOUCH-LCD-1.47 (20 tệp · 11.561 LOC)</text>
+  <rect x="70.0" y="420" width="207.5" height="56" rx="6" fill="#FFFFFF" stroke="#0F2942" stroke-width="1.0"/>
+  <text x="173.75" y="439" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">ESP-IDF v5.5.3 + FreeRTOS</text>
+  <text x="173.75" y="456" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">2× Xtensa LX7 240 MHz · 512 KB SRAM</text>
+  <rect x="287.5" y="420" width="207.5" height="56" rx="6" fill="#FFFFFF" stroke="#0F2942" stroke-width="1.0"/>
+  <text x="391.25" y="439" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">mipidsi + SPI2 DMA 40 MHz</text>
+  <text x="391.25" y="456" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">JD9853 172×320 RGB565 · PWM 12 kHz</text>
+  <rect x="505.0" y="420" width="207.5" height="56" rx="6" fill="#FFFFFF" stroke="#0F2942" stroke-width="1.0"/>
+  <text x="608.75" y="439" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">I2C0 400 kHz + Touch</text>
+  <text x="608.75" y="456" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">AXS5106L (0x63) · Rain Lock · DoubleTap</text>
+  <rect x="722.5" y="420" width="207.5" height="56" rx="6" fill="#FFFFFF" stroke="#0F2942" stroke-width="1.0"/>
+  <text x="826.25" y="439" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">SDMMC 4-bit + POSIX VFS</text>
+  <text x="826.25" y="456" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">FAT32 ≤128 GB · DMA 4 KB · ECDSA P-256</text><line x1="500" y1="164" x2="500" y2="184" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arrBlue)"/><line x1="500" y1="266" x2="500" y2="286" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/><line x1="500" y1="368" x2="500" y2="388" stroke="#B45309" stroke-width="1.6" marker-end="url(#arrAmber)"/>
+</svg>

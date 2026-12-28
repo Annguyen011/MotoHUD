@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="440" fill="#FFFFFF"/>
+  <rect x="8" y="8" width="984" height="424" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="500.0" y="32" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="17" font-weight="bold" fill="#0F2942">ACTIVITY DIAGRAM: ĐỊNH TUYẾN, BÁM TUYẾN &amp; TÁI ĐỊNH TUYẾN (ANDROID)</text>
+  <text x="500.0" y="52" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="13" fill="#64748B">Dựa trên PlaceSearch.java, DriveApi.java, DriveRoute.java và NavigationService.java</text>
+<circle cx="95" cy="145" r="11" fill="#0F2942"/><rect x="135" y="118" width="150" height="54" rx="6" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <text x="210.0" y="137" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Tìm địa điểm</text>
+  <text x="210.0" y="154" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">LRU 64 · Photon</text>
+  <text x="210.0" y="168.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Dự phòng Nominatim</text><rect x="325" y="118" width="160" height="54" rx="6" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="405.0" y="137" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Đua tuyến mở</text>
+  <text x="405.0" y="154" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Valhalla Moto (700 ms)</text>
+  <text x="405.0" y="168.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">→ OSRM / OSM DE</text><rect x="525" y="118" width="165" height="54" rx="6" fill="#F1F5F9" stroke="#334155" stroke-width="1.5"/>
+  <text x="607.5" y="137" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Thu mẫu GPS mới</text>
+  <text x="607.5" y="154" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Kiểm tra tươi ≤ 5 s</text>
+  <text x="607.5" y="168.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Sai số ≤ 35 m</text><polygon points="795,103 867,145 795,187 723,145" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <text x="795" y="142" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">GPS hợp lệ</text>
+  <text x="795" y="156" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">≤ 35 m?</text><rect x="705" y="232" width="180" height="56" rx="6" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+  <text x="795.0" y="251" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Bỏ qua speed/map</text>
+  <text x="795.0" y="268" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Không bịa tốc độ</text>
+  <text x="795.0" y="282.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">hoặc vị trí giả</text><rect x="495" y="232" width="175" height="56" rx="6" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="582.5" y="251" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Bám tuyến (Snapping)</text>
+  <text x="582.5" y="268" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Chiếu đoạn phía trước</text>
+  <text x="582.5" y="282.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Xét lệch góc heading</text><polygon points="345,216 423,260 345,304 267,260" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <text x="345" y="257" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">Lệch tuyến</text>
+  <text x="345" y="271" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">3 mẫu liên tiếp?</text><rect x="105" y="232" width="130" height="56" rx="6" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <text x="170.0" y="251" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Tái định tuyến</text>
+  <text x="170.0" y="268" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Giữ mờ tuyến cũ</text>
+  <text x="170.0" y="282.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Gọi lại API</text><rect x="305" y="345" width="300" height="56" rx="6" fill="#EFF6FF" stroke="#0F2942" stroke-width="1.5"/>
+  <text x="455.0" y="364" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="11" font-weight="bold" fill="#0F2942">Đóng gói &amp; Đồng bộ BLE (250 ms)</text>
+  <text x="455.0" y="381" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">NavPacket (20B+Route+Pose) + MapPatch 448×448</text>
+  <text x="455.0" y="395.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">Phát TTS tiếng Việt qua AudioManager</text><line x1="106" y1="145" x2="135" y2="145" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><line x1="285" y1="145" x2="325" y2="145" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arrBlue)"/><line x1="485" y1="145" x2="525" y2="145" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/><line x1="690" y1="145" x2="723" y2="145" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/><line x1="795" y1="187" x2="795" y2="232" stroke="#B91C1C" stroke-width="1.6" marker-end="url(#arrRed)"/>
+  <text x="823" y="213" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#B91C1C" font-weight="bold">Không</text><line x1="723" y1="155" x2="670" y2="232" stroke="#059669" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <text x="675" y="198" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#059669" font-weight="bold">Có</text><line x1="495" y1="260" x2="423" y2="260" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/><line x1="267" y1="260" x2="235" y2="260" stroke="#B45309" stroke-width="1.6" marker-end="url(#arrAmber)"/>
+  <text x="252" y="250" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#B45309" font-weight="bold">Có</text><line x1="170" y1="232" x2="405" y2="172" stroke="#B45309" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrAmber)"/>
+  <text x="255" y="192" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#B45309" font-weight="bold">Tuyến mới</text><line x1="345" y1="304" x2="345" y2="345" stroke="#059669" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <text x="410" y="328" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#059669" font-weight="bold">Không (Đúng tuyến)</text><line x1="605" y1="373" x2="645" y2="172" stroke="#334155" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arr)"/>
+  <text x="638" y="348" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#334155" font-weight="bold">Chu kỳ kế</text>
+</svg>

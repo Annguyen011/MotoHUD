@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="360" viewBox="0 0 1000 360">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="360" fill="#FFFFFF"/>
+  <rect x="8" y="8" width="984" height="344" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="500.0" y="32" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="17" font-weight="bold" fill="#0F2942">SƠ ĐỒ LUỒNG DỮ LIỆU ĐỊNH VỊ GPS &amp; DẪN ĐƯỜNG ĐẦU CUỐI</text>
+  <text x="500.0" y="52" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="13" fill="#64748B">Từ bộ thu GNSS/Android Location đến bộ nội suy chuyển động mượt trên ESP32-S3</text>
+
+  <rect x="36" y="128" width="138" height="92" rx="6" fill="#F1F5F9" stroke="#334155" stroke-width="1.5"/>
+  <rect x="36" y="128" width="138" height="24" rx="6" fill="#334155" stroke="#334155" stroke-width="0.5"/>
+  <rect x="36" y="146" width="138" height="6" fill="#334155"/>
+  <text x="105.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">1. Android Fix</text>
+  <text x="105.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">GNSS / Fused</text>
+  <text x="105.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">lat, lon, acc</text>
+  <text x="105.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">speed, bearing</text>
+  <rect x="204" y="128" width="138" height="92" rx="6" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <rect x="204" y="128" width="138" height="24" rx="6" fill="#1D4ED8" stroke="#1D4ED8" stroke-width="0.5"/>
+  <rect x="204" y="146" width="138" height="6" fill="#1D4ED8"/>
+  <text x="273.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">2. Bộ lọc chất lượng</text>
+  <text x="273.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Tuổi ≤ 5.000 ms</text>
+  <text x="273.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Sai số ≤ 35 m</text>
+  <text x="273.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">v ≤ 75 m/s</text>
+  <rect x="372" y="128" width="138" height="92" rx="6" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="372" y="128" width="138" height="24" rx="6" fill="#0F766E" stroke="#0F766E" stroke-width="0.5"/>
+  <rect x="372" y="146" width="138" height="6" fill="#0F766E"/>
+  <text x="441.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">3. Chiếu tuyến</text>
+  <text x="441.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Haversine WGS84</text>
+  <text x="441.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Snapping + góc</text>
+  <text x="441.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Lệch 3 mẫu → reroute</text>
+  <rect x="540" y="128" width="138" height="92" rx="6" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <rect x="540" y="128" width="138" height="24" rx="6" fill="#B45309" stroke="#B45309" stroke-width="0.5"/>
+  <rect x="540" y="146" width="138" height="6" fill="#B45309"/>
+  <text x="609.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">4. Đóng gói BLE</text>
+  <text x="609.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">NavPacket 20 B</text>
+  <text x="609.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">RouteShape ≤16 pt</text>
+  <text x="609.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">MapPose + Sign</text>
+  <rect x="708" y="128" width="138" height="92" rx="6" fill="#EFF6FF" stroke="#0F2942" stroke-width="1.5"/>
+  <rect x="708" y="128" width="138" height="24" rx="6" fill="#0F2942" stroke="#0F2942" stroke-width="0.5"/>
+  <rect x="708" y="146" width="138" height="6" fill="#0F2942"/>
+  <text x="777.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">5. Giải mã Rust</text>
+  <text x="777.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Kiểm biên an toàn</text>
+  <text x="777.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Cô lập cờ DEMO</text>
+  <text x="777.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Expiry 3.500 ms</text>
+  <rect x="876" y="128" width="92" height="92" rx="6" fill="#F0FDFA" stroke="#059669" stroke-width="1.5"/>
+  <rect x="876" y="128" width="92" height="24" rx="6" fill="#059669" stroke="#059669" stroke-width="0.5"/>
+  <rect x="876" y="146" width="92" height="6" fill="#059669"/>
+  <text x="922.0" y="144.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#FFFFFF">6. Nội suy</text>
+  <text x="922.0" y="170" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">shortArc()</text>
+  <text x="922.0" y="184.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">ease 180–</text>
+  <text x="922.0" y="198.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">800 ms</text><line x1="174" y1="174" x2="204" y2="174" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><line x1="342" y1="174" x2="372" y2="174" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><line x1="510" y1="174" x2="540" y2="174" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><line x1="678" y1="174" x2="708" y2="174" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><line x1="846" y1="174" x2="876" y2="174" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/><rect x="204" y="256" width="560" height="56" rx="6" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.5"/>
+  <text x="484.0" y="275" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Quy tắc an toàn &amp; chống bịa dữ liệu (Zero-Fabrication Guard)</text>
+  <text x="484.0" y="292" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.6" fill="#334155">Khi GPS mất tín hiệu hoặc sai số &gt; 35 m: KHÔNG gửi tốc độ giả, KHÔNG tự tính ODO, KHÔNG bịa chỉ dẫn rẽ.</text><line x1="273" y1="220" x2="273" y2="256" stroke="#B91C1C" stroke-width="1.6" marker-end="url(#arrRed)"/>
+  <text x="295" y="241" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9" fill="#B91C1C" font-weight="bold">Fail</text>
+</svg>

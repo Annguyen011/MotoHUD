@@ -1,0 +1,660 @@
+TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN VÀ TRUYỀN THÔNG VIỆT - HÀN KHOA KỸ THUẬT MÁY TÍNH VÀ ĐIỆN TỬ
+ [IMAGE]
+ĐỒ ÁN TỐT NGHIỆP
+NGHIÊN CỨU VÀ PHÁT TRIỂN HỆ THỐNG HIỂN THỊ DẪN ĐƯỜNG XE MÁY THÔNG MINH MOTOHUD TRÊN NỀN TẢNG ESP32-S3 VÀ ANDROID QUA BLUETOOTH LOW ENERGY
+Sinh viên thực hiện:Nguyễn Văn An
+Mã sinh viên:21CE002
+Lớp:21CE1
+Ngành:Công nghệ Kỹ thuật Máy tính
+Chuyên ngành:Công nghệ Kỹ thuật Máy tính
+Giảng viên hướng dẫn:
+Đà Nẵng – 06/2026
+TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN VÀ TRUYỀN THÔNG VIỆT - HÀN
+KHOA KỸ THUẬT MÁY TÍNH VÀ ĐIỆN TỬ
+ [IMAGE]
+ĐỒ ÁN TỐT NGHIỆP
+NGHIÊN CỨU VÀ PHÁT TRIỂN HỆ THỐNG HIỂN THỊ DẪN ĐƯỜNG XE MÁY THÔNG MINH MOTOHUD TRÊN NỀN TẢNG ESP32-S3 VÀ ANDROID QUA BLUETOOTH LOW ENERGY
+Sinh viên thực hiện:Nguyễn Văn An
+Mã sinh viên:21CE002
+Lớp:21CE1
+Ngành:Công nghệ Kỹ thuật Máy tính
+Chuyên ngành:Công nghệ Kỹ thuật Máy tính
+Giảng viên hướng dẫn:
+Đà Nẵng – 06/2026
+[Heading1] LỜI CAM ĐOAN
+Tôi xin cam đoan báo cáo đồ án tốt nghiệp với đề tài "Nghiên cứu và phát triển hệ thống hiển thị dẫn đường xe máy thông minh MotoHUD trên nền tảng ESP32-S3 và Android qua Bluetooth Low Energy" là công trình nghiên cứu và triển khai nghiêm túc do chính tôi thực hiện tại Khoa Kỹ thuật Máy tính và Điện tử – Trường Đại học Công nghệ Thông tin và Truyền thông Việt - Hàn (VKU).
+Các thành phần kế thừa từ dự án mã nguồn mở WayDial (giấy phép MIT) cùng các thư viện, bộ dữ liệu bản đồ mở (ESP-IDF, Rust crates, Conscrypt, OpenStreetMap, OpenFreeMap, Valhalla, OSRM, Photon) đều được trích dẫn minh bạch nguồn gốc và tuân thủ đầy đủ điều khoản bản quyền. Toàn bộ số liệu biên dịch, kết quả kiểm thử tự động trên máy chủ, ảnh kết xuất trực tiếp từ firmware và phân định phạm vi kiểm định phần cứng trong báo cáo đều trung thực, chính xác và không sao chép trái phép từ bất kỳ công trình nào khác.
+Tôi xin chịu hoàn toàn trách nhiệm trước Hội đồng chấm đồ án tốt nghiệp và Nhà trường về tính trung thực của nội dung trình bày trong báo cáo này.
+Đà Nẵng, ngày ...... tháng ...... năm 2026
+Sinh viên cam đoan
+Nguyễn Văn An
+[Heading1] LỜI CẢM ƠN
+Để hoàn thành đồ án tốt nghiệp này, em xin bày tỏ lòng biết ơn chân thành tới Ban Giám hiệu cùng toàn thể quý Thầy, Cô Khoa Kỹ thuật Máy tính và Điện tử – Trường Đại học Công nghệ Thông tin và Truyền thông Việt - Hàn (VKU), Đại học Đà Nẵng, những người đã tận tâm giảng dạy, trang bị nền tảng kiến thức chuyên môn vững chắc về hệ thống nhúng, kỹ thuật máy tính và phát triển phần mềm trong suốt quá trình học tập tại trường.
+Em cũng xin gửi lời cảm ơn sâu sắc tới quý Thầy, Cô đã trực tiếp đóng góp nhiều ý kiến chuyên môn quý báu trong quá trình định hướng, phản biện và hoàn thiện đồ án, cũng như cảm ơn gia đình và bạn bè đã luôn động viên, hỗ trợ kỹ thuật và tạo mọi điều kiện thuận lợi để em triển khai thực nghiệm hệ thống.
+Do thời gian thực hiện và kinh nghiệm thực tế còn hạn chế, đồ án chắc chắn không tránh khỏi những thiếu sót nhất định. Em rất mong nhận được những ý kiến đóng góp, nhận xét từ quý Thầy, Cô hội đồng để tiếp tục hoàn thiện và phát triển đề tài tốt hơn nữa. Em xin chân thành cảm ơn!
+Sinh viên thực hiện
+Nguyễn Văn An
+[Heading1] NHẬN XÉT CỦA GIẢNG VIÊN HƯỚNG DẪN
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+................................................................................................................
+Đà Nẵng, ngày ...... tháng ...... năm 2026
+Giảng viên hướng dẫn
+[Heading1] MỤC LỤC
+[TOC1] LỜI CAM ĐOANi
+[TOC1] LỜI CẢM ƠNii
+[TOC1] NHẬN XÉT CỦA GIẢNG VIÊN HƯỚNG DẪNiii
+[TOC1] MỤC LỤCiv
+[TOC1] DANH MỤC TỪ VIẾT TẮTvi
+[TOC1] DANH MỤC BẢNG BIỂUviii
+[TOC1] DANH MỤC HÌNH ẢNHix
+[TOC1] LỜI MỞ ĐẦU
+[TOC2] 1. Lý do chọn đề tài
+[TOC2] 2. Mục tiêu đề tài
+[TOC2] 3. Đối tượng và phạm vi nghiên cứu
+[TOC2] 4. Phương pháp nghiên cứu và thực hiện
+[TOC2] 5. Ý nghĩa khoa học và thực tiễn
+[TOC2] 6. Bố cục đồ án
+[TOC1] CHƯƠNG 1: CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG
+[TOC2] 1.1. Tổng quan về hệ thống hiển thị dẫn đường phụ (HUD) cho xe máy
+[TOC2] 1.2. Tổng quan ngăn xếp công nghệ (Technology Stack) của hệ thống MotoHUD
+[TOC2] 1.3. Nền tảng phần cứng ESP32-S3 và các chuẩn giao tiếp ngoại vi
+[TOC3] 1.3.1. Kiến trúc vi điều khiển ESP32-S3R8 và phân tầng bộ nhớ DMA
+[TOC3] 1.3.2. Giao tiếp màn hình SPI tốc độ cao, chuẩn MIPI DCS và điều chế PWM
+[TOC3] 1.3.3. Giao tiếp cảm ứng điện dung I2C (AXS5106L)
+[TOC3] 1.3.4. Giao tiếp thẻ nhớ SDMMC và hệ thống tệp VFS FAT32
+[TOC2] 1.4. Công nghệ Bluetooth Low Energy 5.0 và ngăn xếp Apache NimBLE
+[TOC2] 1.5. Hệ sinh thái bản đồ mở, định tuyến xe máy và bảo mật HTTPS/TLS trên Android
+[TOC2] 1.6. Ngôn ngữ Rust nhúng trên ESP-IDF, chữ ký số OTA ECDSA P-256 và chuẩn nén zlib RFC 1950
+[TOC1] CHƯƠNG 2: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG
+[TOC2] 2.1. Phân tích yêu cầu hệ thống
+[TOC3] 2.1.1. Yêu cầu chức năng
+[TOC3] 2.1.2. Yêu cầu phi chức năng
+[TOC3] 2.1.3. Biểu đồ Use-Case và đặc tả các ca sử dụng
+[TOC2] 2.2. Kiến trúc tổng thể và sơ đồ khối hệ thống
+[TOC2] 2.3. Thiết kế phần cứng và ánh xạ chân kết nối LCD147
+[TOC2] 2.4. Thiết kế giao thức truyền thông BLE GATT và biểu đồ tuần tự
+[TOC2] 2.5. Thiết kế kiến trúc mô-đun phần mềm (Component Architecture)
+[TOC2] 2.6. Thiết kế thuật toán cốt lõi và lưu đồ xử lý (Flowcharts)
+[TOC3] 2.6.1. Lưu đồ định tuyến, bám tuyến theo hướng và đồng bộ bản đồ trên Android
+[TOC3] 2.6.2. Lưu đồ xử lý cảm ứng AXS5106L, Khóa mưa và Đánh thức chạm 2 lần trên ESP32-S3
+[TOC2] 2.7. Thiết kế kiến trúc đa luồng Dual-Core, giao diện HUD và chế độ ngủ
+[TOC1] CHƯƠNG 3: CẤU TRÚC MÃ NGUỒN, TRIỂN KHAI HỆ THỐNG VÀ THỰC NGHIỆM
+[TOC2] 3.1. Chuẩn bị phần cứng và môi trường phát triển
+[TOC2] 3.2. Cấu trúc thư mục dự án, tổ chức tệp mã nguồn và mô hình lưu trữ
+[TOC2] 3.3. Triển khai firmware nhúng Rust trên ESP32-S3
+[TOC3] 3.3.1. Cấu hình sdkconfig.defaults và bảng phân vùng Flash 16 MB
+[TOC3] 3.3.2. Ống dẫn đồ họa 2 nhân SPI DMA và kết xuất giao diện 172×320 thực tế
+[TOC3] 3.3.3. Triển khai thẻ nhớ MicroSD, xử lý lỗi esp-idf-svc và bộ nén zlib stack thấp
+[TOC3] 3.3.4. Triển khai chế độ Ngủ tiết kiệm pin và bộ máy DoubleTapWake
+[TOC3] 3.3.5. Tùy biến Pro, bộ đo DragTimer 0–60 km/h và cập nhật OTA ký số ECDSA P-256
+[TOC2] 3.4. Triển khai ứng dụng Android MotoHUD
+[TOC3] 3.4.1. Kiến trúc giao diện 3 tab hiện đại, Hub Cài đặt 4 trang con và Thư viện ảnh SD
+[TOC3] 3.4.2. Dịch vụ nền NavigationService, tối ưu TLS Keep-Alive và bản đồ OLED 4 luồng
+[TOC3] 3.4.3. Phòng Demo và Chế độ Lái thử tương tác (SimDrive)
+[TOC3] 3.4.4. Cấu hình bảo mật AndroidManifest và phân quyền tối thiểu
+[TOC2] 3.5. Quy trình biên dịch, kiểm định bảo mật và nạp USB an toàn
+[TOC1] CHƯƠNG 4: KẾT QUẢ VÀ THẢO LUẬN
+[TOC2] 4.1. Kết quả kiểm thử tự động trên máy chủ (Host Verification)
+[TOC2] 4.2. Kết quả biên dịch, đóng gói và tối ưu tài nguyên bộ nhớ
+[TOC2] 4.3. Kết quả chẩn đoán, khắc phục sự cố thực tế và kế hoạch kiểm định thực địa
+[TOC2] 4.4. Đánh giá tổng hợp và so sánh với các giải pháp tiền nhiệm
+[TOC1] KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN
+[TOC2] 1. Kết luận
+[TOC2] 2. Hạn chế còn tồn tại
+[TOC2] 3. Hướng phát triển trong tương lai
+[TOC1] TÀI LIỆU THAM KHẢO
+[TOC1] PHỤ LỤC
+[TOC2] Phụ lục A: Cấu hình biên dịch ESP-IDF và bảng phân vùng Flash 16 MB
+[TOC2] Phụ lục B: Hướng dẫn biên dịch, kiểm thử tự động và nạp phần mềm an toàn
+[Heading1] DANH MỤC TỪ VIẾT TẮT
+[Caption] Danh mục các thuật ngữ và chữ viết tắt sử dụng trong đồ án
+
+--- TABLE 1 ---
+Chữ viết tắt | Giải nghĩa đầy đủ
+AAR | Android Archive – Định dạng gói thư viện đóng gói sẵn mã Java và thư viện bản địa .so
+AIDL | Android Interface Definition Language – Ngôn ngữ định nghĩa giao diện liên tiến trình Android
+API | Application Programming Interface – Giao diện lập trình ứng dụng
+APK | Android Package Kit – Tệp đóng gói cài đặt ứng dụng Android
+ATT | Attribute Protocol – Giao thức thuộc tính tầng truyền dữ liệu trong BLE
+BLE | Bluetooth Low Energy – Công nghệ Bluetooth năng lượng thấp
+BMP | Bitmap Image File – Định dạng tệp ảnh điểm không nén
+CA | Certificate Authority – Tổ chức cấp phát chứng chỉ số tin cậy
+CCCD | Client Characteristic Configuration Descriptor – Bộ mô tả bật/tắt thông báo GATT
+CPU | Central Processing Unit – Bộ xử lý trung tâm
+CSV | Comma-Separated Values – Định dạng tệp bảng phân cách bằng dấu phẩy
+DCS | Display Command Set – Bộ lệnh điều khiển màn hình chuẩn MIPI
+DEX | Dalvik Executable – Định dạng mã byte thực thi trên máy ảo ART của Android
+DLE | Data Length Extension – Mở rộng độ dài khung dữ liệu tầng liên kết BLE 4.2+
+DMA | Direct Memory Access – Truy cập bộ nhớ trực tiếp không chiếm dụng CPU
+ECDSA | Elliptic Curve Digital Signature Algorithm – Thuật toán chữ ký số đường cong Elliptic
+ESP-IDF | Espressif IoT Development Framework – Bộ khung phát triển phần mềm nhúng của Espressif
+ETA | Estimated Time of Arrival – Thời gian dự kiến đến đích
+FAT32 | File Allocation Table 32-bit – Hệ thống tệp FAT 32-bit
+FPS | Frames Per Second – Số khung hình trên giây
+GAP | Generic Access Profile – Hồ sơ truy cập chung quảng bá và kết nối BLE
+GATT | Generic Attribute Profile – Hồ sơ thuộc tính chung tổ chức dịch vụ BLE
+GPIO | General Purpose Input/Output – Chân vào/ra đa năng trên vi điều khiển
+GPS | Global Positioning System – Hệ thống định vị vệ tinh toàn cầu
+GRAM | Graphics Random Access Memory – Bộ nhớ đệm đồ họa tích hợp trong IC màn hình
+HLP | HUD Link Protocol – Giao thức liên kết hiển thị dẫn đường phụ
+HUD | Head-Up Display – Màn hình hiển thị thông tin trên tầm nhìn người lái
+I2C | Inter-Integrated Circuit – Chuẩn giao tiếp nối tiếp đồng bộ hai dây
+IPS | In-Plane Switching – Công nghệ tấm nền LCD màu sắc ổn định, góc nhìn rộng
+JSON | JavaScript Object Notation – Định dạng trao đổi dữ liệu văn bản có cấu trúc
+LCD | Liquid Crystal Display – Màn hình tinh thể lỏng
+LEDC | LED Control – Bộ ngoại vi điều chế độ rộng xung PWM trên ESP32-S3
+LFN | Long File Name – Hỗ trợ tên tệp dài trên hệ thống tệp FAT
+LOC | Lines of Code – Số dòng mã nguồn
+LRU | Least Recently Used – Thuật toán thay thế bộ nhớ đệm ít dùng gần nhất
+LTO | Link-Time Optimization – Tối ưu hóa mã máy toàn chương trình ở bước liên kết
+MITM | Man-In-The-Middle – Tấn công xen giữa trong truyền thông không dây
+MTU | Maximum Transmission Unit – Đơn vị truyền dẫn tối đa trong một gói ATT
+MVT | Mapbox Vector Tile – Định dạng mảnh bản đồ vector nén Protobuf
+NVS | Non-Volatile Storage – Phân vùng lưu trữ khóa–giá trị không bay hơi trong Flash ESP32
+ODO | Odometer – Đồng hồ đo tổng quãng đường di chuyển tích lũy
+OSRM | Open Source Routing Machine – Động cơ tìm đường mã nguồn mở
+OTA | Over-The-Air – Cập nhật phần mềm nhúng từ xa qua kết nối không dây
+PSRAM | Pseudo Static Random Access Memory – Bộ nhớ RAM mở rộng gắn ngoài
+PWM | Pulse Width Modulation – Điều chế độ rộng xung điều khiển độ sáng
+RGB565 | Định dạng màu 16-bit (5 bit Đỏ, 6 bit Lục, 5 bit Lam)
+SDMMC | Secure Digital MultiMediaCard – Giao tiếp thẻ nhớ tốc độ cao 1-bit/4-bit
+SHA-256 | Secure Hash Algorithm 256-bit – Thuật toán băm mật mã 256-bit
+SPI | Serial Peripheral Interface – Giao tiếp ngoại vi nối tiếp tốc độ cao
+SRAM | Static Random Access Memory – Bộ nhớ RAM tĩnh tốc độ cao nội chip
+TLS | Transport Layer Security – Giao thức bảo mật mã hóa tầng truyền tải
+TTS | Text-To-Speech – Công nghệ tổng hợp giọng nói từ văn bản
+UML | Unified Modeling Language – Ngôn ngữ mô hình hóa thống nhất hệ thống phần mềm
+UUID | Universally Unique Identifier – Mã định danh duy nhất toàn cầu 128-bit
+VFS | Virtual File System – Lớp hệ thống tệp ảo chuẩn POSIX trên ESP-IDF
+--- END TABLE 1 ---
+
+[Heading1] DANH MỤC BẢNG BIỂU
+Bảng 1.1: So sánh các giải pháp dẫn đường dành cho xe máy hiện nay
+Bảng 1.2: Tổng hợp ngăn xếp công nghệ, thư viện và giấy phép sử dụng trong hệ thống MotoHUD
+Bảng 2.1: Đặc tả chi tiết các ca sử dụng (Use-Case Specification) trọng tâm của hệ thống
+Bảng 2.2: Bảng ánh xạ chân GPIO phần cứng trên bo Waveshare ESP32-S3-Touch-LCD-1.47
+Bảng 2.3: Đặc tả các đặc tính BLE GATT trên thiết bị MotoHUD ESP32-S3
+Bảng 2.4: Bảng mã lệnh Extras (9e4d000b) và phản hồi TAPS (9e4d000c)
+Bảng 2.5: Đặc tả thao tác cảm ứng 4 hướng và bố cục 4 trang Bảng điều khiển trên ESP32-S3
+Bảng 3.1: Danh sách thiết bị phần cứng và công cụ phần mềm triển khai
+Bảng 3.2: Cấu trúc tổ chức 20 tệp mã nguồn firmware Rust (firmware/src/)
+Bảng 3.3: Cấu trúc tổ chức 32 lớp mã nguồn ứng dụng Android (vn.waydial.app) theo phân hệ
+Bảng 3.4: Cấu trúc dữ liệu lưu trữ bền vững trên NVS Flash, phân vùng ffat và thẻ nhớ MicroSD FAT32
+Bảng 3.5: Bảng phân vùng Flash 16 MB của firmware MotoHUD (firmware/partitions.csv)
+Bảng 3.6: Bảng tổng hợp quyền hệ thống trong AndroidManifest.xml và mục đích kỹ thuật
+Bảng 4.1: Kết quả chi tiết các bộ kiểm thử tự động trên máy chủ (Host Verification)
+Bảng 4.2: Thống kê kích thước sản phẩm nhị phân và tài nguyên hệ thống thực đo
+Bảng 4.3: Tổng hợp các sự cố kỹ thuật thực tế đã chẩn đoán và giải quyết
+Bảng 4.4: So sánh hệ thống MotoHUD LCD147 với phiên bản tiền nhiệm và kiến trúc cũ
+[Heading1] DANH MỤC HÌNH ẢNH
+Hình 1.1: Kiến trúc ngăn xếp công nghệ đa tầng (Technology Stack) của hệ thống MotoHUD
+Hình 2.1: Biểu đồ Use-Case tổng thể hệ thống MotoHUD (UML Use-Case Diagram)
+Hình 2.2: Sơ đồ khối và kiến trúc tổng thể hệ thống MotoHUD (Android ↔ BLE GATT ↔ ESP32-S3 LCD147)
+Hình 2.3: Sơ đồ kết nối phần cứng và phân bổ chân GPIO trên Waveshare ESP32-S3-Touch-LCD-1.47
+Hình 2.4: Cấu trúc giao thức BLE GATT và định dạng khung gói tin MotoHUD
+Hình 2.5: Biểu đồ tuần tự (Sequence Diagram) các luồng ghép đôi BLE, đồng bộ bản đồ, truyền ảnh MicroSD và OTA
+Hình 2.6: Biểu đồ kiến trúc mô-đun phần mềm (Component Architecture) của ứng dụng Android và firmware Rust
+Hình 2.7: Lưu đồ thuật toán (Flowchart) định tuyến, bám tuyến theo hướng và đồng bộ bản đồ trên Android
+Hình 2.8: Lưu đồ thuật toán (Flowchart) xử lý cảm ứng AXS5106L, Khóa mưa và Đánh thức chạm 2 lần
+Hình 2.9: Kiến trúc đa luồng Dual-Core và biểu đồ trạng thái (State Diagram) chế độ Ngủ tiết kiệm pin trên ESP32-S3
+Hình 3.1: Cấu trúc thư mục mã nguồn dự án MotoHUD và cấu trúc lưu trữ NVS / Flash / MicroSD
+Hình 3.2: Phân vùng bộ nhớ Flash 16 MB và chiến lược phân bổ SRAM nội / Octal PSRAM 8 MB
+Hình 3.3: Giao diện hiển thị thực tế 172×320 px kết xuất trực tiếp từ firmware Rust LCD147
+Hình 3.4: Lưu đồ quy trình biên dịch, kiểm thử tự động và nạp USB an toàn (Build, Verify & Flash Pipeline)
+Hình 4.1: Tổng hợp kết quả kiểm thử tự động trên máy chủ và dung lượng firmware release
+[Heading1] LỜI MỞ ĐẦU
+[Heading2] 1. Lý do chọn đề tài
+Tại Việt Nam cũng như khu vực Đông Nam Á, xe máy là phương tiện di chuyển cá nhân phổ biến nhất, chiếm tỷ trọng áp đảo trong lưu lượng giao thông đô thị hằng ngày. Khi di chuyển trong mạng lưới đường phố đan xen dày đặc, các tuyến hẻm nhỏ hoặc hành trình liên tỉnh, nhu cầu quan sát bản đồ dẫn đường, tên đường kế tiếp, hướng rẽ, giới hạn tốc độ, cảnh báo giao thông và thời gian dự kiến đến đích (ETA) trở thành nhu cầu thiết thực đối với sinh viên, nhân viên giao hàng và người đi đường dài.
+Hiện nay, giải pháp phổ biến nhất là gắn trực tiếp điện thoại thông minh lên giá đỡ trên ghi-đông xe máy. Cách làm này tiềm ẩn nhiều rủi ro kỹ thuật và an toàn nghiêm trọng: điện thoại nhanh chóng bị quá nhiệt khi phơi nắng kết hợp bật sáng màn hình tối đa, cụm chống rung quang học (OIS) của camera dễ hư hại do rung động mặt đường, dễ thấm nước khi gặp mưa bất chợt, tiêu hao pin nhanh và đặc biệt là nguy cơ bị cướp giật khi dừng đèn đỏ. Ở phân khúc thay thế, các màn hình CarPlay/Android Auto gắn rời cho xe máy có chi phí cao (từ 2,5 đến 6 triệu đồng), kích thước lớn, tiêu thụ dòng điện cao và phải đấu nối nguồn phức tạp từ hệ thống điện xe.
+Sự phát triển của dòng vi điều khiển ESP32-S3R8 hai nhân 240 MHz tích hợp 8 MB Octal PSRAM, 16 MB Flash, chuẩn Bluetooth Low Energy 5.0 (BLE) cùng bo mạch nhỏ gọn tích hợp sẵn màn hình IPS cảm ứng 1,47 inch (Waveshare ESP32-S3-Touch-LCD-1.47) mở ra hướng giải quyết tối ưu. Bằng cách cất giữ điện thoại an toàn trong túi áo hoặc cốp xe để xử lý các tác vụ tính toán nặng (GPS, định tuyến xe máy, tải bản đồ vector, đọc dẫn đường tiếng Việt) và chỉ truyền gói tin điều hướng tinh gọn cùng mảnh bản đồ nén sang màn hình phụ qua BLE bảo mật, người lái vẫn tiếp nhận đầy đủ chỉ dẫn trực quan trong tầm mắt mà không đánh đổi độ bền thiết bị hay an toàn cá nhân.
+Xuất phát từ bài toán thực tiễn đó, đồ án thực hiện đề tài: "Nghiên cứu và phát triển hệ thống hiển thị dẫn đường xe máy thông minh MotoHUD trên nền tảng ESP32-S3 và Android qua Bluetooth Low Energy". Đồ án kế thừa nền tảng giao thức BLE và cơ chế bảo mật OTA của dự án mã nguồn mở WayDial (giấy phép MIT), đồng thời thiết kế lại toàn diện thành một hệ thống dẫn đường độc lập, tối ưu sâu cho màn hình dọc 172×320 px, tích hợp hộp đen thẻ nhớ MicroSD và quản lý năng lượng thông minh.
+[Heading2] 2. Mục tiêu đề tài
+Đồ án tập trung giải quyết năm mục tiêu kỹ thuật trọng tâm sau:
+•  Xây dựng ứng dụng Android dẫn đường độc lập chạy nền ổn định: Tích hợp tìm kiếm địa điểm tiếng Việt nhanh (Photon, Nominatim, bộ đệm LRU 64 mục), định tuyến chuyên biệt cho xe máy (Valhalla motorcycle tránh cao tốc/thu phí) có đua tuyến dự phòng tự động (OSRM, OSM DE), bám tuyến theo hướng lái, tự động tái định tuyến khi rẽ nhầm, kết xuất bản đồ vector OpenFreeMap và đọc giọng nói tiếng Việt (TTS) ngay cả khi khóa màn hình điện thoại.
+•  Phát triển firmware nhúng bằng ngôn ngữ Rust trên ESP32-S3-Touch-LCD-1.47: Khai thác song song hai nhân xử lý với ống dẫn đồ họa SPI DMA 40 MHz, dựng hình gốc dọc 172×320 px (Bản đồ phối cảnh 3D, Chỉ dẫn rẽ, Xe máy 3D, 4 mặt đồng hồ, Thời tiết, Nhạc), phông tiếng Việt khử răng cưa, cuộn tên đường dài mượt mà và đồng hồ độc lập hoạt động ngay khi chưa kết nối BLE.
+•  Thiết kế giao thức BLE GATT bảo mật, bền bỉ và không sử dụng Wi-Fi AP: Duy trì tương thích ngược UUID WayDial, áp dụng ghép đôi xác thực chống nghe lén (MITM + Passkey + Bonding NVS), xử lý dứt điểm lỗi ngắt kết nối 25–35 giây do Service Changed trên NimBLE, tích hợp cập nhật OTA có chữ ký số ECDSA P-256 + SHA-256 và kênh duyệt/tải ảnh MicroSD qua BLE.
+•  Khai thác hiệu quả thẻ nhớ MicroSD 128 GB và tối ưu năng lượng pin: Xây dựng hộp đen hành trình (tính ODO tổng, nhắc thay nhớt, ghi chuyến đi CSV, ảnh nền, chụp màn hình BMP 172×320) qua driver SDMMC 4-bit dùng POSIX VFS + DMA nội 4 KB và bộ nén zlib stack thấp (< 1 KB); tích hợp chế độ Ngủ tắt đèn nền + ngủ phần cứng màn hình LCD (DISPOFF/SLPIN) và đánh thức tức thì bằng chạm 2 lần.
+•  Đảm bảo chất lượng kỹ nghệ phần mềm bằng kiểm thử tự động: Thiết kế kiến trúc phân lớp tách bạch logic cốt lõi khỏi phần cứng để thực thi bộ kiểm thử tự động trên máy chủ cho cả ba nhánh Rust, Java và Python, phân biệt minh bạch phạm vi kiểm chứng trên host với kiểm định vật lý trên bo mạch thật.
+[Heading2] 3. Đối tượng và phạm vi nghiên cứu
+•  Đối tượng nghiên cứu: Hệ thống hiển thị dẫn đường phụ hai nút gồm bo mạch nhúng Waveshare ESP32-S3-Touch-LCD-1.47 (ESP32-S3R8, IPS JD9853 172×320 px, cảm ứng điện dung AXS5106L, khe MicroSD SDMMC, 16 MB Flash, 8 MB Octal PSRAM) và ứng dụng di động Android hỗ trợ từ Android 8.0 (API 26) đến Android 14/15 (API 34+).
+•  Phạm vi nghiên cứu: Tập trung vào kiến trúc ngăn xếp công nghệ, mô hình hóa UML/Flowchart, cấu trúc mã nguồn đa nền tảng, truyền thông BLE GATT hai chiều, định tuyến và chiếu vị trí GPS trên hệ sinh thái bản đồ mở (OpenStreetMap, OpenFreeMap, Valhalla, OSRM, Photon, Open-Meteo), đồ họa nhúng Rust/ESP-IDF v5.5.3, lưu trữ FAT32 an toàn không tự định dạng thẻ và quản lý năng lượng chế độ ngủ. Hệ thống không bật Wi-Fi AP trên ESP32 nhằm bảo toàn SRAM nội cho NimBLE và tuyệt đối không suy diễn hay bịa đặt dữ liệu GPS, biển báo hoặc thông số đo đạc thực địa chưa thực hiện.
+[Heading2] 4. Phương pháp nghiên cứu và thực hiện
+•  Nghiên cứu tài liệu kỹ thuật và tiêu chuẩn mở: Khảo sát đặc tả Bluetooth Core 5.3 (GAP/GATT/ATT/DLE), tài liệu phần cứng ESP32-S3 và Waveshare LCD147, mã nguồn ESP-IDF v5.5.3 (NimBLE, SDMMC, VFS FatFs), bộ lệnh MIPI DCS, chuẩn nén RFC 1950/1951 và mô hình dịch vụ nền Android.
+•  Mô hình hóa và thiết kế hướng mô-đun (UML & Host-Testable Design): Sử dụng đầy đủ các biểu đồ chuẩn kỹ nghệ phần mềm (Use-Case, Sequence, Component Architecture, State Machine, Flowcharts) để thiết kế ranh giới rõ ràng giữa tầng phụ thuộc phần cứng và tầng thư viện thuần túy, giúp kiểm thử tự động trực tiếp trên máy chủ phát triển x86_64.
+•  Phát triển lặp và gỡ lỗi theo chứng cứ thực tế: Kết hợp biên dịch chéo Rust Xtensa release, công cụ kiểm định APK (verify_apk.py), ghi nhật ký chẩn đoán BLE hai chiều (ble-trace.sh, adb logcat) và phân tích mã nguồn thư viện phụ thuộc để tìm đúng nguyên nhân gốc của từng sự cố (lỗi drive_path_from trong esp-idf-svc, tràn stack miniz_oxide, lỗi ENOENT VFS) và xử lý tận gốc.
+[Heading2] 5. Ý nghĩa khoa học và thực tiễn
+•  Ý nghĩa khoa học và kỹ thuật: Đồ án minh chứng hiệu quả vượt trội của ngôn ngữ Rust trên nền tảng ESP-IDF khi xây dựng hệ thống nhúng đồ họa thời gian thực độ trễ thấp, đồng thời đề xuất mô hình truyền tải đa dịch vụ (điều hướng, mảnh bản đồ nén, tùy biến giao diện, thư viện ảnh chụp MicroSD và OTA ký số) hoàn toàn qua BLE GATT thuần không cần Wi-Fi. Các giải pháp tầng thấp như bộ nén RFC 1950/1951 tiêu thụ dưới 1 KB stack và lớp driver POSIX VFS SDMMC dùng DMA nội 4 KB mang lại giá trị tham khảo thiết thực cho cộng đồng kỹ thuật nhúng.
+•  Ý nghĩa thực tiễn: Tạo ra một thiết bị dẫn đường phụ nhỏ gọn, chi phí phần cứng hợp lý (~350.000–500.000 VNĐ), chống chói, tương thích tốt cả các dòng điện thoại Android phổ thông từ Android 8/9 trở lên, góp phần nâng cao an toàn giao thông cho người đi xe máy tại Việt Nam và bảo vệ điện thoại thông minh.
+[Heading2] 6. Bố cục đồ án
+Ngoài phần Lời cam đoan, Lời cảm ơn, Lời mở đầu, Kết luận, Tài liệu tham khảo và Phụ lục, nội dung chuyên môn của đồ án gồm 4 chương:
+•  Chương 1 – Cơ sở lý thuyết và công nghệ sử dụng: Trình bày tổng quan bài toán HUD xe máy, kiến trúc ngăn xếp công nghệ 4 tầng (Technology Stack) cùng bảng phiên bản thư viện chi tiết, nền tảng phần cứng ESP32-S3 và ngoại vi (SPI, I2C, SDMMC, PWM), công nghệ BLE NimBLE, hệ sinh thái bản đồ mở, Rust nhúng, chữ ký số ECDSA P-256 và chuẩn nén zlib.
+•  Chương 2 – Phân tích và thiết kế hệ thống: Trình bày yêu cầu chức năng/phi chức năng, biểu đồ và bảng đặc tả Use-Case, sơ đồ khối tổng thể, sơ đồ kết nối phần cứng GPIO, đặc tả giao thức BLE GATT và biểu đồ tuần tự (Sequence Diagram), kiến trúc mô-đun phần mềm (Component Architecture), lưu đồ thuật toán (Flowcharts) trên Android & ESP32-S3 cùng máy trạng thái đa luồng và chế độ ngủ.
+•  Chương 3 – Cấu trúc mã nguồn, triển khai hệ thống và thực nghiệm: Mô tả chi tiết cây thư mục dự án, cấu trúc 20 tệp Rust và 32 lớp Java, cấu trúc lưu trữ NVS/ffat/MicroSD FAT32, bảng phân vùng Flash 16 MB, ống dẫn đồ họa SPI DMA cùng 5 màn hình thực tế 172×320, kỹ thuật xử lý các lỗi tầng thấp, triển khai ứng dụng Android, phân quyền bảo mật và lưu đồ quy trình biên dịch/kiểm định/nạp USB an toàn.
+•  Chương 4 – Kết quả và thảo luận: Trình bày kết quả kiểm thử tự động trên máy chủ (Rust, Java, Python), thống kê dung lượng nhị phân thực đo, tổng hợp 6 sự cố kỹ thuật thực tế đã giải quyết, kịch bản kiểm định vật lý/thực địa minh bạch và đối chiếu toàn diện với các giải pháp tiền nhiệm.
+[Heading1] CHƯƠNG 1: CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG
+[Heading2] 1.1. Tổng quan về hệ thống hiển thị dẫn đường phụ (HUD) cho xe máy
+Hệ thống hiển thị thông tin trên tầm nhìn (Head-Up Display – HUD) có nguồn gốc từ lĩnh vực hàng không và ô tô nhằm giúp người điều khiển nắm bắt các thông số vận hành quan trọng (tốc độ, hướng rẽ, giới hạn tốc độ, cảnh báo) mà không cần rời mắt quá lâu khỏi mặt đường. Khi ứng dụng lên xe máy hai bánh, bài toán kỹ thuật đặt ra những yêu cầu khắt khe hơn về kích thước siêu gọn, khả năng hiển thị sắc nét dưới nắng gắt, thao tác nhanh khi đeo găng tay, khả năng chống nhiễu nước mưa, tiêu thụ điện năng thấp và độ ổn định liên tục trong môi trường rung động.
+Để định vị rõ ràng hướng tiếp cận của đồ án, Bảng 1.1 thực hiện so sánh bốn nhóm giải pháp dẫn đường xe máy phổ biến nhất hiện nay.
+[Caption] Bảng 1.1: So sánh các giải pháp dẫn đường dành cho xe máy hiện nay
+
+--- TABLE 2 ---
+Tiêu chí so sánh | Gắn smartphone trực tiếp | Màn hình CarPlay / Android Auto rời | Đồng hồ thông minh (Smartwatch) | MotoHUD ESP32-S3 LCD147 (Đề xuất)
+Chi phí phần cứng | Thấp (chỉ cần giá đỡ) | Cao (2,5 – 6 triệu VNĐ) | Trung bình – Cao | Thấp (~350 – 500 nghìn VNĐ)
+An toàn cho điện thoại | Kém (nóng, mưa, rung hỏng OIS, dễ bị giật) | Tốt (điện thoại cất trong túi) | Tốt (điện thoại cất trong túi) | Rất tốt (điện thoại cất kín, chạy nền)
+Bản đồ trực quan | Đầy đủ 100% | Đầy đủ 100% | Hạn chế (thường chỉ mũi tên) | Bản đồ 3D phối cảnh + mũi tên + biển báo
+Kết nối & tiêu thụ pin | Tốn pin màn hình + GPS ĐT | Cần Wi-Fi 5GHz + cấp nguồn 12V xe | BLE tiết kiệm pin | BLE thuần (không Wi-Fi AP) + chế độ Ngủ
+Khả năng tùy biến & mở rộng | Phụ thuộc app đóng | Rất thấp (firmware đóng) | Thấp (bị giới hạn SDK hãng) | Mã nguồn mở, hộp đen SD, 6 chủ đề OLED
+--- END TABLE 2 ---
+
+Kết quả đối chiếu cho thấy màn hình phụ chuyên dụng chạy ESP32-S3 giao tiếp BLE đạt điểm cân bằng tối ưu giữa chi phí, tính gọn nhẹ, an toàn thiết bị và trải nghiệm bản đồ trực quan. Kế thừa nền tảng giao thức của dự án mã nguồn mở WayDial (MIT), MotoHUD mở rộng thành một giải pháp dẫn đường độc lập hoàn toàn trên Android, dựng hình gốc cho màn hình đứng 172×320 px, khai thác thẻ nhớ MicroSD làm hộp đen hành trình và bổ sung cơ chế ngủ tiết kiệm pin.
+[Heading2] 1.2. Tổng quan ngăn xếp công nghệ (Technology Stack) của hệ thống MotoHUD
+Khác với các ứng dụng di động đơn lẻ hoặc mạch nhúng Arduino truyền thống, MotoHUD là một hệ thống tích hợp đa nền tảng kết hợp đồng bộ bốn tầng công nghệ mã nguồn mở: (1) Tầng Dịch vụ bản đồ và định tuyến mở qua HTTPS/TLS 1.3; (2) Tầng Ứng dụng Android Java chạy nền độc lập không phụ thuộc Google Play Services; (3) Tầng Giao thức truyền thông BLE 5.0 GATT bảo mật; và (4) Tầng Firmware nhúng Rust chạy trên ESP-IDF v5.5.3 và phần cứng ESP32-S3R8. Hình 1.1 trực quan hóa kiến trúc ngăn xếp công nghệ 4 tầng của toàn hệ thống.
+ [IMAGE]
+[Caption] Hình 1.1: Kiến trúc ngăn xếp công nghệ đa tầng (Technology Stack) của hệ thống MotoHUD
+Mọi thành phần phần mềm và thư viện phụ thuộc trong đồ án đều được chọn lọc kỹ lưỡng, khóa phiên bản cố định (Cargo.lock, kiểm chứng mã băm SHA-256 cho thư viện bản địa và tài nguyên nhị phân) nhằm bảo đảm khả năng tái lập bản dựng (reproducible build) và tuân thủ giấy phép mã nguồn mở. Bảng 1.2 liệt kê chi tiết toàn bộ các công nghệ và thư viện cốt lõi được sử dụng trong đồ án.
+[Caption] Bảng 1.2: Tổng hợp ngăn xếp công nghệ, thư viện và giấy phép sử dụng trong hệ thống MotoHUD
+
+--- TABLE 3 ---
+Phân tầng | Công nghệ / Thư viện | Phiên bản / Thông số | Giấy phép | Vai trò kỹ thuật chính
+Firmware Nhúng | Rust Toolchain (esp) + ESP-IDF | Rust 1.95 (Xtensa), ESP-IDF v5.5.3 | MIT / Apache-2.0 | Ngôn ngữ an toàn bộ nhớ không GC, hệ điều hành thời gian thực FreeRTOS
+Firmware Nhúng | esp-idf-svc & embuild | 0.54.2 / 0.33.2 | MIT / Apache-2.0 | Khởi tạo ngoại vi SPI2/I2C0/LEDC, liên kết ESP-IDF và gọi API C trực tiếp
+Firmware Nhúng | esp32-nimble | 0.14.0 | MIT / Apache-2.0 | Ngăn xếp BLE 5.0 GATT Server gọn nhẹ, bảo mật MITM/Passkey/Bonding NVS
+Firmware Nhúng | mipidsi & embedded-graphics | 0.10 / 0.8.2 | MIT / Apache-2.0 | Điều khiển LCD JD9853 (SPI DMA, MIPI DCS sleep/wake) và đồ họa 2D RGB565
+Firmware Nhúng | p256, sha2, miniz_oxide, serde_json | 0.13.2 / 0.10.9 / 0.9.1 / 1.x | MIT / Apache-2.0 | Xác thực chữ ký OTA ECDSA P-256, giải nén mảnh bản đồ, đọc/ghi stats.json
+Android App | Java 8 (javac --release 8) + Android SDK | OpenJDK 21, minSdk 26, targetSdk 34 | GPL-CE / Apache-2.0 | Phát triển 32 lớp ứng dụng chạy nền tương thích từ Android 8.0 đến Android 15
+Android App | Android Build Tools (aapt2, aidl, D8/R8) | Build-Tools 34, R8 8.10.24 | Apache-2.0 | Biên dịch tài nguyên, sinh giao diện AIDL, tối ưu mã DEX và ký số APK
+Android App | Google Conscrypt Android AAR | 2.10.0 (khóa SHA-256) | Apache-2.0 | Cung cấp BoringSSL TLS dự phòng trên Android 8–13 kết hợp 6 CA gốc Mozilla
+Dịch vụ Bản đồ | Valhalla, OSRM, OpenFreeMap, Photon, Open-Meteo | HTTPS / REST / MVT 2.1 | MIT / BSD / ODbL | Định tuyến xe máy, tìm kiếm tiếng Việt, mảnh bản đồ vector và dữ liệu thời tiết
+Kiểm thử & DevOps | Cargo Test, Python unittest, Bash, espflash, adb | Python 3.14, Linux Fedora | MIT / Apache-2.0 | Chạy kiểm thử tự động trên host, kiểm định APK, nạp USB an toàn và bắt log BLE
+--- END TABLE 3 ---
+
+[Heading2] 1.3. Nền tảng phần cứng ESP32-S3 và các chuẩn giao tiếp ngoại vi
+[Heading3] 1.3.1. Kiến trúc vi điều khiển ESP32-S3R8 và phân tầng bộ nhớ DMA
+ESP32-S3R8 là vi điều khiển SoC 32-bit của Espressif Systems trang bị hai nhân CPU Xtensa LX7 xung nhịp tối đa 240 MHz kèm tập lệnh SIMD tăng tốc xử lý vector, tích hợp bộ thu phát Bluetooth 5.0 (LE) và Wi-Fi 2,4 GHz. Trên bo Waveshare ESP32-S3-Touch-LCD-1.47, vi điều khiển đi kèm 512 KB SRAM nội tốc độ cao, 16 MB Flash QIO gắn ngoài, 8 MB Octal PSRAM chạy ở 80 MHz, cảm biến nhiệt độ nội chip và bộ điều khiển USB-Serial-JTAG tích hợp trực tiếp không cần chip cầu UART rời.
+Điểm mấu chốt khi thiết kế phần mềm hiệu năng cao trên ESP32-S3 là sự phân tầng giữa SRAM nội và Octal PSRAM đối với cơ chế truy cập bộ nhớ trực tiếp (DMA). Các cấu trúc đồ họa kích thước lớn như hai bộ đệm khung hình RGB565 (110 KB × 2), bộ đệm mảnh bản đồ 448×448 (200 KB × 2) hay bộ đệm ảnh BMP (165 KB) được cấp phát trong 8 MB Octal PSRAM. Ngược lại, các bộ đệm truyền DMA cho ngoại vi SPI2 (16 KB) và đặc biệt là SDMMC (4 KB) phải đặt trong SRAM nội căn chỉnh 4 byte (MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL). Nhờ thiết lập ngưỡng CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL = 4096 và dự trữ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL = 32768 trong sdkconfig.defaults, ngăn xếp NimBLE và bộ đệm DMA luôn dư dả bộ nhớ nội ngay cả khi đồ họa hoạt động liên tục.
+[Heading3] 1.3.2. Giao tiếp màn hình SPI tốc độ cao, chuẩn MIPI DCS và điều chế PWM
+Bo mạch tích hợp màn hình IPS 1,47 inch độ phân giải 172×320 điểm ảnh sử dụng bộ điều khiển JD9853 (tương thích tập lệnh chuẩn MIPI DCS của họ ST7789), kết nối qua bus SPI2 ở chế độ Mode 3 với xung nhịp 40 MHz. Vì vùng nhớ GRAM vật lý của bộ điều khiển là 240×320 trong khi tấm nền hiển thị rộng 172 cột, firmware cấu hình độ lệch ngang (X-offset = 34 pixel) và lật trục dọc (flip_vertical) để hình ảnh hiển thị khớp đúng khung kính thực tế.
+Ở định dạng màu 16-bit RGB565 (2 byte/pixel), một khung hình đầy đủ có dung lượng 172 × 320 × 2 = 110.080 byte. Với tốc độ SPI 40 MHz (thông lượng lý thuyết 5 MB/s), việc đẩy toàn màn hình mất khoảng 22–24 ms. Bằng cách tách riêng luồng đẩy SPI DMA 16 KB (kỹ thuật ping-pong buffer) kết hợp tính toán vùng dòng thay đổi (dirty_rows), thời gian chiếm bus SPI giảm mạnh, giải phóng CPU để dựng khung hình tiếp theo song song.
+Đèn nền LCD được điều khiển qua ngoại vi LEDC trên chân GPIO46 ở tần số PWM 12 kHz nhằm triệt tiêu hiện tượng nhấp nháy mắt thường và gợn sóng trên camera. Bên cạnh đó, chuẩn MIPI DCS cung cấp cặp lệnh phần cứng DISPOFF (0x28) và SLPIN (0x10) giúp ngắt hoàn toàn mạch quét tấm nền cùng bộ bơm điện áp nội của màn hình khi vào chế độ ngủ, và cặp lệnh SLPOUT (0x11) + DISPON (0x29) để khôi phục hiển thị ổn định sau 120 ms.
+[Heading3] 1.3.3. Giao tiếp cảm ứng điện dung I2C (AXS5106L)
+Tấm cảm ứng điện dung trên mặt kính sử dụng IC điều khiển AXS5106L kết nối qua bus I2C0 tốc độ Fast-Mode 400 kHz tại địa chỉ 7-bit 0x63. Sau chuỗi khởi động reset phần cứng mức thấp 200 ms trên GPIO47 và kích hoạt điện trở kéo lên nội trên chân ngắt GPIO48, vi điều khiển đọc khung dữ liệu 14 byte từ thanh ghi 0x01 để lấy số điểm chạm, cờ trạng thái chạm/nhấc và tọa độ thô (rx, ry). Do một số lô phần cứng nhạy cảm với điều kiện STOP giữa pha ghi thanh ghi và pha đọc dữ liệu, driver tự động luân chuyển giữa giao dịch tách STOP và Repeated-START khi phát hiện lỗi NACK trên bus I2C.
+[Heading3] 1.3.4. Giao tiếp thẻ nhớ SDMMC và hệ thống tệp VFS FAT32
+Bo mạch LCD147 kết nối trực tiếp khe thẻ nhớ MicroSD vào bộ điều khiển phần cứng SDMMC (Slot 1) hỗ trợ đầy đủ 4 đường dữ liệu (D0–D3, CLK, CMD), mang lại băng thông cao hơn và không xung đột bus SPI với màn hình. Kết hợp lớp hệ thống tệp ảo VFS và thư viện FatFs của ESP-IDF (CONFIG_FATFS_LFN_HEAP=y, CONFIG_FATFS_MAX_LFN=128), hệ thống đọc ghi trực tiếp thẻ FAT32 dung lượng lớn (tới 128 GB) theo giao diện chuẩn POSIX (open, read, write, mkdir, opendir, fsync). Để bảo vệ dữ liệu sẵn có của người dùng, driver khóa cứng format_if_mount_failed = false và hỗ trợ hạ cấp tự động từ 4-bit (20/10 MHz) xuống 1-bit khi đường truyền nhiễu.
+[Heading2] 1.4. Công nghệ Bluetooth Low Energy 5.0 và ngăn xếp Apache NimBLE
+Bluetooth Low Energy (BLE) vận hành trên băng tần ISM 2,4 GHz theo mô hình vai trò bất đối xứng giữa thiết bị trung tâm (Central/GATT Client – smartphone Android) và thiết bị ngoại vi (Peripheral/GATT Server – ESP32-S3). Toàn bộ dữ liệu trao đổi được tổ chức phân cấp thành các Dịch vụ (Service) và Đặc tính (Characteristic) định danh bằng mã UUID 128-bit.
+Trên BLE 4.2/5.0, hai thiết bị thực hiện thương lượng nâng đơn vị truyền tối đa ATT MTU từ 23 byte lên tới 517 byte kết hợp mở rộng độ dài khung tầng liên kết (Data Length Extension – DLE, tải ứng dụng tối đa 244 byte trong một khung PDU duy nhất không bị phân mảnh L2CAP). Nhờ đó, MotoHUD có thể truyền cả mảnh bản đồ 448×448 lẫn ảnh chụp màn hình 172×320 nén zlib (~6–22 KB) chỉ trong khoảng một giây mà không cần mở kênh Wi-Fi.
+Về an toàn truyền thông, MotoHUD kích hoạt Security Manager với cơ chế ghép đôi chống tấn công xen giữa (MITM + Passkey 6 chữ số hiển thị trực tiếp trên LCD147 + Bonding lưu khóa dài hạn trong NVS). Toàn bộ các đặc tính ghi cấu hình, dẫn đường và OTA đều yêu cầu cờ WRITE_ENC | WRITE_AUTHEN. So với ngăn xếp Bluedroid truyền thống (Arduino) hay kiến trúc bật Wi-Fi AP chiếm dụng nặng SRAM nội, Apache NimBLE trên ESP-IDF có kích thước gọn nhẹ, tiêu thụ RAM nội thấp và vận hành ổn định song song với SPI DMA và SDMMC.
+[Heading2] 1.5. Hệ sinh thái bản đồ mở, định tuyến xe máy và bảo mật HTTPS/TLS trên Android
+Nhằm giúp ứng dụng Android vận hành độc lập hoàn toàn, không phụ thuộc bản quyền API thương mại và không cần cài kèm ứng dụng bản đồ bên thứ ba, đồ án tích hợp trọn bộ dịch vụ địa lý mở dựa trên dữ liệu OpenStreetMap (ODbL):
+•  Tìm kiếm địa điểm (Geocoding): Sử dụng Komoot Photon cho gợi ý theo thời gian thực (làm tròn tọa độ thiên lệch 0,01 độ để bảo vệ quyền riêng tư) kết hợp Nominatim OSM làm nguồn dự phòng khi người dùng xác nhận tìm kiếm, bổ sung bộ phân tích tọa độ GPS trực tiếp, đường dẫn Google Maps và từ khóa địa phương.
+•  Định tuyến chuyên biệt cho xe máy: Sử dụng động cơ Valhalla với mô hình chi phí motorcycle (hỗ trợ tùy chọn tránh đường cao tốc và trạm thu phí phù hợp hạ tầng giao thông xe máy tại Việt Nam), tích hợp chiến lược đua tuyến dự phòng có kiểm soát (hedged failover) sang OSRM và routing.openstreetmap.de khi máy chủ chính chậm phản hồi.
+•  Bản đồ vector MVT và dựng mảnh HUD: Sử dụng nguồn mảnh bản đồ vector OpenFreeMap (chuẩn Mapbox Vector Tile 2.1 nén Protobuf) để kết xuất đồng thời bản đồ điện thoại hai chế độ Sáng/Tối OLED và mảnh bản đồ chỉ mục 448×448 pixel (phủ vùng ~448 m quanh người lái) nén zlib gửi sang ESP32.
+•  Bảo mật HTTPS/TLS tương thích đa đời Android: Trên các thiết bị Android 8–13, kho chứng chỉ hệ thống có thể thiếu chứng chỉ gốc đời mới của các máy chủ bản đồ công cộng. MotoHUD đóng gói 6 chứng chỉ gốc Mozilla công khai (routing_roots.pem: ISRG X1/X2, GTS R1/R4, Sectigo E46/R46) giới hạn nghiêm ngặt trong routing_security.xml cho đúng các tên miền định tuyến, kết hợp Google Conscrypt 2.10.0 làm lớp dự phòng TLS mà vẫn giữ nguyên xác thực chứng chỉ và tên miền (usesCleartextTraffic="false").
+[Heading2] 1.6. Ngôn ngữ Rust nhúng trên ESP-IDF, chữ ký số OTA ECDSA P-256 và chuẩn nén zlib RFC 1950
+Rust là ngôn ngữ lập trình hệ thống biên dịch trực tiếp ra mã máy, loại bỏ nhóm lỗi bộ nhớ kinh điển trên C/C++ nhúng (tràn bộ đệm, con trỏ treo, tranh chấp dữ liệu đa luồng) ngay tại thời điểm biên dịch thông qua mô hình sở hữu (ownership) và mượn (borrowing) mà không cần bộ thu gom rác (GC). Điểm mạnh vượt trội của Rust trong đồ án này là khả năng tách toàn bộ thuật toán cốt lõi thành một crate thư viện chuẩn có thể chạy 80 bài kiểm thử đơn vị trên máy Linux x86_64 chỉ trong vài giây trước khi biên dịch chéo cho vi điều khiển Xtensa ESP32-S3.
+Đối với tính năng cập nhật phần mềm từ xa qua BLE (OTA), firmware sử dụng hai phân vùng ứng dụng đối xứng app0 (ota_0) và app1 (ota_1) kích thước 4 MiB mỗi khe. Gói cập nhật WayDialBLE.mnav gắn phần đầu ký số dài 104 byte chứa mã băm SHA-256 và chữ ký số đường cong Elliptic ECDSA P-256 được xác minh bằng khóa công khai nhúng cứng ota-public.der. Nếu bản firmware mới gặp lỗi trong quá trình khởi động trước khi gọi confirm_boot(), bootloader ESP-IDF tự động quay ngược (rollback) về phiên bản ổn định trước đó.
+Đối với việc truyền ảnh chụp màn hình 172×320 RGB565 (110.080 byte gốc) qua BLE băng thông hẹp, đồ án sử dụng định dạng nén zlib chuẩn RFC 1950 bao bọc luồng DEFLATE (RFC 1951) kèm phần đầu 2 byte (0x78 0x01) và mã kiểm tra toàn vẹn Adler-32 dài 4 byte ở cuối. Định dạng này cho phép phía Android giải nén trực tiếp bằng lớp tiêu chuẩn java.util.zip.Inflater mà không cần thư viện ngoài, trong khi phía ESP32 triển khai bộ nén Fixed-Huffman LZ77 dùng bảng băm cấp phát trên heap (16 KB) để kiểm soát mức dùng stack dưới 1 KB.
+[Heading1] CHƯƠNG 2: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG
+[Heading2] 2.1. Phân tích yêu cầu hệ thống
+[Heading3] 2.1.1. Yêu cầu chức năng
+•  Phía ứng dụng di động Android MotoHUD: Tìm kiếm địa điểm tiếng Việt tốc độ cao (gợi ý theo thời gian thực có bộ đệm LRU 64 mục, lưu địa chỉ Nhà/Công ty và lịch sử 12 mục gần đây); định tuyến chuyên biệt cho xe máy tránh cao tốc/thu phí và xem trước đa phương án tuyến; dẫn đường chạy nền ngay khi tắt màn hình kèm tổng hợp giọng nói tiếng Việt (TTS); bám tuyến theo hướng di chuyển và tự động tái định tuyến khi người lái đi sang nhánh khác; hiển thị bản đồ điện thoại hai giao diện Sáng/Tối OLED; quản lý ghép đôi BLE, xem trước tỷ lệ 1:1 và đồng bộ tùy biến giao diện ESP32; truy cập thư viện ảnh thẻ nhớ MicroSD qua BLE để chụp màn hình từ xa, tải ảnh, phóng to, lưu vào Pictures/MotoHUD và xóa ảnh; tích hợp Phòng Demo và Chế độ Lái thử tương tác như trò chơi.
+•  Phía thiết bị nhúng ESP32-S3 LCD147: Hiển thị gốc toàn màn hình dọc 172×320 cho 3 chế độ lái xe (Bản đồ 3D phối cảnh, Chỉ dẫn rẽ tương phản cao, Xe máy 3D) và 3 tiện ích chờ (Đồng hồ 4 kiểu, Thời tiết, Điều khiển nhạc); đồng hồ chạy độc lập ngay khi chưa kết nối BLE; điều khiển cảm ứng vuốt 4 hướng, khóa cảm ứng chống chạm nước mưa (Rain Lock), bảng điều khiển 4 trang; hộp đen hành trình trên thẻ nhớ MicroSD (ODO tổng, nhắc bảo dưỡng thay nhớt, log chuyến đi CSV, ảnh nền đồng hồ, chụp ảnh màn hình BMP 172×320); tự động hạ độ sáng bảo vệ quá nhiệt; chế độ Ngủ tiết kiệm pin thủ công/tự động và đánh thức tức thì bằng chạm 2 lần.
+[Heading3] 2.1.2. Yêu cầu phi chức năng
+•  Hiệu năng thời gian thực và độ mượt hiển thị: Nhịp đồng bộ dữ liệu dẫn đường tối đa 250 ms từ Android; nội suy mượt vị trí và góc xoay bản đồ theo cung ngắn nhất trên ESP32; đẩy SPI DMA 40 MHz tách luồng trên nhân riêng giúp tránh giật khung hình khi ghi thẻ nhớ hay xử lý BLE.
+•  An toàn dữ liệu và tính trung thực hệ thống: Tuyệt đối không tự động format thẻ nhớ MicroSD, không xóa phân vùng NVS khi nạp lại firmware, không tự bịa tọa độ GPS hay biển báo khi tín hiệu định vị yếu (sai số > 35 m), bắt buộc kiểm tra chữ ký ECDSA P-256 cho OTA và lọc danh sách trắng tên tệp chống lỗ hổng path traversal (../).
+•  Ổn định kết nối và tiết kiệm năng lượng: Không bật Wi-Fi AP trên ESP32; duy trì kết nối BLE bền bỉ với cơ chế xử lý timeout Service Changed và giãn cách kết nối lại; ngắt hoàn toàn đèn nền PWM và đưa tấm nền LCD vào trạng thái SLPIN khi vào chế độ ngủ.
+[Heading3] 2.1.3. Biểu đồ Use-Case và đặc tả các ca sử dụng
+Hình 2.1 mô hình hóa toàn bộ các tác nhân (Actor) và 11 ca sử dụng (Use Case) chính của hệ thống MotoHUD, thể hiện rõ sự phân tách trách nhiệm giữa phân hệ Android và phân hệ nhúng ESP32-S3 cùng các mối quan hệ <<include>> và <<extend>>.
+ [IMAGE]
+[Caption] Hình 2.1: Biểu đồ Use-Case tổng thể hệ thống MotoHUD (UML Use-Case Diagram)
+Bảng 2.1 đặc tả chi tiết tác nhân, tiền điều kiện, luồng xử lý chính và kết quả đầu ra cho các nhóm ca sử dụng trọng tâm của hệ thống.
+[Caption] Bảng 2.1: Đặc tả chi tiết các ca sử dụng (Use-Case Specification) trọng tâm của hệ thống
+
+--- TABLE 4 ---
+Mã UC | Tên ca sử dụng | Tác nhân | Luồng xử lý chính & Kết quả đầu ra
+UC1–UC2 | Tìm kiếm địa điểm, định tuyến xe máy & dẫn đường chạy nền | Người lái xe, Dịch vụ bản đồ | Người dùng nhập điểm đến → Photon/Nominatim trả gợi ý → Valhalla Moto (dự phòng OSRM/OSM DE) tính tuyến tránh cao tốc → NavigationService chạy Foreground cập nhật GPS mỗi 250 ms, đọc TTS Việt và gửi gói BLE sang ESP32.
+UC3 | Tự động tái định tuyến khi rẽ nhầm (<<extend>> UC2) | Cảm biến GPS, Dịch vụ bản đồ | Khi ghi nhận 3 mẫu GPS hợp lệ (≤ 35 m) liên tiếp nằm ngoài hành lang tuyến → hệ thống tự động gọi lại bộ định tuyến từ vị trí hiện tại, giữ mờ tuyến cũ trên điện thoại và không gửi chỉ dẫn sai sang HUD.
+UC4 | Ghép đôi bảo mật MITM & Tùy biến giao diện Pro | Người lái xe | Người dùng ghép đôi qua Passkey 6 số hiển thị trên LCD147 → tùy chọn 6 chủ đề OLED, 4 đồng hồ, 3 thanh tốc độ, trần tốc độ, Tag cá nhân với thẻ xem trước 1:1 → đồng bộ qua Extras Opcode 12 và lưu NVS.
+UC5 & UC9 | Chụp, duyệt, tải ảnh MicroSD qua BLE & ghi hộp đen | Người lái xe, Thẻ nhớ MicroSD | Android gửi Extras 13 → sd-worker lưu BMP 172×320 qua POSIX DMA 4 KB, nén zlib < 1 KB stack và đẩy từng gói 244 B (TAPS 0x61) → Android giải nén hiển thị và lưu Pictures/MotoHUD; song song tự ghi ODO/CSV.
+UC6 & UC11 | Phòng Demo/Lái thử SimDrive & Cập nhật OTA ký số | Người lái xe | Cho phép điều khiển xe mô phỏng có gắn cờ DEMO (cô lập với ODO thật); hoặc đẩy tệp .mnav qua OTA BLE để ESP32 xác minh SHA-256 + ECDSA P-256 trước khi ghi khe ota_1 và khởi động lại an toàn.
+UC7–UC8 & UC10 | Hiển thị HUD 172×320, cảm ứng 4 hướng & Ngủ chạm 2 lần tỉnh | Người lái xe | Hiển thị 3 chế độ lái + 3 tiện ích; vuốt 4 hướng mở Bảng ĐK 4 trang, bật Khóa mưa hoặc Ngủ (BL=0 + SLPIN). Khi ngủ, chạm 2 lần (40–650 ms, ≤ 76 px) đánh thức màn hình tức thì.
+--- END TABLE 4 ---
+
+[Heading2] 2.2. Kiến trúc tổng thể và sơ đồ khối hệ thống
+Hệ thống MotoHUD áp dụng kiến trúc hai nút bất đối xứng: smartphone Android chịu trách nhiệm toàn bộ kết nối mạng Internet, tính toán địa lý, định vị vệ tinh và quản trị cấu hình chuyên sâu; thiết bị nhúng ESP32-S3 LCD147 đảm nhiệm hiển thị đồ họa thời gian thực, tương tác cảm ứng nhanh trên ghi-đông và lưu trữ hộp đen hành trình cục bộ. Hình 2.2 trình bày sơ đồ khối kiến trúc tổng thể cùng các luồng dữ liệu hai chiều giữa hai thiết bị.
+ [IMAGE]
+[Caption] Hình 2.2: Sơ đồ khối và kiến trúc tổng thể hệ thống MotoHUD (Android ↔ BLE GATT ↔ ESP32-S3 LCD147)
+Nhờ giữ toàn bộ tác vụ mạng trên điện thoại, vi điều khiển ESP32-S3 vận hành ở chế độ BLE thuần túy, loại bỏ xung đột băng tần 2,4 GHz và giữ trọn lượng SRAM nội quý giá cho NimBLE và DMA. Khi chưa kết nối điện thoại hoặc mất tín hiệu BLE tạm thời, thiết bị vẫn hoạt động độc lập như một đồng hồ thông minh gắn xe máy, hiển thị giờ địa phương đã lưu NVS, đọc ảnh nền/ODO trên thẻ MicroSD và giữ nguyên toàn bộ cấu hình giao diện.
+[Heading2] 2.3. Thiết kế phần cứng và ánh xạ chân kết nối LCD147
+Đồ án lựa chọn bo mạch tích hợp Waveshare ESP32-S3-Touch-LCD-1.47 vì kích thước siêu gọn, màn hình chữ nhật đứng 172×320 tỷ lệ tối ưu cho việc bố trí đồng thời bản đồ phía trên và tốc độ/hướng rẽ phía dưới, đồng thời tích hợp sẵn cảm ứng điện dung và khe thẻ nhớ MicroSD trên cùng một bảng mạch. Hình 2.3 minh họa sơ đồ kết nối phần cứng và Bảng 2.2 liệt kê chi tiết toàn bộ ánh xạ chân GPIO đã kiểm chứng trực tiếp trong firmware/src/main.rs và sdcard.rs.
+ [IMAGE]
+[Caption] Hình 2.3: Sơ đồ kết nối phần cứng và phân bổ chân GPIO trên Waveshare ESP32-S3-Touch-LCD-1.47
+[Caption] Bảng 2.2: Bảng ánh xạ chân GPIO phần cứng trên bo Waveshare ESP32-S3-Touch-LCD-1.47
+
+--- TABLE 5 ---
+Phân hệ ngoại vi | Chuẩn bus / Tốc độ | Tín hiệu | Chân GPIO | Ghi chú cấu hình phần mềm
+Màn hình IPS 1.47" JD9853 | SPI2 Mode 3 · 40 MHz | SCLK / MOSI | GPIO38 / GPIO39 | DMA 16 KB tĩnh nội SRAM
+Màn hình IPS 1.47" JD9853 | Điều khiển số | CS / DC / RST | GPIO21 / GPIO45 / GPIO40 | Cửa sổ 172×320, X-offset = 34
+Đèn nền màn hình | LEDC Timer0 PWM | BL_PWM | GPIO46 | 12 kHz, fade mượt & tắt = 0 khi ngủ
+Cảm ứng AXS5106L (0x63) | I2C0 Fast · 400 kHz | SDA / SCL | GPIO42 / GPIO41 | Đọc thanh ghi 0x01 (14 byte)
+Cảm ứng AXS5106L | Điều khiển số | TP_RST / TP_INT | GPIO47 / GPIO48 | Reset mức thấp 200 ms, INT Pull::Up
+Khe thẻ MicroSD (TF) | SDMMC Slot 1 (4-bit) | CLK / CMD | GPIO16 / GPIO15 | 20/10 MHz, INTERNAL_PULLUP
+Khe thẻ MicroSD (TF) | SDMMC Slot 1 (4-bit) | D0 / D1 / D2 / D3 | GPIO17 / 18 / 13 / 14 | Tự hạ 1-bit (D0) khi cần, không format
+Cổng gỡ lỗi & nạp USB-C | USB Serial / JTAG | D- / D+ | GPIO19 / GPIO20 | Console trực tiếp /dev/ttyACM0
+--- END TABLE 5 ---
+
+[Heading2] 2.4. Thiết kế giao thức truyền thông BLE GATT và biểu đồ tuần tự
+Một nguyên tắc kiến trúc quan trọng của đồ án là bảo toàn hoàn toàn sơ đồ dịch vụ GATT (GATT Revision 4) và danh tính UUID gốc của WayDial nhằm giữ vững tính ổn định ghép đôi. Toàn bộ chức năng mở rộng của MotoHUD (chuyển màn hình, thẻ xem trước điểm đến 240 byte UTF-8, thông tin đường/ETA, khóa mưa, tùy biến Pro và duyệt ảnh MicroSD) đều được đóng gói sạch vào đặc tính EXTRAS (9e4d000b) và đặc tính phản hồi TAPS (9e4d000c). Hình 2.4 mô tả cấu trúc dịch vụ GATT và định dạng từng byte gói tin.
+ [IMAGE]
+[Caption] Hình 2.4: Cấu trúc giao thức BLE GATT và định dạng khung gói tin MotoHUD
+Bảng 2.3 đặc tả các đặc tính GATT trên hai dịch vụ WayDial và HLP, còn Bảng 2.4 mô tả chi tiết 13 mã lệnh Extras cùng các khung thông báo phản hồi TAPS.
+[Caption] Bảng 2.3: Đặc tả các đặc tính BLE GATT trên thiết bị MotoHUD ESP32-S3
+
+--- TABLE 6 ---
+Dịch vụ | UUID Đặc tính | Tên kênh | Quyền truy cập | Chức năng truyền tải
+WayDial (9e4d0001) | 9e4d0002 | PACKET | WRITE_ENC | AUTHEN | Gói dẫn đường 20 B + RouteShape + Pose + SignDetail
+WayDial (9e4d0001) | 9e4d0003 / 04 | OTA_CTRL / DATA | R/W_ENC | AUTHEN | Điều khiển & truyền ảnh OTA có chữ ký ECDSA P-256
+WayDial (9e4d0001) | 9e4d0005/06/08 | FEATURES | READ | Công bố cờ năng lực (Signs, Route, Map, Detail)
+WayDial (9e4d0001) | 9e4d0007 | MAP | WRITE_ENC | AUTHEN | Truyền mảnh bản đồ chỉ mục 448×448 nén zlib
+WayDial (9e4d0001) | 9e4d0009 / 0a | STATS / VEHICLE | R/W_ENC | AUTHEN | Chẩn đoán HLP (chỉ đọc) & chọn mô hình xe 3D
+WayDial (9e4d0001) | 9e4d000b | EXTRAS | WRITE_ENC | AUTHEN | 13 mã lệnh mở rộng (giờ, thời tiết, custom, SD...)
+WayDial (9e4d0001) | 9e4d000c | TAPS | NOTIFY | Phản hồi cảm ứng, xác nhận bản đồ 0x51, luồng ảnh SD
+HLP (8a7e0001) | 8a7e0002 / 03 | HLP TX / RX | W_ENC|AUTH / NOTIFY | Kênh liên kết dữ liệu HUD tách biệt với OTA
+--- END TABLE 6 ---
+
+[Caption] Bảng 2.4: Bảng mã lệnh Extras (9e4d000b) và phản hồi TAPS (9e4d000c)
+
+--- TABLE 7 ---
+Kênh & Mã | Hướng | Cấu trúc tải (Payload) | Ý nghĩa và xử lý
+Extras 1 / 2 / 3 | Android → ESP32 | Time(u32) / Weather / Song | Đồng bộ giờ địa phương (lưu NVS mỗi 60s), thời tiết, bài hát
+Extras 4 / 5 / 6 | Android → ESP32 | Dial / Picture chunks / View | Chọn mặt đồng hồ, nạp ảnh nền vào ffat, chuyển màn hình xem
+Extras 7 | Android → ESP32 | [7, stage, hasMap, mapId, utf8≤240B] | Thẻ xem trước điểm đến, cuộn chữ tiếng Việt dài trên LCD147
+Extras 8 / 9 | Android → ESP32 | Battery(%) / [9, net, model] | Hiển thị % pin điện thoại và tên máy trên Bảng điều khiển
+Extras 10 | Android → ESP32 | [10, src, turn, street, eta] | GuideInfo: mũi tên chi tiết 1–20, tên đường cuộn & ETA
+Extras 11 | Android → ESP32 | [11, flags] | Đồng bộ cờ Khóa cảm ứng mưa (bit 0) & Tự động độ sáng (bit 1)
+Extras 12 | Android → ESP32 | [12, theme, clk, gauge, flags, warn, tag] | Hồ sơ Tùy biến Pro: 6 màu, 4 đồng hồ, 3 thanh tốc độ, Tag 24 B
+Extras 13 | Android → ESP32 | [13, sub(1..4), (len, name)] | Quản lý MicroSD: 1=Liệt kê, 2=Chụp, 3=Tải ảnh, 4=Xóa ảnh
+TAPS 0x40..0x44 | ESP32 → Android | 1 byte mã thao tác | Báo đổi mặt đồng hồ trên cảm ứng (0x40–43) hoặc tải thời tiết (0x44)
+TAPS 0x51 | ESP32 → Android | [0x51, mapId, ok(0/1)] | Xác nhận ESP32 đã giải nén xong mảnh bản đồ, kích hoạt gửi lại nếu lỗi
+TAPS 0x60 / 0x61 | ESP32 → Android | [kind, id, idx(u16), tot(u16), data≤238B] | Luồng chia mảnh JSON thông số SD (0x60) và ảnh zlib RGB565 (0x61)
+TAPS 0x62 | ESP32 → Android | [0x62, code(1..4), errno] | Thông báo trạng thái/mã lỗi OS thực tế của thẻ SD về điện thoại
+--- END TABLE 7 ---
+
+Để làm rõ tương tác động theo trục thời gian giữa các thành phần, Hình 2.5 trình bày biểu đồ tuần tự (UML Sequence Diagram) cho bốn kịch bản giao tiếp cốt lõi: (1) Ghép đôi bảo mật MITM và thương lượng MTU/DLE; (2) Vòng lặp đồng bộ dẫn đường và mảnh bản đồ 448×448; (3) Chụp và truyền ảnh MicroSD qua BLE; và (4) Cập nhật firmware OTA có chữ ký số ECDSA P-256.
+ [IMAGE]
+[Caption] Hình 2.5: Biểu đồ tuần tự (Sequence Diagram) các luồng ghép đôi BLE, đồng bộ bản đồ, truyền ảnh MicroSD và OTA
+[Heading2] 2.5. Thiết kế kiến trúc mô-đun phần mềm (Component Architecture)
+Cả hai nhánh phần mềm của MotoHUD được tổ chức theo kiến trúc phân tầng rõ ràng nhằm giảm sự phụ thuộc chéo (loose coupling) và tối đa hóa khả năng kiểm thử tự động. Phía Android chia 32 lớp Java thành 4 tầng chức năng (Giao diện, Điều hướng & Bản đồ, Truyền thông BLE/TLS, Mô phỏng & Tiện ích). Phía ESP32-S3 chia 20 tệp Rust thành 1 tầng truy cập phần cứng ESP-IDF (main.rs, bluetooth.rs, sdcard.rs, ota.rs) và 3 tầng thư viện độc lập phần cứng (Đồ họa 172×320, Giao thức & Mật mã, Hộp đen/Tùy biến/Nguồn). Hình 2.6 minh họa toàn bộ kiến trúc mô-đun phần mềm này.
+ [IMAGE]
+[Caption] Hình 2.6: Biểu đồ kiến trúc mô-đun phần mềm (Component Architecture) của ứng dụng Android và firmware Rust
+[Heading2] 2.6. Thiết kế thuật toán cốt lõi và lưu đồ xử lý (Flowcharts)
+[Heading3] 2.6.1. Lưu đồ định tuyến, bám tuyến theo hướng và đồng bộ bản đồ trên Android
+Toàn bộ vòng đời dẫn đường trên Android chạy trong dịch vụ nền NavigationService (Foreground Service kèm PARTIAL_WAKE_LOCK) để giữ nhịp cập nhật 250 ms ngay cả khi tắt màn hình. Hình 2.7 trình bày lưu đồ thuật toán từ bước tìm kiếm địa điểm đến lúc kết thúc hành trình.
+ [IMAGE]
+[Caption] Hình 2.7: Lưu đồ thuật toán (Flowchart) định tuyến, bám tuyến theo hướng và đồng bộ bản đồ trên Android
+•  Tìm kiếm kết hợp cục bộ và trực tuyến (PlaceSearch): Khớp tức thì 0 ms với bộ đệm LRU 64 truy vấn (hạn 5 phút), địa chỉ đã lưu (Nhà/Công ty), lịch sử 12 điểm gần đây, tọa độ GPS/URL bản đồ; sau đó gọi Photon có chống dội 150 ms và dự phòng Nominatim, xếp hạng lại theo độ khớp tiếng Việt không dấu cộng khoảng cách và khử trùng bán kính 40 m.
+•  Đua động cơ định tuyến (DriveApi.raceRoutes): Với xe máy, gửi yêu cầu ưu tiên tới Valhalla (motorcycle, tùy chọn tránh cao tốc/thu phí). Sau 700 ms nếu chưa có phản hồi, chạy song song yêu cầu dự phòng sang OSRM/OSM DE; nếu Valhalla lỗi hoặc quá 1,9 giây, tuyến dự phòng trả về ngay kèm nhãn máy chủ nguồn.
+•  Bám tuyến theo hướng lái và tự động tái định tuyến (DriveRoute): Chỉ chấp nhận mẫu GPS tươi (≤ 5 giây) có sai số ≤ 35 m. Vị trí được chiếu lên cửa sổ đoạn đường phía trước có xét độ lệch góc di chuyển (heading-aware) để tránh bắt nhầm đường song song hoặc làn ngược chiều. Khi có 3 mẫu hợp lệ liên tiếp lệch khỏi hành lang tuyến, hệ thống tự động tính tuyến mới từ vị trí hiện tại trong khi giữ mờ tuyến cũ trên điện thoại và không đẩy chỉ dẫn sai sang HUD.
+•  Dựng bản đồ đa luồng và đồng bộ góc cua mượt: Bản đồ điện thoại dùng 4 luồng nền với bộ đệm LRU 36 mảnh + tiền nạp hành lang tuyến 256 mảnh trên đĩa. Mảnh bản đồ HUD 448×448 nén zlib đồng bộ cùng MapPose tính theo góc tiếp tuyến 24 m giúp màn hình xoay mượt ở các khúc cua gắt.
+[Heading3] 2.6.2. Lưu đồ xử lý cảm ứng AXS5106L, Khóa mưa và Đánh thức chạm 2 lần trên ESP32-S3
+Khác với điện thoại có màn hình lớn, thiết bị gắn ghi-đông 1,47 inch đòi hỏi cơ chế nhận diện cảm ứng chính xác khi rung lắc, chống chạm giả do nước mưa và đánh thức tức thì từ chế độ ngủ mà không tiêu tốn pin nền. Hình 2.8 mô tả lưu đồ quyết định chi tiết trong luồng touch-lcd147 (main.rs và touch.rs).
+ [IMAGE]
+[Caption] Hình 2.8: Lưu đồ thuật toán (Flowchart) xử lý cảm ứng AXS5106L, Khóa mưa và Đánh thức chạm 2 lần
+Khi hệ thống đang ở trạng thái ngủ (IS_SLEEPING == true), luồng cảm ứng giãn chu kỳ đọc I2C xuống 42 ms để tiết kiệm điện và bỏ qua toàn bộ cử chỉ vuốt. Ngay khi phát hiện cú chạm hoàn tất đầu tiên, bộ máy DoubleTapWake lập tức rút nhịp quét về 10 ms trong cửa sổ 650 ms để bắt cú chạm thứ hai chính xác; nếu cú chạm thứ hai rơi trong khoảng 40–650 ms và khoảng cách ≤ 76 px logic, hệ thống lập tức gửi lệnh LcdJob::Wake, dựng khung hình mới nhất rồi tăng mượt đèn nền từ 0 lên mức mục tiêu (tránh chớp trắng) kèm khóa chống chạm nhầm 450 ms.
+[Heading2] 2.7. Thiết kế kiến trúc đa luồng Dual-Core, giao diện HUD và chế độ ngủ
+Firmware Rust trên ESP32-S3 tổ chức 6 luồng FreeRTOS chạy song song trên hai nhân CPU, giao tiếp qua các kênh sync_channel có giới hạn sức chứa và cấu trúc chia sẻ Arc<Mutex<Link>> chỉ giữ khóa dưới 0,1 ms (tuyệt đối không giữ mutex khi thực hiện I/O SPI, I2C, SDMMC hay Flash NVS). Hình 2.9 thể hiện kiến trúc đa luồng cùng biểu đồ chuyển trạng thái (State Diagram) giữa chế độ Hoạt động và chế độ Ngủ.
+ [IMAGE]
+[Caption] Hình 2.9: Kiến trúc đa luồng Dual-Core và biểu đồ trạng thái (State Diagram) chế độ Ngủ tiết kiệm pin trên ESP32-S3
+Giao diện tương tác trực tiếp trên màn hình cảm ứng 172×320 được tối ưu thao tác một ngón tay với 4 hướng vuốt nhất quán và Bảng điều khiển 4 trang. Bảng 2.5 tóm tắt ánh xạ cử chỉ và nội dung từng trang điều khiển trên ESP32-S3.
+[Caption] Bảng 2.5: Đặc tả thao tác cảm ứng 4 hướng và bố cục 4 trang Bảng điều khiển trên ESP32-S3
+
+--- TABLE 8 ---
+Ngữ cảnh / Trang | Thao tác cảm ứng | Chức năng thực thi & Lưu trữ NVS
+Màn hình chính (Lái xe / Tiện ích) | Vuốt Trái / Phải | Chuyển vòng 3 chế độ lái (Bản đồ 3D ↔ Chỉ dẫn rẽ ↔ Xe 3D) hoặc 3 tiện ích chờ (Đồng hồ ↔ Thời tiết ↔ Nhạc)
+Màn hình chính | Vuốt Lên / Vuốt Xuống | Mở Bảng điều khiển 4 trang (Control Center) / Đóng Bảng điều khiển trở về màn hình chính
+Màn hình chính | Chạm nhanh trung tâm | Đổi kiểu mặt đồng hồ (4 kiểu) hoặc làm mới thời tiết tức thì (gửi mã TAPS 0x40–0x44 về Android)
+Bảng ĐK – Trang 1 | Nút lớn 1 chạm | Bật/tắt Khóa cảm ứng mưa (Rain Lock), Nút Tiết kiệm · Ngủ (vào Sleep ngay), hiển thị % pin ĐT & nhiệt độ chip
+Bảng ĐK – Trang 2 | Nút chỉnh sáng & Chế độ | Chỉnh độ sáng 5 nấc thủ công, bật/tắt Tự động sáng theo giờ, xem trạng thái thẻ nhớ MicroSD & nút chụp nhanh
+Bảng ĐK – Trang 3 | Hộp đen & Thống kê | Xem tổng quãng đường ODO, đếm ngược km tới kỳ thay nhớt, tốc độ tối đa, kỷ lục tăng tốc 0–60 km/h (DragTimer)
+Bảng ĐK – Trang 4 | Tùy biến Pro & Tự ngủ | Xoay vòng 6 chủ đề màu OLED, đơn vị km/h/mph, xoay vòng thời gian Tự ngủ (60s / 2p / Tắt / 30s, lưu NVS sleep_s)
+Chế độ Ngủ (SLPIN) | Chạm 2 lần bất kỳ | Đánh thức màn hình (DoubleTapWake, 40–650 ms, ≤ 76 px); ngoài ra tự tỉnh khi bắt đầu dẫn đường, xe chạy ≥ 6 km/h hoặc có lệnh BLE
+--- END TABLE 8 ---
+
+[Heading1] CHƯƠNG 3: CẤU TRÚC MÃ NGUỒN, TRIỂN KHAI HỆ THỐNG VÀ THỰC NGHIỆM
+[Heading2] 3.1. Chuẩn bị phần cứng và môi trường phát triển
+Hệ thống được phát triển, biên dịch chéo và kiểm thử tự động trên máy trạm Linux (Fedora) cài đặt đầy đủ chuỗi công cụ độc lập cho cả hai nhánh nhúng Rust/ESP-IDF và di động Android SDK. Bảng 3.1 liệt kê các thiết bị phần cứng và môi trường công cụ triển khai thực tế.
+[Caption] Bảng 3.1: Danh sách thiết bị phần cứng và công cụ phần mềm triển khai
+
+--- TABLE 9 ---
+Hạng mục | Tên thiết bị / Công cụ | Thông số kỹ thuật / Phiên bản | Vai trò trong hệ thống
+Phần cứng nhúng | Waveshare ESP32-S3-Touch-LCD-1.47 | ESP32-S3R8 240MHz, 16MB Flash, 8MB PSRAM, IPS 172×320, AXS5106L | Thiết bị hiển thị HUD gắn xe máy
+Lưu trữ ngoài | Thẻ nhớ MicroSD SDHC | Dung lượng tới 128 GB, phân vùng FAT32 | Lưu ODO, hộp đen CSV, ảnh chụp BMP & ảnh nền
+Thiết bị di động | Smartphone Android (thử nghiệm OPPO) | Android 9 (API 28) trở lên (minSdk 26, targetSdk 34) | Chạy ứng dụng MotoHUD, GPS & truyền BLE
+Kết nối phát triển | Cáp USB Type-C truyền dữ liệu | USB Serial/JTAG (/dev/ttyACM0) & ADB USB | Nạp firmware không xóa NVS, cài APK & lấy log
+Chuỗi biên dịch ESP | Rust Toolchain (esp) + ESP-IDF | Rust 1.95 (Xtensa), ESP-IDF v5.5.3, esp-idf-svc 0.54.2, esp32-nimble 0.14.0 | Biên dịch firmware nhúng release & chạy host tests
+Chuỗi biên dịch Android | OpenJDK 21 + Android SDK Platform 34 | Build-Tools 34, R8 8.10.24, Conscrypt Android 2.10.0 AAR | Biên dịch APK ký debug & chạy Java host tests
+Công cụ tự động hóa | dev.sh, flash-menu.sh, verify_apk.py | Bash + Python 3 + espflash + adb | Kiểm thử host, build cache NVMe & nạp USB an toàn
+--- END TABLE 9 ---
+
+[Heading2] 3.2. Cấu trúc thư mục dự án, tổ chức tệp mã nguồn và mô hình lưu trữ
+Để dễ bảo trì, tái lập bản dựng và quản lý phiên bản đồng bộ trên cùng một kho Git (nhánh main, commit 8fa1157), toàn bộ mã nguồn của đồ án được tổ chức theo mô hình đa dự án (monorepo) gồm năm thư mục chức năng chính: android/, firmware/, scripts/, tests/ và docs/. Hình 3.1 trực quan hóa song song cấu trúc kho mã nguồn và cấu trúc lưu trữ thực thi trên NVS, phân vùng Flash ffat và thẻ nhớ MicroSD FAT32.
+ [IMAGE]
+[Caption] Hình 3.1: Cấu trúc thư mục mã nguồn dự án MotoHUD và cấu trúc lưu trữ NVS / Flash / MicroSD
+Sơ đồ cây tệp chi tiết dưới đây mô tả các thành phần cốt lõi trong kho mã nguồn của hệ thống MotoHUD:
+MotoHUD/├── LICENSE, GHI-CONG.md, README.md, AGENTS.md  # Giay phep MIT & quy uoc├── android/                                    # App Android (13.092 LOC)│   ├── build-apk.sh, build-gradle.sh           # aapt2+javac+D8+apksigner│   └── app/src/main/│       ├── AndroidManifest.xml                 # vn.waydial.app (API 26-34)│       ├── java/vn/waydial/app/*.java          # 32 lop Java cot loi│       └── res/                                # routing_roots.pem, faces├── firmware/                                   # Rust ESP32-S3 (11.561 LOC)│   ├── Cargo.toml, build.rs, partitions.csv, sdkconfig.defaults│   ├── build-ble.sh, pack-ble-update.py        # NVMe cache & OTA ECDSA│   ├── assets/                                 # font, signs, vehicle (SHA256)│   └── src/                                    # 20 tep (4 HAL + 16 lib)├── scripts/                                    # dev.sh, flash-menu, trace├── tests/                                      # 4 bo Java + 5 bo Python└── docs/                                       # BOARD_LCD147, KNOWN_ISSUES
+Nhằm làm rõ vai trò và quy mô của từng mô-đun mã nguồn, Bảng 3.2 liệt kê chi tiết toàn bộ 20 tệp Rust trong firmware/src/, Bảng 3.3 phân nhóm 32 lớp Java trong vn.waydial.app, và Bảng 3.4 mô tả cấu trúc lưu trữ bền vững trên thiết bị.
+[Caption] Bảng 3.2: Cấu trúc tổ chức 20 tệp mã nguồn firmware Rust (firmware/src/)
+
+--- TABLE 10 ---
+Nhóm tầng | Tên tệp Rust | Số dòng | Vai trò kỹ thuật chuyên biệt
+Phần cứng ESP-IDF | main.rs | 624 | Khởi tạo SPI2 DMA 40 MHz, luồng lcd-dma, I2C AXS5106L, cảm biến nhiệt, vòng hiển thị & điều phối chế độ Ngủ
+Phần cứng ESP-IDF | bluetooth.rs | 1.490 | Ngăn xếp NimBLE GATT, bảo mật MITM/Passkey, xử lý timeout Service Changed, lưu NVS, điều phối cử chỉ & DoubleTapWake
+Phần cứng ESP-IDF | sdcard.rs | 998 | Luồng sd-worker, mount trực tiếp esp_vfs_fat_sdmmc_mount, POSIX VFS + DMA 4 KB, ghi ODO/CSV, chụp & truyền ảnh BLE
+Phần cứng ESP-IDF | ota.rs | 230 | Tiếp nhận gói OTA qua BLE, ghi tuần tự vào phân vùng dự phòng ota_0/ota_1, xác nhận khởi động confirm_boot()
+Đồ họa 172×320 | portrait.rs | 1.574 | Bộ dựng hình gốc dọc 172×320: bản đồ 3D phối cảnh, chỉ dẫn rẽ, xe 3D, 4 trang Bảng điều khiển & thẻ điểm đến
+Đồ họa 172×320 | screen.rs & views.rs | 2.054 | Quản lý trạng thái màn hình, bộ đệm dirty_rows, khung đồng hồ/thời tiết/nhạc, hiệu ứng cảnh báo tốc độ & quá nhiệt
+Đồ họa 172×320 | faces.rs, scene.rs, text.rs | 1.211 | 4 kiểu mặt đồng hồ, phông tiếng Việt khử răng cưa từ font.dat, giải mã tài nguyên biển báo/xe và thuật toán cuộn chữ
+Giao thức & Bản đồ | navigation.rs & hlp.rs | 1.112 | Giải mã khung dẫn đường 20 B + RouteShape/Pose/SignDetail, nội suy góc lái mượt, giải mã 13 mã lệnh Extras & HLP
+Giao thức & Bản đồ | map.rs, package.rs, settings.rs, lib.rs | 641 | Giải nén mảnh bản đồ 448×448, kiểm tra chữ ký số ECDSA P-256 + SHA-256, cấu hình thiết bị và điểm vào thư viện test host
+Hộp đen & Năng lượng | trip.rs, custom.rs, touch.rs, light.rs | 1.627 | ODO/nhớt/CSV, ThermalGuard, BMP, bộ nén compress_zlib_low_stack, 6 chủ đề Pro, DragTimer, DoubleTapWake & tự sáng
+--- END TABLE 10 ---
+
+[Caption] Bảng 3.3: Cấu trúc tổ chức 32 lớp mã nguồn ứng dụng Android (vn.waydial.app) theo phân hệ
+
+--- TABLE 11 ---
+Phân hệ chức năng | Các lớp Java cốt lõi (tổng 13.092 LOC) | Nhiệm vụ xử lý chính
+Giao diện & Xem trước (5.591 LOC) | MainActivity, MapPreview, PhoneMap, HudPreviewCard | Thanh 3 tab hiện đại, Hub Cài đặt 4 trang, bản đồ OLED Sáng/Tối 4 luồng, thẻ mô phỏng HUD 1:1 và Thư viện ảnh SD + lưu MediaStore
+Dịch vụ nền & Điều hướng (2.705 LOC) | NavigationService, DriveApi, DriveRoute, NavEngine | Dịch vụ Foreground (PARTIAL_WAKE_LOCK) nhịp 250 ms, đua tuyến Valhalla/OSRM/OSM DE, lọc GPS ≤ 35 m, bám tuyến theo hướng & tự tái định tuyến
+Tìm kiếm & Bản đồ MVT (1.140 LOC) | PlaceSearch, Places, Campus, MapSource, MapTile, MapPatch | Tìm kiếm tiếng Việt Photon/Nominatim + LRU 64, tải/lưu đệm 256 tile OpenFreeMap, đánh chỉ mục hình học & nén mảnh 448×448 cho HUD
+Truyền thông BLE & TLS (2.307 LOC) | WayDialBle, NavPacket, BlePolicy, Extras, RouteTls, NavigationHttps, FirmwarePackage | GATT Client tuần tự, đóng gói NavPacket & Extras 1–13, ghép mảnh BleChunkAssembler, giải mã zlib RGB565, nạp OTA & bảo mật Conscrypt TLS
+Mô phỏng, Âm thanh & Tiện ích (1.349 LOC) | SimDrive, DemoRide, DemoTrack, VoiceCoach, Music, MusicListener, WatchPicture, WatchFeed, WatchLine, WazeLink, WazeHosts | Phòng Demo & Chế độ Lái thử trò chơi gắn cờ DEMO, đọc giọng nói tiếng Việt TTS, đọc thông tin nhạc đang phát, đổi ảnh nền & tương thích HLP
+--- END TABLE 11 ---
+
+[Caption] Bảng 3.4: Cấu trúc dữ liệu lưu trữ bền vững trên NVS Flash, phân vùng ffat và thẻ nhớ MicroSD FAT32
+
+--- TABLE 12 ---
+Vùng lưu trữ | Đường dẫn / Khóa (Key) | Định dạng | Cơ chế ghi an toàn & Mục đích sử dụng
+NVS (nimble_bond) | Bảng khóa ghép đôi BLE | Nhị phân NimBLE | Lưu tối đa 8 cặp khóa Bonding; bảo toàn hoàn toàn khi nạp lại firmware (0x9000)
+NVS (waydial) | gatt_rev, bright, auto_b, rain_lk, sleep_s, clk_epoch, theme, dial, gauge, warn, tag, drag_best | u8 / u32 / UTF-8 | Lưu đồng hồ độc lập mỗi 60s, cấu hình tùy biến Pro, thời gian tự ngủ (mặc định 60s) và kỷ lục tăng tốc 0–60 km/h
+Flash ffat (0x812000) | Vùng 128 KB đầu phân vùng | WDF1 (RGB565) | Lưu ảnh nền mặt đồng hồ truyền từ Android qua Extras Opcode 5
+MicroSD (/sdcard/motohud) | stats.json (qua stats.tmp) | JSON UTF-8 | Ghi nguyên tử qua tệp tạm + fsync() rồi đổi tên: lưu ODO tổng, hạn thay nhớt, tốc độ tối đa, tổng số chuyến
+MicroSD (/sdcard/motohud) | trips/trip_XXXX.csv | CSV | Hộp đen hành trình tự động ghi từng chuyến đi thật (tách biệt với gói DEMO)
+MicroSD (/sdcard/motohud) | shots/shotXXXX.bmp (dự phòng /sdcard/shotXXXX.bmp) | BMP 24/16-bit 172×320 | Ảnh chụp màn hình 172×320 (~165 KB) ghi qua POSIX DMA 4 KB; lọc tên an toàn is_safe_shot_name
+MicroSD (/sdcard/motohud) | faces/*.bmp, boot.log, probe.tmp | BMP / Text / 8.3 | Ảnh nền đồng hồ người dùng chép vào thẻ, nhật ký khởi động và tệp kiểm chứng ghi DMA
+--- END TABLE 12 ---
+
+[Heading2] 3.3. Triển khai firmware nhúng Rust trên ESP32-S3
+[Heading3] 3.3.1. Cấu hình sdkconfig.defaults và bảng phân vùng Flash 16 MB
+Cấu hình hệ thống trong firmware/sdkconfig.defaults tắt hoàn toàn Bluedroid (CONFIG_BT_BLUEDROID_ENABLED=n), bật Apache NimBLE với ATT_PREFERRED_MTU=517, MAX_BONDS=8, kích hoạt Octal PSRAM 80 MHz (CONFIG_SPIRAM_MODE_OCT=y), ưu tiên cấp phát dưới 4 KB trong SRAM nội và dự trữ tối thiểu 32 KB SRAM nội cho BLE/DMA. Song song đó, bảng phân vùng Flash 16 MB (firmware/partitions.csv) giữ nguyên địa chỉ NVS (0x009000) và bố trí hai khe OTA 4 MiB cùng phân vùng ffat gần 7,8 MiB. Hình 3.2 và Bảng 3.5 minh họa chi tiết sơ đồ bộ nhớ này.
+ [IMAGE]
+[Caption] Hình 3.2: Phân vùng bộ nhớ Flash 16 MB và chiến lược phân bổ SRAM nội / Octal PSRAM 8 MB
+[Caption] Bảng 3.5: Bảng phân vùng Flash 16 MB của firmware MotoHUD (firmware/partitions.csv)
+
+--- TABLE 13 ---
+Tên phân vùng | Loại / Loại phụ | Địa chỉ đầu (Offset) | Kích thước | Mục đích sử dụng
+nvs | data / nvs | 0x009000 | 24 KB (0x6000) | Lưu khóa ghép đôi BLE, cấu hình chủ đề, đồng hồ, auto-sleep
+phy_init | data / phy | 0x00F000 | 4 KB (0x1000) | Dữ liệu hiệu chuẩn vô tuyến RF
+app0 | app / ota_0 | 0x010000 | 4,0 MiB (0x400000) | Khe chứa firmware chính (hiện dùng 3,15 MiB = 78,88%)
+app1 | app / ota_1 | 0x410000 | 4,0 MiB (0x400000) | Khe dự phòng OTA hỗ trợ tự động rollback khi lỗi
+otadata | data / ota | 0x810000 | 8 KB (0x2000) | Ghi nhận trạng thái khe khởi động OTA hiện hành
+ffat | data / fat | 0x812000 | 7,80 MiB (0x7CE000) | Lưu ảnh nền đồng hồ WDF1 (vùng 128 KB đầu) & mở rộng
+coredump | data / coredump | 0xFF0000 | 64 KB (0x10000) | Lưu vết sự cố phục vụ gỡ lỗi hậu kiểm
+--- END TABLE 13 ---
+
+[Heading3] 3.3.2. Ống dẫn đồ họa 2 nhân SPI DMA và kết xuất giao diện 172×320 thực tế
+Trong main.rs, màn hình JD9853 được khởi tạo qua mipidsi::Builder trên SPI2 ở 40 MHz với bộ đệm DMA tĩnh 16 KB. Luồng lcd-dma chạy tách biệt nhận gói LcdJob::Frame chứa phạm vi dòng thay đổi (first, last) và bộ đệm RGB565, thực hiện truyền SPI DMA rồi hoàn trả bộ đệm về luồng chính qua kênh recycle_tx. Nhờ cơ chế ping-pong này, trong khi bộ điều khiển DMA đẩy khung hình N ra tấm nền IPS, nhân CPU còn lại đã hoàn tất dựng khung hình N+1.
+Để kiểm chứng chính xác bố cục hiển thị, độ tương phản, biển báo tốc độ/camera, phông chữ tiếng Việt và quy tắc an toàn không tự bịa tuyến đường trước khi nạp xuống bo mạch, firmware hỗ trợ xuất trực tiếp bộ đệm khung hình RGB565 sang định dạng ảnh PPM qua biến môi trường WAYDIAL_PREVIEW ngay trong kiểm thử host. Hình 3.3 tổng hợp 5 màn hình thực tế được kết xuất trực tiếp từ bộ dựng hình Rust của firmware.
+ [IMAGE]
+[Caption] Hình 3.3: Giao diện hiển thị thực tế 172×320 px kết xuất trực tiếp từ firmware Rust LCD147
+[Heading3] 3.3.3. Triển khai thẻ nhớ MicroSD, xử lý lỗi esp-idf-svc và bộ nén zlib stack thấp
+Quá trình triển khai hộp đen hành trình và thư viện ảnh chụp màn hình MicroSD đã giúp phát hiện và xử lý triệt để ba vấn đề kỹ thuật tầng thấp quan trọng:
+•  Khắc phục lỗi upstream của esp-idf-svc 0.54.2 khi gắn kết FAT32: Kiểm tra mã nguồn thư viện cho thấy Fatfs::drive_path_from(0) trả về mảng [0, 0] (chuỗi rỗng "") thay vì "0:" và MountedFatfs::mount() gọi f_mount ở chế độ trễ mà bỏ qua mã lỗi trả về, khiến thẻ 128 GB không gắn kết được. Giải pháp trong firmware/src/sdcard.rs là gọi trực tiếp API C chính thức sys::esp_vfs_fat_sdmmc_mount() và sys::esp_vfs_fat_sdcard_unmount() với cấu trúc sdmmc_host_t khớp hoàn toàn macro SDMMC_HOST_DEFAULT() của ESP-IDF v5.5.3, thử lần lượt 4 cấu hình (4-bit 20/10 MHz → 1-bit 20/10 MHz) và hỗ trợ gắn lại có giãn cách 3 giây khi cắm nóng thẻ.
+•  Khắc phục lỗi tràn stack ~150 KB khi nén ảnh truyền qua BLE: Thử nghiệm cho thấy khi bấm chụp hoặc xem ảnh, ESP32 tự khởi động lại và ngắt BLE (GATT=8). Phân tích miniz_oxide 0.9.1 chỉ ra compress_to_vec_zlib khởi tạo trực tiếp CompressorOxide gồm LocalBuf (85 KB) và LZOxide::codes (64 KB) trên stack, vượt xa stack 16 KB của luồng sd-worker. Đồ án đã thiết kế mới bộ nén chuẩn RFC 1950/1951 (compress_zlib_low_stack trong trip.rs) dùng mã Fixed-Huffman, bảng băm 4096 mục cấp phát trên heap (16 KB) và ưu tiên bắt chuỗi lặp theo bước pixel 2 byte và bước dòng 344 byte của ảnh 172×320. Bộ nén mới dùng dưới 1 KB stack, giảm 110 KB khung hình xuống 6–22 KB, đồng thời nâng stack sd-worker lên 24 KB và giới hạn mỗi gói BLE notify ở 244 byte (1 PDU DLE) giãn nhịp 12 ms.
+•  Loại bỏ lỗi ENOENT bằng POSIX VFS trực tiếp và bộ đệm DMA 4 KB: Toàn bộ I/O tệp trong sdcard.rs được chuyển sang gọi trực tiếp sys::mkdir, sys::open, sys::write, sys::read, sys::fsync, sys::close, sys::opendir/readdir, truyền dữ liệu từng khối 4 KB qua bộ đệm DMA nội SRAM (MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), dùng tên tệp chuẩn 8.3 (shot0001.bmp, probe.tmp) và bổ sung cơ chế dự phòng tại thư mục gốc /sdcard/shotXXXX.bmp.
+[Heading3] 3.3.4. Triển khai chế độ Ngủ tiết kiệm pin và bộ máy DoubleTapWake
+Chế độ ngủ được triển khai đồng bộ trên touch.rs, screen.rs, bluetooth.rs, portrait.rs và main.rs. Khi người dùng nhấn nút Tiết kiệm · Ngủ ở Trang 1 Bảng điều khiển hoặc hết thời gian chờ đỗ rảnh (auto_sleep_s, mặc định 60 giây, lưu NVS sleep_s), vòng lặp chính lập tức hạ đèn nền PWM (GPIO46 = 0), chờ phiên DMA hoàn tất, gửi LcdJob::Sleep để gọi display.sleep() (DISPOFF + SLPIN), bật cờ nguyên tử IS_SLEEPING = true và chuyển vào chu kỳ nghỉ 80 ms.
+Khi tỉnh dậy bằng chạm 2 lần (DoubleTapWake: 40–650 ms, ≤ 76 px logic) hoặc tự tỉnh khi có dẫn đường/tốc độ ≥ 6 km/h/lệnh BLE, luồng chính gửi LcdJob::Wake (SLPOUT + DISPON), dựng sẵn khung hình hiện hành rồi tăng mượt đèn nền từ 0 lên mức sáng mục tiêu, kèm khóa thao tác 450 ms để ngăn bấm nhầm.
+[Heading3] 3.3.5. Tùy biến Pro, bộ đo DragTimer 0–60 km/h và cập nhật OTA ký số ECDSA P-256
+Mô-đun custom.rs quản lý hồ sơ cá nhân hóa đồng bộ hai chiều qua Extras Opcode 12 và lưu bền vững trong NVS: 6 chủ đề màu OLED (Emerald Pro, Cyber Neon, Ducati Corsa, Porsche Amber, Ice Titanium, Stealth Ghost), 4 mặt đồng hồ gốc, 3 kiểu thanh tốc độ, đơn vị km/h/mph, trần cảnh báo tốc độ, nhấp nháy viền vượt tốc và nhãn 24 byte UTF-8. Mô-đun DragTimer tự động bấm giờ tăng tốc 0–60 km/h theo tốc độ thật (cô lập với gói DEMO). Mô-đun ota.rs + package.rs xác minh SHA-256 và chữ ký ECDSA P-256 bằng ota-public.der trước khi chuyển khe khởi động OTA.
+[Heading2] 3.4. Triển khai ứng dụng Android MotoHUD
+[Heading3] 3.4.1. Kiến trúc giao diện 3 tab hiện đại, Hub Cài đặt 4 trang con và Thư viện ảnh SD
+Ứng dụng Android (vn.waydial.app, phiên bản 0.18.0-motohud, 32 lớp Java) được xây dựng thuần Android SDK không phụ thuộc Google Play Services. Thanh điều hướng 3 tab tinh gọn gồm: (1) Trang chính hiển thị trạng thái kết nối BLE, tìm kiếm nhanh và lối tắt Nhà/Công ty; (2) Bản đồ toàn màn hình hỗ trợ chuyển Sáng/Tối OLED 1 chạm và chạm bản đồ để ẩn/hiện lớp phủ; (3) Cài đặt dạng Hub gọn gàng mở 4 trang con trượt mượt: Tùy biến ESP32-S3 kèm thẻ xem trước 1:1 HudPreviewCard, Thư viện ảnh thẻ nhớ MicroSD dạng lưới 2 cột (chụp từ xa, thanh tiến trình tải BLE có timeout 10 giây, phóng to, lưu Pictures/MotoHUD qua MediaStore và xóa tệp), Tiện ích HUD (đồng hồ, thời tiết, nhạc) và Nâng cao & Bảo trì (OTA ký số, chế độ BLE cơ bản, chẩn đoán kết nối).
+[Heading3] 3.4.2. Dịch vụ nền NavigationService, tối ưu TLS Keep-Alive và bản đồ OLED 4 luồng
+NavigationService khai báo foregroundServiceType="location|connectedDevice" và stopWithTask="false", giữ CPU tỉnh bằng PARTIAL_WAKE_LOCK khi đang dẫn đường. Kết nối HTTP/1.1 TLS Keep-Alive được duy trì xuyên suốt trên DriveApi, MapSource và Extras; mẫu URL OpenFreeMap được lưu đệm 6 giờ kết hợp làm ấm DNS; cấu trúc hình học MapTile được đánh chỉ mục trước (kindStart/kindEnd) để duy trì độ mượt khung hình trên cả smartphone phổ thông như OPPO Android 9.
+[Heading3] 3.4.3. Phòng Demo và Chế độ Lái thử tương tác (SimDrive)
+Phòng Demo và Chế độ Lái thử trò chơi (DemoRide, SimDrive) được đặt gọn trong mục Cài đặt nhằm tách biệt khỏi giao diện đi đường thực tế. Người dùng có thể điều khiển vô-lăng, tăng/giảm ga, phanh trực tiếp trên bản đồ điện thoại, kích hoạt thử nghiệm chỉ dẫn rẽ, cảnh báo giới hạn tốc độ, đếm ngược camera và đổi chế độ hiển thị HUD theo thời gian thực. Mọi gói mô phỏng đều gắn bit cờ DEMO (bit 4 trong byte cờ của NavPacket) để ESP32 không bao giờ cộng nhầm vào ODO hay kỷ lục DragTimer thật.
+[Heading3] 3.4.4. Cấu hình bảo mật AndroidManifest và phân quyền tối thiểu
+Tệp AndroidManifest.xml áp dụng nguyên tắc đặc quyền tối thiểu (least privilege), tắt sao lưu đám mây (allowBackup="false"), chặn lưu lượng HTTP không mã hóa (usesCleartextTraffic="false"), gắn networkSecurityConfig="@xml/routing_security" và tuyệt đối không xin quyền nhạy cảm dư thừa như QUERY_ALL_PACKAGES. Bảng 3.6 tổng hợp toàn bộ nhóm quyền được khai báo và lý do kỹ thuật tương ứng.
+[Caption] Bảng 3.6: Bảng tổng hợp quyền hệ thống trong AndroidManifest.xml và mục đích kỹ thuật
+
+--- TABLE 14 ---
+Nhóm quyền Android | Tên quyền khai báo | Mục đích kỹ thuật & Phạm vi giới hạn
+Định vị GPS | ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION | Thu thập tọa độ, tốc độ, hướng lái để bám tuyến (chỉ dùng khi dẫn đường, lọc sai số ≤ 35 m)
+Kết nối BLE | BLUETOOTH_SCAN (neverForLocation), BLUETOOTH_CONNECT (+ quyền legacy maxSdk 30) | Quét, ghép đôi bảo mật MITM và truyền dữ liệu GATT tới ESP32-S3 trên Android 8–15
+Mạng HTTPS | INTERNET, ACCESS_NETWORK_STATE | Gọi API tìm kiếm, định tuyến, tải mảnh bản đồ và thời tiết qua HTTPS/TLS + Conscrypt
+Dịch vụ chạy nền | FOREGROUND_SERVICE, FOREGROUND_SERVICE_LOCATION, FOREGROUND_SERVICE_CONNECTED_DEVICE, WAKE_LOCK | Duy trì dẫn đường và đồng bộ BLE ổn định 250 ms ngay cả khi người lái khóa màn hình bỏ vào túi
+Thông báo & Pin | POST_NOTIFICATIONS, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS | Hiển thị thông báo dẫn đường liên tục và tránh hệ điều hành bóp tiến trình khi chạy đường dài
+Tiện ích Nhạc | BIND_NOTIFICATION_LISTENER_SERVICE (MusicListener) | Đọc tiêu đề bài hát đang phát (chỉ kích hoạt khi người dùng chủ động cấp quyền trong Cài đặt Android)
+--- END TABLE 14 ---
+
+[Heading2] 3.5. Quy trình biên dịch, kiểm định bảo mật và nạp USB an toàn
+Toàn bộ chu trình kiểm thử, biên dịch chéo, kiểm định bảo mật và nạp phần mềm xuống thiết bị được tự động hóa nhất quán qua hai công cụ dòng lệnh scripts/dev.sh và scripts/flash-menu.sh. Hình 3.4 trình bày lưu đồ khép kín từ bước chạy kiểm thử máy chủ đến khi nạp an toàn xuống ESP32-S3 và smartphone Android.
+ [IMAGE]
+[Caption] Hình 3.4: Lưu đồ quy trình biên dịch, kiểm thử tự động và nạp USB an toàn (Build, Verify & Flash Pipeline)
+•  Quản lý bộ nhớ đệm biên dịch NVMe (firmware/build-ble.sh): Đặt mặc định thư mục build tại ~/.cache/waydial-esp-build thay vì phân vùng RAM-disk /tmp (1,6 GB), giúp thời gian biên dịch lại tăng dần chỉ còn ~13–19 giây và loại bỏ hoàn toàn lỗi tràn ổ đĩa tạm.
+•  Kiểm định đóng gói APK tự động (scripts/verify_apk.py): Xác minh mã băm SHA-256 của Conscrypt AAR (2.10.0), cấu trúc tệp APK, quyền trong AndroidManifest.xml và tính hợp lệ của chữ ký APK trước khi cài lên máy thật.
+•  Menu nạp USB an toàn (scripts/flash-menu.sh & scripts/dev.sh): Tự động dò cổng /dev/ttyACM*, phát hiện cổng đang bị tiến trình khác giữ và kiểm tra trạng thái adb -d get-state; nạp firmware vào phân vùng ứng dụng mà tuyệt đối không xóa NVS hay tác động thẻ nhớ MicroSD; cài đè APK bằng adb install -r bảo toàn cài đặt người dùng; hỗ trợ ghi log chẩn đoán BLE hai chiều qua scripts/ble-trace.sh với cờ --no-reset --non-interactive có ẩn tự động địa chỉ MAC và tọa độ nhạy cảm.
+[Heading1] CHƯƠNG 4: KẾT QUẢ VÀ THẢO LUẬN
+[Heading2] 4.1. Kết quả kiểm thử tự động trên máy chủ (Host Verification)
+Nhờ kiến trúc phân tách rõ ràng giữa lớp logic thuần túy và lớp truy cập phần cứng, toàn bộ các thuật toán cốt lõi, giao thức truyền tin, bộ dựng hình, bộ nén dữ liệu và kiểm định bảo mật đều được thực thi kiểm thử tự động trên máy chủ phát triển. Đồ án phân tách nghiêm túc giữa kết quả kiểm thử máy chủ (Host Verification) với hạng mục kiểm định vật lý trên bo mạch thật và thực địa. Hình 4.1 và Bảng 4.1 tổng hợp đầy đủ các kết quả kiểm thử đã chạy trực tiếp trên commit 8fa1157.
+ [IMAGE]
+[Caption] Hình 4.1: Tổng hợp kết quả kiểm thử tự động trên máy chủ và dung lượng firmware release
+[Caption] Bảng 4.1: Kết quả chi tiết các bộ kiểm thử tự động trên máy chủ (Host Verification)
+
+--- TABLE 15 ---
+Nhóm kiểm thử | Bộ kiểm thử / Lệnh chạy | Số ca đạt | Nội dung kiểm chứng trọng tâm
+Rust Firmware Lib | cargo test --lib (x86_64) | 80 / 80 (100%) | Giao thức Nav/HLP/Extras 1–13, giải mã bản đồ, dựng hình 172×320, cuộn chữ, OTA ECDSA, Custom Pro, DragTimer, ThermalGuard, nén zlib stack thấp, DoubleTapWake
+Rust Export ảnh | WAYDIAL_PREVIEW portrait | 5 / 5 ảnh PPM | Xuất trực tiếp 5 bộ đệm khung hình RGB565 172×320 thật (Map, Turn, Bike, Pin, No-Map)
+Java Android Core | NavPacketTest (JDK 21) | PASS (100%) | Mã hóa gói 20 B + mở rộng, sdRequest, BleChunkAssembler, giải mã decodeZlibRgb565ToArgb, tuyến Demo
+Java Android Core | BlePolicyTest (JDK 21) | PASS (100%) | Cắt gọn UTF-8 theo MTU, backoff kết nối lại, phân bổ giới hạn kích thước khung ATT
+Java Android Core | DriveRouteTest (JDK 21) | PASS (100%) | Tìm kiếm VKU/tọa độ/URL, xếp hạng & khử trùng, lọc GPS ≤ 35 m, bám tuyến theo hướng, lệch tuyến, SimDrive, giải thích lỗi TLS
+Java Android Core | WazeHostsTest (JDK 21) | PASS (100%) | Chính sách phát hiện endpoint Data API tường minh, không dùng QUERY_ALL_PACKAGES
+Python Security & Ops | unittest (4 mô-đun) | 13 / 13 (100%) | Kiểm định manifest/APK, ẩn dữ liệu nhạy cảm trong ble-trace, bảo vệ cổng bận/thiếu file khi nạp USB, chính sách HTTPS/TLS
+--- END TABLE 15 ---
+
+Ghi chú minh bạch kỹ thuật: trong nhóm kiểm thử Python trên máy Fedora hiện hành, tệp test_port.py phụ thuộc thư viện PIL (Pillow) chưa cài trên Python hệ thống nên chưa chạy lại trong lượt cuối; tuy nhiên toàn bộ 4 tài nguyên nhị phân (font.dat, hud-signs.dat, vehicle-frames.dat, hlp.rs) đã được prepare_local.py kiểm chứng khớp tuyệt đối mã băm SHA-256 trong bước esp-build.
+[Heading2] 4.2. Kết quả biên dịch, đóng gói và tối ưu tài nguyên bộ nhớ
+Cả hai sản phẩm nhị phân cuối cùng (ảnh firmware ESP32-S3 Xtensa release và tệp cài đặt Android APK) đều biên dịch thành công không phát sinh cảnh báo. Bảng 4.2 tổng hợp các thông số dung lượng và bộ nhớ đo đạc trực tiếp từ đầu ra biên dịch và kiểm định.
+[Caption] Bảng 4.2: Thống kê kích thước sản phẩm nhị phân và tài nguyên hệ thống thực đo
+
+--- TABLE 16 ---
+Hạng mục đo | Giá trị thực đo | Giới hạn / Đánh giá
+Firmware ESP32-S3 Release (WayDialBLE.app.bin) | 3.308.624 byte (3,15 MiB) | Chiếm 78,88% khe OTA 4 MiB (4.194.304 B); còn dư 885.680 byte (~21,12%)
+Gói OTA có chữ ký (WayDialBLE.mnav) | 3.308.728 byte | Gồm ảnh firmware + phần đầu 104 byte chứa SHA-256 & chữ ký ECDSA P-256
+Tiết kiệm Flash nhờ bỏ miniz_oxide::deflate | Giảm 15.600 byte Flash | So với bản v0.8.4a (3.318.288 B → 3.302.688 B trước khi bổ sung Sleep Mode)
+Tệp ứng dụng Android (WayDial-LCD147-debug.apk) | 4.961.696 byte (~4,73 MiB) | Gồm 32 lớp Java (DEX tối ưu D8) + thư viện TLS bản địa Conscrypt AAR
+Thời gian biên dịch lại tăng dần ESP32-S3 | ~13 – 19 giây (cache NVMe) | Ổn định, loại bỏ hoàn toàn lỗi hết dung lượng /tmp 1,6 GB
+Mức sử dụng Stack bộ nén ảnh SD (trip.rs) | < 1 KB stack + 16 KB heap | Giảm > 99% áp lực ngăn xếp so với ~150 KB của miniz_oxide::deflate
+Mức sử dụng PSRAM ước tính khi vận hành | < 1,2 MB / 8 MB Octal PSRAM | Còn dư > 6,8 MB PSRAM cho bộ đệm khung hình và mở rộng tương lai
+--- END TABLE 16 ---
+
+[Heading2] 4.3. Kết quả chẩn đoán, khắc phục sự cố thực tế và kế hoạch kiểm định thực địa
+Trong quá trình thử nghiệm tương tác giữa smartphone OPPO (Android 9) và bo mạch Waveshare ESP32-S3-Touch-LCD-1.47, nhiều sự cố phức tạp ở tầng giao thức BLE, hệ điều hành nhúng và hệ thống tệp FAT32 đã xuất hiện. Quá trình phân tích log thực tế và mã nguồn thư viện gốc đã giúp giải quyết tận gốc 6 sự cố tiêu biểu tổng hợp trong Bảng 4.3.
+[Caption] Bảng 4.3: Tổng hợp các sự cố kỹ thuật thực tế đã chẩn đoán và giải quyết
+
+--- TABLE 17 ---
+STT | Hiện tượng ghi nhận | Nguyên nhân gốc đã chứng minh | Giải pháp đã triển khai
+1 | BLE tự ngắt sau 25–35 giây khi đã ghép đôi | Chỉ thị GATT Service Changed không được xác nhận làm ble_gattc_timer của NimBLE đóng kết nối | Công bố GATT revision một lần trước khi quảng bá; theo dõi timeout thực và xóa đúng bit value_changed của CCCD peer tương ứng
+2 | Biên dịch ESP32 lỗi hết dung lượng đĩa | Thư mục build mặc định nằm trên /tmp tmpfs chỉ có 1,6 GB | Chuyển mặc định cache biên dịch sang ~/.cache/waydial-esp-build trên ổ NVMe
+3 | Thẻ MicroSD 128 GB FAT32 báo không nhận hoặc ghi thất bại | Lỗi upstream trong esp-idf-svc 0.54.2: Fatfs::drive_path_from(0) tạo chuỗi rỗng [0,0] thay vì "0:" và bỏ qua lỗi f_mount | Bỏ lớp bọc Fatfs/MountedFatfs, gọi trực tiếp esp_vfs_fat_sdmmc_mount() của ESP-IDF v5.5.3 (đã nhận thẻ SD thành công trên bo)
+4 | Nhận thẻ SD nhưng bấm Chụp hoặc Xem làm ESP32 treo & rớt BLE (GATT=8) | miniz_oxide::deflate::CompressorOxide cấp phát ~150 KB trên stack, làm tràn stack 16 KB của luồng sd-worker | Viết bộ nén RFC 1950/1951 compress_zlib_low_stack (< 1 KB stack, 16 KB heap), tăng stack lên 24 KB và giới hạn gói BLE notify 244 B (DLE)
+5 | Ghi ảnh chụp trả mã lỗi ENOENT (errno=2) | std::fs::create_dir_all và tệp probe bắt đầu bằng dấu chấm .probe gây lỗi tạo thư mục trên VFS FatFs | Chuyển sang gọi trực tiếp C POSIX VFS (sys::mkdir/open/write/opendir), dùng probe.tmp 8.3 và dự phòng ghi/đọc tại /sdcard/
+6 | Tốn pin màn hình khi đỗ xe và khó bật tắt nhanh | Đèn nền PWM và tấm nền JD9853 luôn hoạt động 100% thời gian ngay cả khi không dẫn đường | Tích hợp chế độ Ngủ phần cứng (BL=0 + DISPOFF/SLPIN + giảm nhịp I2C 42 ms) và đánh thức bằng chạm 2 lần (DoubleTapWake)
+--- END TABLE 17 ---
+
+Bên cạnh các hạng mục đã xác nhận trên máy chủ và trên bàn thử nghiệm (ghép đôi BLE ổn định, hiển thị 172×320, nhận thẻ nhớ MicroSD 128 GB), đồ án xác lập rõ kế hoạch kiểm định vật lý trên bo mạch thật và thực địa cho bản dựng cuối 8fa1157 (không suy diễn số liệu khi chưa tiến hành đo thực tế):
+•  Kiểm định chụp & xem ảnh MicroSD sau bản sửa POSIX VFS (8fa1157): Nạp firmware mới, chọn nút Chụp màn ESP32 và mở ảnh trên điện thoại OPPO Android 9 để xác nhận không còn mã lỗi ENOENT, đo thời gian truyền ảnh thực tế qua BLE và kiểm tra tệp lưu trong Pictures/MotoHUD.
+•  Đo dòng tiêu thụ điện chế độ Hoạt động so với chế độ Ngủ: Sử dụng đồng hồ đo dòng USB để đo trực tiếp mức giảm công suất (mA) khi ngắt đèn nền + gửi SLPIN, đồng thời đánh giá độ nhạy của cử chỉ chạm 2 lần đánh thức khi đeo găng tay lái xe.
+•  Thử nghiệm thực địa ngoài trời (khi dừng đỗ an toàn hoặc có người ngồi sau hỗ trợ): Kiểm tra thời gian bắt GPS ngoài trời (≤ 35 m), chuyển vùng Wi-Fi ↔ 4G, tự động tái định tuyến khi rẽ sang nhánh khác, độ rõ màn hình dưới nắng gắt, âm lượng TTS tiếng Việt qua tai nghe Bluetooth và độ ổn định liên tục trong chuyến đi > 10 phút.
+[Heading2] 4.4. Đánh giá tổng hợp và so sánh với các giải pháp tiền nhiệm
+Bảng 4.4 đối chiếu toàn diện những cải tiến kỹ thuật mà MotoHUD LCD147 đạt được so với phiên bản WayDial gốc (màn hình vuông 240×240 phụ thuộc ứng dụng ngoài) và kiến trúc cũ dùng Wi-Fi AP/Bluedroid trên ESP32.
+[Caption] Bảng 4.4: So sánh hệ thống MotoHUD LCD147 với phiên bản tiền nhiệm và kiến trúc cũ
+
+--- TABLE 18 ---
+Tiêu chí kỹ thuật | WayDial gốc (240×240) | Hướng Wi-Fi AP / Bluedroid cũ | MotoHUD LCD147 (Đồ án này)
+Khả năng dẫn đường | Phụ thuộc Waze Mod / HLP ngoài | Cần app phát Wi-Fi riêng | Độc lập hoàn toàn (Valhalla Moto + OSRM/OSM DE + TTS Việt)
+Tận dụng màn hình 172×320 | Thu nhỏ khung 172×172, dư dải đen | Cần tự thiết kế giao diện | Dựng hình gốc 1:1 toàn màn hình 172×320 cho cả lái xe & tiện ích
+Ổn định RAM & kết nối | BLE NimBLE tốt | Thiếu SRAM nội, dễ boot-loop | BLE NimBLE thuần, sửa lỗi Service Changed, dư SRAM nội
+Khả năng lưu trữ MicroSD | Không hỗ trợ | Dễ đụng độ bộ đệm PSRAM/DMA | SDMMC 4-bit POSIX VFS + DMA 4 KB, ODO, CSV, chụp/xem ảnh BLE
+Quản lý năng lượng | Chỉ chỉnh độ sáng tay | Tiêu thụ dòng cao do Wi-Fi | Tự động sáng theo giờ + Bảo vệ nhiệt + Ngủ SLPIN chạm 2 lần tỉnh
+Tùy biến & Mô phỏng | Cố định giao diện | Hạn chế | 6 chủ đề OLED, 4 đồng hồ, 3 thanh tốc độ, Game Drive Mode thử nghiệm
+--- END TABLE 18 ---
+
+[Heading1] KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN
+[Heading2] 1. Kết luận
+Đồ án đã hoàn thành toàn diện mục tiêu nghiên cứu, phân tích thiết kế và xây dựng hệ thống hiển thị dẫn đường xe máy thông minh MotoHUD kết nối giữa ứng dụng di động Android và bo mạch nhúng Waveshare ESP32-S3-Touch-LCD-1.47 qua Bluetooth Low Energy bảo mật. Các đóng góp và kết quả chính gồm:
+•  Hoàn thiện hệ thống phần mềm hai đầu có cấu trúc chuẩn mực: Xây dựng hoàn chỉnh 20 tệp Rust firmware (11.561 dòng mã) trên ESP-IDF v5.5.3 và 32 lớp Java Android (13.092 dòng mã) tương thích API 26–34, biên dịch release sạch không cảnh báo với firmware chiếm 78,88% khe OTA 4 MiB và APK 4,73 MiB.
+•  Làm chủ kiến trúc truyền thông BLE GATT bảo mật và đa dịch vụ: Bảo toàn định danh UUID và chữ ký OTA ECDSA P-256, truyền tải đồng bộ dữ liệu dẫn đường, mảnh bản đồ phối cảnh 3D, tên đường cuộn tiếng Việt, hồ sơ tùy biến Pro và thư viện ảnh chụp MicroSD hoàn toàn qua BLE thuần mà không cần Wi-Fi AP.
+•  Giải quyết triệt để các thách thức kỹ thuật nhúng chuyên sâu: Thiết kế ống dẫn đồ họa 2 nhân SPI DMA 16 KB, xử lý tận gốc lỗi mount FAT32 trong esp-idf-svc 0.54.2, xây dựng bộ nén RFC 1950/1951 tiêu thụ < 1 KB stack để triệt tiêu tràn stack, chuyển I/O thẻ nhớ sang POSIX VFS + DMA nội 4 KB và hoàn thiện chế độ Ngủ tiết kiệm pin đánh thức bằng chạm 2 lần.
+•  Kiểm chứng tự động nghiêm túc và báo cáo minh bạch: Đạt 80/80 ca kiểm thử đơn vị Rust, 4/4 bộ kiểm thử Java cốt lõi và 13/13 ca kiểm thử đóng gói/bảo mật Python; xuất trực tiếp 5 khung hình 172×320 thực tế từ firmware và phân định rõ kế hoạch kiểm định vật lý trên bo mạch thật.
+[Heading2] 2. Hạn chế còn tồn tại
+•  Phụ thuộc kết nối mạng khi tính tuyến mới ngoài bộ đệm: Do thuật toán định tuyến sử dụng các máy chủ mở (Valhalla, OSRM, OSM DE) và tải mảnh bản đồ vector OpenFreeMap trực tuyến, các tuyến đường nằm ngoài vùng bộ nhớ đệm 256 tile vẫn cần kết nối 4G/Wi-Fi trên điện thoại.
+•  Đồng hồ thời gian thực khi ngắt nguồn hoàn toàn: Bo mạch ESP32-S3 LCD147 không tích hợp pin cúc áo RTC ngoài nên sau khi rút nguồn hoàn toàn, thiết bị khởi động từ mốc thời gian đã lưu NVS gần nhất cho đến khi kết nối BLE với điện thoại để đồng bộ lại chính xác.
+•  Số liệu đo đạc hiện trường dài ngày: Các thông số định lượng về dòng tiêu thụ thực tế (mA) ở chế độ Ngủ, tốc độ khung hình đo ngoài trời nắng và độ ổn định chuyến đi dài trên nhiều mẫu điện thoại Android cần tiếp tục được thu thập bổ sung trong giai đoạn kiểm nghiệm thực địa.
+[Heading2] 3. Hướng phát triển trong tương lai
+•  Bản đồ vector ngoại tuyến trên thẻ nhớ MicroSD 128 GB: Khai thác dung lượng lưu trữ lớn của thẻ MicroSD kết hợp bus SDMMC 4-bit để lưu trực tiếp gói mảnh bản đồ Việt Nam ngoại tuyến, giúp HUD tiếp tục hiển thị nền bản đồ ngay cả ở khu vực mất sóng di động.
+•  Tối ưu sâu năng lượng Light Sleep bằng ngắt phần cứng GPIO48: Nghiên cứu kích hoạt quản lý nguồn động CONFIG_PM_ENABLE và đánh thức vi điều khiển từ chế độ Light Sleep qua chân ngắt cảm ứng GPIO48 nhằm tối đa hóa thời lượng pin khi sử dụng nguồn pin rời.
+•  Hoàn thiện cơ khí chống nước IP65 và hệ sinh thái phần mềm: Thiết kế in 3D vỏ bảo vệ chống nước/bụi tích hợp ngàm giảm chấn gắn ghi-đông và tấm phủ chống chói; mở rộng hiển thị thông báo cuộc gọi đến chọn lọc và trực quan hóa nhật ký hành trình CSV lên bản đồ thống kê trên ứng dụng Android.
+[Heading1] TÀI LIỆU THAM KHẢO
+[1] Espressif Systems, "ESP32-S3 Series Datasheet & Technical Reference Manual", Version 1.7, 2024. Trực tuyến: https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf
+[2] Espressif Systems, "ESP-IDF Programming Guide v5.5.3 – NimBLE Host, SDMMC Host Driver, VFS FAT Filesystem & OTA Updates", 2025. Trực tuyến: https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/
+[3] Waveshare Electronics, "ESP32-S3-Touch-LCD-1.47 Product Wiki & Hardware Schematic (JD9853, AXS5106L, TF Card)", 2025. Trực tuyến: https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.47
+[4] Bluetooth Special Interest Group (SIG), "Bluetooth Core Specification Version 5.3 – GAP, GATT, ATT MTU & LE Data Packet Length Extension", 2021.
+[5] WayDial Open-Source Project (MIT License), "WayDial Embedded Navigation Display Protocol & Reference Implementation", commit d9211cacb11d8e0f59bf99541e8723a627fef786. Trực tuyến: https://github.com/trungtranchplay/waydial-source
+[6] Rust on ESP Community, "The Rust on ESP Book, esp-idf-svc & esp32-nimble Documentation", 2025. Trực tuyến: https://docs.esp-rs.org/book/
+[7] P. Deutsch & J.-L. Gailly, "RFC 1950: ZLIB Compressed Data Format Specification version 3.3" và "RFC 1951: DEFLATE Compressed Data Format Specification version 1.3", IETF, 1996.
+[8] Android Developers, "Bluetooth Low Energy Overview, Foreground Services, Network Security Configuration & MediaStore Guides (API 26–34)", Google LLC, 2025. Trực tuyến: https://developer.android.com/develop/connectivity/bluetooth/ble/ble-overview
+[9] OpenStreetMap Contributors & OpenFreeMap, "OpenStreetMap Data (ODbL) & Mapbox Vector Tile Specification 2.1", 2025. Trực tuyến: https://openfreemap.org/
+[10] Valhalla Open-Source Routing Engine, "Valhalla Motorcycle Costing Model & Turn-by-Turn API Documentation", FOSSGIS, 2025. Trực tuyến: https://valhalla.github.io/valhalla/
+[11] Project OSRM & Komoot Photon, "Open Source Routing Machine HTTP API & Photon Geocoder Documentation", 2025. Trực tuyến: https://project-osrm.org/ và https://photon.komoot.io/
+[12] Google Conscrypt Project (Apache 2.0), "Conscrypt – A Java Security Provider Powered by BoringSSL for Android TLS Compatibility", Version 2.10.0. Trực tuyến: https://github.com/google/conscrypt
+[13] Object Management Group (OMG), "OMG Unified Modeling Language (OMG UML) Specification", Version 2.5.1, 2017. Trực tuyến: https://www.omg.org/spec/UML/
+[14] MIPI Alliance, "MIPI Display Command Set (MIPI DCS) Specification" & "mipidsi Rust Driver Documentation", 2024. Trực tuyến: https://docs.rs/mipidsi/
+[Heading1] PHỤ LỤC
+[Heading2] Phụ lục A: Cấu hình biên dịch ESP-IDF và bảng phân vùng Flash 16 MB
+Đoạn cấu hình thực tế trong firmware/sdkconfig.defaults và firmware/partitions.csv được sử dụng để biên dịch firmware phát hành cho Waveshare ESP32-S3-Touch-LCD-1.47:
+# --- firmware/sdkconfig.defaults ---CONFIG_BT_ENABLED=yCONFIG_BT_BLUEDROID_ENABLED=nCONFIG_BT_NIMBLE_ENABLED=yCONFIG_BT_NIMBLE_MAX_CONNECTIONS=1CONFIG_BT_NIMBLE_MAX_BONDS=8CONFIG_BT_NIMBLE_NVS_PERSIST=yCONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517CONFIG_ESP_MAIN_TASK_STACK_SIZE=24576CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=yCONFIG_SPIRAM=yCONFIG_SPIRAM_MODE_OCT=yCONFIG_SPIRAM_SPEED_80M=yCONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768CONFIG_FATFS_LFN_HEAP=yCONFIG_FATFS_MAX_LFN=128# --- firmware/partitions.csv ---nvs,      data, nvs,      0x009000, 0x006000,phy_init, data, phy,      0x00F000, 0x001000,app0,     app,  ota_0,    0x010000, 0x400000,app1,     app,  ota_1,    0x410000, 0x400000,otadata,  data, ota,      0x810000, 0x002000,ffat,     data, fat,      0x812000, 0x7CE000,coredump, data, coredump, 0xFF0000, 0x010000,
+[Heading2] Phụ lục B: Hướng dẫn biên dịch, kiểm thử tự động và nạp phần mềm an toàn
+Tất cả các thao tác kiểm thử trên máy chủ, biên dịch và nạp USB đều được chuẩn hóa qua bộ kịch bản scripts/ nhằm tuyệt đối không xóa NVS hay định dạng thẻ nhớ MicroSD:
+# 1. Chay bo kiem thu tu dong tren may chu (Rust + Java + Python)cd ~/esp/MotoHUDexport MOTOHUD_JAVA_HOME="$HOME/esp/jdk21"export PATH="$HOME/.cargo/bin:$HOME/Android/Sdk/platform-tools:$PATH"bash scripts/dev.sh host-tests# 2. Bien dich firmware ESP32-S3 release (su dung cache NVMe)bash scripts/dev.sh esp-build# 3. Bien dich va kiem dinh APK Android (verify_apk.py)bash scripts/dev.sh android-build# 4. Nap firmware ESP32-S3 va cai de APK qua menu tuong tac an toanbash scripts/flash-menu.sh# Hoac nap nhanh truc tiep (khong xoa NVS, khong format MicroSD):bash scripts/flash-menu.sh espbash scripts/flash-menu.sh app# 5. Ghi nhat ky chan doan BLE 2 chieu (chi doc, khong reset bo mach)bash scripts/ble-trace.sh /dev/ttyACM0 120

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="420" fill="#FFFFFF"/>
+  <rect x="8" y="8" width="984" height="404" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="500.0" y="32" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="17" font-weight="bold" fill="#0F2942">SƠ ĐỒ XỬ LÝ CẢM ỨNG AXS5106L, KHÓA MƯA &amp; DOUBLE-TAP WAKE</text>
+  <text x="500.0" y="52" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="13" fill="#64748B">Dựa trên firmware/src/main.rs (touch-lcd147) và firmware/src/touch.rs</text>
+<rect x="40" y="120" width="160" height="68" rx="6" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <text x="120.0" y="139" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Đọc I2C0 (0x63)</text>
+  <text x="120.0" y="156" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Thanh ghi 0x01 (14 B)</text>
+  <text x="120.0" y="170.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Tự đổi Split/Repeated</text>
+  <text x="120.0" y="184.39999999999998" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">khi lỗi NACK</text><polygon points="295,112 360,154 295,196 230,154" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <text x="295" y="151" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">Đang ngủ</text>
+  <text x="295" y="165" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">IS_SLEEPING?</text><rect x="415" y="92" width="225" height="68" rx="6" fill="#F1F5F9" stroke="#334155" stroke-width="1.5"/>
+  <text x="527.5" y="111" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Chế độ Ngủ (42 ms / 10 ms)</text>
+  <text x="527.5" y="128" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">Bỏ qua vuốt · Tăng tốc 10 ms</text>
+  <text x="527.5" y="142.2" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.2" fill="#334155">sau chạm 1 để bắt chạm 2</text><polygon points="735,82 813,126 735,170 657,126" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <text x="735" y="123" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">40–650 ms &amp;</text>
+  <text x="735" y="137" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">d ≤ 76 px?</text><rect x="855" y="96" width="110" height="60" rx="6" fill="#F0FDFA" stroke="#059669" stroke-width="1.5"/>
+  <text x="910.0" y="115" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" font-weight="bold" fill="#0F2942">LcdJob::Wake</text>
+  <text x="910.0" y="132" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.0" fill="#334155">SLPOUT+DISPON</text>
+  <text x="910.0" y="146.0" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.0" fill="#334155">Fade BL mượt</text><polygon points="460,224 528,266 460,308 392,266" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <text x="460" y="263" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">Rain Lock</text>
+  <text x="460" y="277" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#0F2942">hoặc Passkey?</text><rect x="40" y="240" width="225" height="62" rx="6" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <text x="152.5" y="259" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" font-weight="bold" fill="#0F2942">Khóa cảm ứng mưa</text>
+  <text x="152.5" y="276" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.4" fill="#334155">Chặn mọi chạm/vuốt giả</text>
+  <text x="152.5" y="290.4" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.4" fill="#334155">Chỉ giữ nút mở khóa</text><rect x="620" y="236" width="335" height="108" rx="6" fill="#EFF6FF" stroke="#0F2942" stroke-width="1.5"/>
+  <rect x="620" y="236" width="335" height="24" rx="6" fill="#0F2942" stroke="#0F2942" stroke-width="0.5"/>
+  <rect x="620" y="254" width="335" height="6" fill="#0F2942"/>
+  <text x="787.5" y="252.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF">Nhận diện cử chỉ (Swipes, không gian 240×240)</text>
+  <text x="787.5" y="278" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">• Vuốt trái/phải (≥ 45 px): Chuyển 3 lái / 3 tiện ích</text>
+  <text x="787.5" y="292.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">• Vuốt lên/xuống: Mở/đóng Bảng ĐK 4 trang</text>
+  <text x="787.5" y="307.0" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">• Chạm nhanh (≤ 14 px): Đổi mặt đồng hồ / thời tiết</text>
+  <text x="787.5" y="321.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="9.5" fill="#334155">• Phản hồi TAPS 0x40..0x44 về Android</text><line x1="200" y1="154" x2="230" y2="154" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arrBlue)"/><line x1="360" y1="134" x2="415" y2="126" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="386" y="118" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#334155" font-weight="bold">Có</text><line x1="640" y1="126" x2="657" y2="126" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/><line x1="813" y1="126" x2="855" y2="126" stroke="#059669" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <text x="833" y="118" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#059669" font-weight="bold">Có</text><line x1="295" y1="196" x2="392" y2="266" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+  <text x="326" y="245" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#0F766E" font-weight="bold">Không</text><line x1="392" y1="266" x2="265" y2="266" stroke="#B45309" stroke-width="1.6" marker-end="url(#arrAmber)"/>
+  <text x="328" y="258" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#B45309" font-weight="bold">Có</text><line x1="528" y1="266" x2="620" y2="266" stroke="#0F2942" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="574" y="258" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10" fill="#0F2942" font-weight="bold">Không</text><text x="500" y="388" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="10.5" fill="#64748B">Sau khi tỉnh dậy từ SLPIN, hệ thống kích hoạt khóa chống chạm nhầm 450 ms trước khi nhận cử chỉ thường.</text>
+</svg>
