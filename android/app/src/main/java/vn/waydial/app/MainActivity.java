@@ -34,11 +34,11 @@ import org.json.JSONObject;
 /** One page: the watch, its software update, and what the background map still needs. */
 public final class MainActivity extends Activity implements NavigationService.Listener {
     private static final int PERMISSIONS = 100, FIRMWARE = 103, PICTURE = 104;
-    private int PAGE = 0xff0a0b0d, CARD = 0xff15171a, INK = 0xfff3f6f8, MUTED = 0xff8a949e,
-        GOOD = 0xff22c58b, WAIT = 0xfff5a623, SOFT = 0xff1e2228;
-    private int HERO = 0xff0d4e47, HERO_DARK = 0xff093d37, TEAL_BTN = 0xff0f6c61, STOP_RED = 0xffd92d20;
+    private int PAGE = 0xff131621, CARD = 0xff1a202e, INK = 0xfff3f5fe, MUTED = 0xffa3aec6,
+        GOOD = 0xffd7fa68, WAIT = 0xfff5a623, SOFT = 0xff1f2533;
+    private int HERO = 0xff202c4a, HERO_DARK = 0xff161f36, TEAL_BTN = 0xff214df2, STOP_RED = 0xffd92d20;
     private boolean darkMode = true;
-    private static final int[] COLORS={0xff0f766e,0xff1954be,0xff7041a4,0xffa23d25};
+    private static final int[] COLORS={0xff214df2,0xff0f766e,0xff6366f1,0xffd9381e};
     private int ACCENT=COLORS[0];
     private int activeTab = 0; // 0 = Trang chính, 1 = Bản đồ, 2 = Cài đặt
     private boolean resumeDismissed, demoLabOpen;
@@ -834,25 +834,29 @@ public final class MainActivity extends Activity implements NavigationService.Li
         ACCENT = appearancePrefs.getInt("accent", COLORS[0]);
         darkMode = appearancePrefs.getBoolean("dark", true);
         if (darkMode) {
-            PAGE = 0xff0a0b0d;
-            CARD = 0xff15171a;
-            INK = 0xfff3f6f8;
-            MUTED = 0xff8a949e;
-            SOFT = 0xff1e2228;
-            GOOD = 0xff22c58b;
+            // lucianLabs Night tokens (--paper #131621, --soft #1F2533, --panel #202C4A, --ink #F3F5FE, --muted #A3AEC6, lime #D7FA68)
+            PAGE = 0xff131621;
+            CARD = 0xff1a202e;
+            INK = 0xfff3f5fe;
+            MUTED = 0xffa3aec6;
+            SOFT = 0xff1f2533;
+            GOOD = 0xffd7fa68;
             WAIT = 0xfff5a623;
-            HERO = 0xff0d4e47;
-            HERO_DARK = 0xff093d37;
+            HERO = 0xff202c4a;
+            HERO_DARK = 0xff161f36;
+            TEAL_BTN = 0xff214df2;
         } else {
-            PAGE = 0xfff4f7f5;
+            // lucianLabs Day tokens (--paper #FFFFFF, --soft #F4F7FC, --ink #12151D, --muted #697180, --blue #214DF2)
+            PAGE = 0xffffffff;
             CARD = 0xffffffff;
-            INK = 0xff132927;
-            MUTED = 0xff5f7470;
-            SOFT = 0xffe5efeb;
-            GOOD = 0xff149664;
+            INK = 0xff12151d;
+            MUTED = 0xff697180;
+            SOFT = 0xfff4f7fc;
+            GOOD = 0xff214df2;
             WAIT = 0xffb45309;
-            HERO = 0xff0d584f;
-            HERO_DARK = 0xff09433c;
+            HERO = 0xff162759;
+            HERO_DARK = 0xff101d45;
+            TEAL_BTN = 0xff214df2;
         }
         getWindow().setStatusBarColor(PAGE);
         getWindow().setNavigationBarColor(PAGE);
@@ -1011,8 +1015,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         bannerTextCol.addView(bannerSub);
         bannerRow.addView(bannerTextCol, new LinearLayout.LayoutParams(0, -2, 1));
         bannerCockpitBtn = button("Chỉ dẫn", false, v -> selectTab(0));
-        bannerCockpitBtn.setBackground(shape(HERO_DARK, 18));
-        bannerCockpitBtn.setTextColor(0xff8be8ce);
+        bannerCockpitBtn.setBackground(shape(HERO_DARK, 12));
+        bannerCockpitBtn.setTextColor(0xffd7fa68);
         bannerCockpitBtn.setTextSize(12);
         bannerCockpitBtn.setTypeface(Typeface.DEFAULT_BOLD);
         bannerCockpitBtn.setPadding(dp(10), 0, dp(10), 0);
@@ -1372,7 +1376,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout customHub = groupedCard(page);
         TextView[] subHolder = new TextView[1];
         customHub.addView(settingsNavRow("🎨", 0xff164e63, "Giao diện & Tùy biến Pro",
-            "Emerald Pro · Số lớn · 16 vạch", subHolder, v -> { haptic(v); openSettingsSubPage(1); }));
+            "Lucian Labs · Số lớn · 16 vạch", subHolder, v -> { haptic(v); openSettingsSubPage(1); }));
         rowSubStudio = subHolder[0];
         customHub.addView(dividerLine());
         customHub.addView(settingsNavRow("🖼", 0xff0d4e47, "Thư viện ảnh & Thẻ nhớ SD",
@@ -1514,8 +1518,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         // Global 6-Theme OLED Palette (applies live to whichever screen is active)
         addSectionTitle(studioPage, "BẢNG MÀU CHỦ ĐỀ (ÁP DỤNG TOÀN HỆ THỐNG)");
         LinearLayout studio = groupedCard(studioPage);
-        String[] themeLabels = {"Emerald", "Cyber", "Ducati", "Porsche", "Ice", "Ghost"};
-        int[] themeColors = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
+        String[] themeLabels = {"Lucian", "Cyber", "Ducati", "Porsche", "Emerald", "Ghost"};
+        int[] themeColors = {0xffd7fa68, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff22c58b, 0xff4ade80};
         LinearLayout thRow = null;
         for (int i = 0; i < 6; i++) {
             if (i % 3 == 0) {
@@ -2015,12 +2019,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
         LinearLayout col = column();
         col.setPadding(dp(18), dp(14), dp(18), dp(84));
 
-        // 1. Brand Header: rounded emerald icon + "Moto" (white) + "HUD" (mint) + GPS badge
+        // 1. Brand Header: lucianLabs lime mark (#d7fa68 tile by day, lime mark at night) + "MotoHUD" + GPS pill
         LinearLayout topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView logo = text("↱", 20, Color.WHITE, true);
+        TextView logo = text("↱", 20, darkMode ? 0xffd7fa68 : 0xff20231f, true);
         logo.setGravity(Gravity.CENTER);
-        logo.setBackground(shapeBorder(HERO, GOOD, 11));
+        logo.setBackground(darkMode ? shapeBorder(0xff1a202e, 0xffd7fa68, 10) : shape(0xffd7fa68, 10));
         topBar.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
         LinearLayout titleWrap = new LinearLayout(this);
@@ -3175,7 +3179,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
             setTextIf(settingsTopPill, ready ? ("● ESP32 · MTU " + service.bluetooth.mtu()) : busy ? "◐ Đang nối…" : "○ Chờ ESP32");
             setColorIf(settingsTopPill, ready ? GOOD : busy ? WAIT : MUTED);
 
-            String[] thNames = {"Emerald Pro", "Cyber Neon", "Ducati Corsa", "Porsche Amber", "Ice Titanium", "Stealth Ghost"};
+            String[] thNames = {"Lucian Labs", "Cyber Neon", "Ducati Corsa", "Porsche Amber", "Emerald Pro", "Stealth Ghost"};
             String[] clkNames = {"Số lớn", "Tua máy", "Tối giản", "Thể thao"};
             String[] gauNames = {"16 vạch", "Neon", "Tối giản"};
             int curTh = service.bluetooth.hudTheme();
@@ -3279,13 +3283,13 @@ public final class MainActivity extends Activity implements NavigationService.Li
             int thKey = service.bluetooth.hudTheme();
             if (thKey != lastCustomThemeKey) {
                 lastCustomThemeKey = thKey;
-                int[] themeColors = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
+                int[] themeColors = {0xffd7fa68, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff22c58b, 0xff4ade80};
                 for (int i = 0; i < customThemeBtns.length; i++) {
                     if (customThemeBtns[i] == null) continue;
                     boolean on = i == thKey;
-                    GradientDrawable bg = shapeBorder(on ? tintOf(themeColors[i], 44) : SOFT, on ? themeColors[i] : borderInk(), 16);
+                    GradientDrawable bg = shapeBorder(on ? tintOf(themeColors[i], 38) : SOFT, on ? themeColors[i] : borderInk(), 12);
                     customThemeBtns[i].setBackground(bg);
-                    setColorIf(customThemeBtns[i], on ? Color.WHITE : themeColors[i]);
+                    setColorIf(customThemeBtns[i], on ? (darkMode ? Color.WHITE : INK) : (i == 0 && !darkMode ? 0xff214df2 : themeColors[i]));
                 }
             }
             int clkKey = service.bluetooth.hudClockStyle();
@@ -4084,10 +4088,10 @@ public final class MainActivity extends Activity implements NavigationService.Li
 
     private LinearLayout groupedCard(LinearLayout parent) {
         LinearLayout view = column();
-        view.setBackground(shapeBorder(CARD, borderInk(), 18));
-        view.setPadding(dp(16), dp(10), dp(16), dp(10));
+        view.setBackground(shapeBorder(CARD, borderInk(), 20));
+        view.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(6);
+        lp.bottomMargin = dp(8);
         parent.addView(view, lp);
         return view;
     }
@@ -4571,7 +4575,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
         return view;
     }
 
-    private int borderInk() { return darkMode ? 0x24ffffff : 0x1a152f2d; }
+    // lucianLabs --rule 1px hairline border
+    private int borderInk() { return darkMode ? 0xff303648 : 0xffe2e6ed; }
 
     private static int tintOf(int color, int alpha) {
         return (color & 0x00ffffff) | ((alpha & 255) << 24);
@@ -4610,22 +4615,36 @@ public final class MainActivity extends Activity implements NavigationService.Li
     }
 
     private android.graphics.drawable.Drawable face(boolean main) {
-        GradientDrawable bg = main ? shape(ACCENT, 16) : shapeBorder(SOFT, borderInk(), 16);
+        GradientDrawable bg = main ? shape(ACCENT, 12) : shapeBorder(SOFT, borderInk(), 12);
         return new android.graphics.drawable.RippleDrawable(
-            ColorStateList.valueOf(Color.argb(40, 0, 60, 60)), bg, null);
+            ColorStateList.valueOf(main ? 0x33ffffff : tintOf(ACCENT, 36)), bg, null);
     }
 
     private Button button(String label, boolean main, View.OnClickListener click) {
         Button view = new Button(this);
         view.setText(label);
         view.setAllCaps(false);
-        view.setTextSize(16);
+        view.setTextSize(15);
+        view.setLetterSpacing(-0.015f);
         view.setGravity(Gravity.CENTER);
         view.setTextColor(main ? Color.WHITE : INK);
         view.setStateListAnimator(null);
         view.setBackground(face(main));
-        view.setMinHeight(dp(50));
+        view.setMinHeight(dp(48));
         view.setOnClickListener(click);
+        view.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                v.animate().cancel();
+                v.animate().scaleX(0.975f).scaleY(0.975f).setDuration(110)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.animate().cancel();
+                v.animate().scaleX(1f).scaleY(1f).setDuration(150)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+            }
+            return false;
+        });
         return view;
     }
 

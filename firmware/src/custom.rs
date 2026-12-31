@@ -33,21 +33,21 @@ pub struct ThemePalette {
 }
 
 const THEMES: [ThemePalette; 6] = [
-    // 0: Emerald Pro (OLED black + deep emerald + mint + cyan)
+    // 0: Lucian Labs (deep slate #131621 + cobalt panel #202C4A + signature lime #D7FA68 + periwinkle #96B3FF)
     ThemePalette {
-        name: "Emerald Pro",
-        bg: color(0x0022),
-        dial: color(0x10a4),
-        rim: color(0x3a6b),
-        primary: color(0x0d29),
-        accent: color(0x57d6),
-        secondary: color(0x3f1f),
+        name: "Lucian Labs",
+        bg: color(0x10a4),
+        dial: color(0x1926),
+        rim: color(0x31a9),
+        primary: color(0x227e),
+        accent: color(0xd7cd),
+        secondary: color(0x959f),
         warn: color(0xfda6),
         danger: color(0xf9a6),
-        text: color(0xffff),
-        muted: color(0x9d97),
-        banner_bg: color(0x09e6),
-        urgent_bg: color(0x036e),
+        text: color(0xf7bf),
+        muted: color(0xa578),
+        banner_bg: color(0x2169),
+        urgent_bg: color(0x227e),
     },
     // 1: Cyber Neon (deep midnight violet + hot magenta + laser cyan)
     ThemePalette {
@@ -97,21 +97,21 @@ const THEMES: [ThemePalette; 6] = [
         banner_bg: color(0x41a1),
         urgent_bg: color(0x8960),
     },
-    // 4: Ice Titanium (deep slate + arctic cobalt + frost silver)
+    // 4: Emerald Pro (OLED deep slate + emerald + crisp mint)
     ThemePalette {
-        name: "Ice Titanium",
-        bg: color(0x0023),
-        dial: color(0x10c6),
-        rim: color(0x3a90),
-        primary: color(0x1230),
-        accent: color(0x5d7f),
-        secondary: color(0xa71f),
-        warn: color(0xfdc8),
-        danger: color(0xf9c7),
-        text: color(0xf7df),
-        muted: color(0x9d7a),
-        banner_bg: color(0x09ac),
-        urgent_bg: color(0x1316),
+        name: "Emerald Pro",
+        bg: color(0x0022),
+        dial: color(0x10a4),
+        rim: color(0x3a6b),
+        primary: color(0x0d29),
+        accent: color(0x57d6),
+        secondary: color(0x3f1f),
+        warn: color(0xfda6),
+        danger: color(0xf9a6),
+        text: color(0xffff),
+        muted: color(0x9d97),
+        banner_bg: color(0x09e6),
+        urgent_bg: color(0x036e),
     },
     // 5: Stealth Ghost (pure OLED black + subtle night-vision mint)
     ThemePalette {

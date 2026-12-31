@@ -27,10 +27,10 @@ final class HudPreviewCard extends View {
     private LinearGradient bgShader;
 
     // Matches the 6 RGB565 palettes on ESP32-S3 (custom.rs):
-    // 0=Emerald Pro, 1=Cyber Neon, 2=Ducati Corsa, 3=Porsche Amber, 4=Ice Titanium, 5=Stealth Ghost
-    private static final int[] THEME_BANNER = {0xff0d594e, 0xff3b0b5e, 0xff6e1010, 0xff5a3706, 0xff103666, 0xff0d2d1d};
-    private static final int[] THEME_ACCENT = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
-    private static final int[] THEME_SUB    = {0xff8be8ce, 0xfff472b6, 0xffffc857, 0xffffe5b4, 0xffbae6fd, 0xff86efac};
+    // 0=Lucian Labs, 1=Cyber Neon, 2=Ducati Corsa, 3=Porsche Amber, 4=Emerald Pro, 5=Stealth Ghost
+    private static final int[] THEME_BANNER = {0xff202c4a, 0xff3b0b5e, 0xff6e1010, 0xff5a3706, 0xff0d594e, 0xff0d2d1d};
+    private static final int[] THEME_ACCENT = {0xffd7fa68, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff22c58b, 0xff4ade80};
+    private static final int[] THEME_SUB    = {0xff96b3ff, 0xfff472b6, 0xffffc857, 0xffffe5b4, 0xff8be8ce, 0xff86efac};
 
     private int activeView = -1; // -1 = legacy auto (Map if guiding else Clock), 0..5 = explicit ESP32 view
     private int hudTheme = 0;
@@ -138,7 +138,7 @@ final class HudPreviewCard extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         if (h > 0) {
             float inset = dp(7);
-            bgShader = new LinearGradient(0, inset, 0, h - inset, 0xff091119, 0xff101c28, Shader.TileMode.CLAMP);
+            bgShader = new LinearGradient(0, inset, 0, h - inset, 0xff131621, 0xff1b2131, Shader.TileMode.CLAMP);
         }
     }
 
@@ -150,13 +150,13 @@ final class HudPreviewCard extends View {
         float bezelRadius = dp(18);
         bezelRect.set(pad, pad, w - pad, h - pad);
 
-        // Outer metallic bezel frame (red pulse ring preview when overspeedPulse + warn set)
+        // Outer matte bezel frame with crisp lucianLabs --rule border
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff0c1014);
+        paint.setColor(0xff0d1018);
         c.drawRoundRect(bezelRect, bezelRadius, bezelRadius, paint);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(2.2f));
-        paint.setColor(0xff38434a);
+        paint.setStrokeWidth(dp(1.8f));
+        paint.setColor(0xff303648);
         c.drawRoundRect(bezelRect, bezelRadius, bezelRadius, paint);
 
         float inset = dp(5);
