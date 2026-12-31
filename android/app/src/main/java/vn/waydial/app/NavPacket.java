@@ -225,6 +225,13 @@ final class NavPacket {
         }
     }
 
+    /** Decodes 2-byte ESP32 TAPS active-view notification `[0x52, view]` (returns 0..5 or -1). */
+    static int decodeViewSync(byte[] value) {
+        if (value == null || value.length != 2 || (value[0] & 255) != 0x52) return -1;
+        int v = value[1] & 255;
+        return (v >= 0 && v <= 5) ? v : -1;
+    }
+
     static byte[] demo(byte[] packet) {
         // A copy protects queued real navigation packets from being relabelled.
         byte[] labelled = packet.clone();

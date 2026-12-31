@@ -55,9 +55,12 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private int lastEspFabKey = -1, lastHudKey = -1, lastGpsKey = -1, lastMapKey = -1, lastMotoKey = -1;
     private int lastDemoSpeedKey = -1, lastDemoAlertKey = -1, lastDemoTurnKey = -1, lastDemoVehKey = -1, lastDemoDialKey = -1;
     private int lastCustomThemeKey = -1, lastCustomClockKey = -1, lastCustomGaugeKey = -1, lastCustomWarnKey = -1;
+    private int lastCustomScreenKey = -1, lastCustomVehKey = -1;
     private int settingsSubPage; // 0 = Main Hub, 1 = Studio Custom, 2 = SD Gallery, 3 = Utilities, 4 = Advanced
     private ScrollView studioScroll, sdGalleryScroll, utilitiesScroll, advancedScroll;
     private HudPreviewCard studioPreviewCard;
+    private TextView studioLiveBadge, studioScreenTitle, studioScreenHint;
+    private LinearLayout secDriveCard, secVehCard, secClockCard, secWeatherCard, secMusicCard;
     private TextView settingsTopPill, rowSubStudio, rowSubSd, rowSubUtil, rowSubAdv;
     private TextView sdHeaderBadge, sdCardSummary, sdCardMetrics, sdTransferText, sdEmptyText;
     private ProgressBar sdTransferBar;
@@ -66,6 +69,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
     private String lastSdGridKey = "";
     private boolean darkMap;
     private Button mapThemeBtn, quickHomeBtn, quickWorkBtn, customTagBtn;
+    private final Button[] customScreenBtns = new Button[6];
+    private final Button[] customVehBtns = new Button[3];
     private final Button[] customThemeBtns = new Button[6];
     private final Button[] customClockBtns = new Button[4];
     private final Button[] customGaugeBtns = new Button[3];
@@ -1447,32 +1452,67 @@ public final class MainActivity extends Activity implements NavigationService.Li
         settingsScroll.addView(page);
 
         // =========================================================================
-        // SUB-PAGE 1 — 🎨 STUDIO TÙY BIẾN ESP32-S3 PRO
+        // SUB-PAGE 1 — 🎨 STUDIO TÙY BIẾN ESP32-S3 REALTIME (THEO TỪNG MÀN HÌNH)
         // =========================================================================
         LinearLayout studioPage = column();
         studioPage.setPadding(dp(18), dp(14), dp(18), dp(28));
-        studioPage.addView(subPageHeader("Tùy biến ESP32-S3", "Đồng bộ trực tiếp & lưu vào NVS", null, () -> openSettingsSubPage(0)));
+        studioPage.addView(subPageHeader("Tùy biến ESP32-S3", "Đồng bộ 2 chiều realtime · Lưu NVS", null, () -> openSettingsSubPage(0)));
 
-        // Live miniature ESP32-S3 preview right inside Customizer Studio!
+        // Live 1:1 172x320 ESP32-S3 real-time screen mirror
         LinearLayout previewHero = new LinearLayout(this);
         previewHero.setGravity(Gravity.CENTER_VERTICAL);
         previewHero.setBackground(shapeBorder(CARD, borderInk(), 22));
-        previewHero.setPadding(dp(16), dp(14), dp(16), dp(14));
+        previewHero.setPadding(dp(14), dp(14), dp(14), dp(14));
         LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(-1, -2);
         phLp.topMargin = dp(12);
         studioPreviewCard = new HudPreviewCard(this);
-        previewHero.addView(studioPreviewCard, new LinearLayout.LayoutParams(dp(82), dp(142)));
+        previewHero.addView(studioPreviewCard, new LinearLayout.LayoutParams(dp(102), dp(190)));
         LinearLayout prevInfo = column();
-        prevInfo.setPadding(dp(16), 0, 0, 0);
-        prevInfo.addView(text("Xem trước trực tiếp", 16, INK, true));
-        TextView prevSub = text("Chạm bảng màu, kiểu đồng hồ hoặc thanh tốc độ bên dưới để đổi ngay trên màn hình ESP32-S3.", 12, MUTED, false);
+        prevInfo.setPadding(dp(14), 0, 0, 0);
+        studioLiveBadge = text("● Đang hiển thị: Bản đồ", 11, GOOD, true);
+        studioLiveBadge.setBackground(shapeBorder(tintOf(GOOD, 26), tintOf(GOOD, 90), 16));
+        studioLiveBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        prevInfo.addView(studioLiveBadge, new LinearLayout.LayoutParams(-2, -2));
+        TextView prevTitle = text("Gương màn hình ESP32", 16, INK, true);
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(-1, -2);
+        ptLp.topMargin = dp(8);
+        prevInfo.addView(prevTitle, ptLp);
+        studioScreenHint = text("Vuốt trên ESP32 hoặc chọn màn hình bên dưới để đồng bộ trực tiếp. Mọi tùy chỉnh hiển thị ngay lập tức.", 12, MUTED, false);
         LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(-1, -2);
         psLp.topMargin = dp(4);
-        prevInfo.addView(prevSub, psLp);
+        prevInfo.addView(studioScreenHint, psLp);
         previewHero.addView(prevInfo, new LinearLayout.LayoutParams(0, -2, 1));
         studioPage.addView(previewHero, phLp);
 
-        addSectionTitle(studioPage, "BẢNG MÀU CHỦ ĐỀ (6 PHONG CÁCH)");
+        // 6-Screen Live Selector Grid (mirrors & switches ESP32-S3 views 0..5)
+        addSectionTitle(studioPage, "CHỌN MÀN HÌNH ESP32-S3 (6 CHẾ ĐỘ)");
+        LinearLayout screenCard = groupedCard(studioPage);
+        String[] screenLabels = {"🗺 Bản đồ", "↱ Chỉ dẫn", "🏍 Xe 3D", "🕒 Đồng hồ", "☀ Thời tiết", "🎵 Nhạc"};
+        LinearLayout scRow = null;
+        for (int i = 0; i < 6; i++) {
+            if (i % 3 == 0) {
+                scRow = new LinearLayout(this);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) rlp.topMargin = dp(8);
+                screenCard.addView(scRow, rlp);
+            }
+            final int sIdx = i;
+            Button b = button(screenLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) {
+                    service.bluetooth.chooseView(sIdx);
+                    changed();
+                }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(4), 0, dp(4), 0);
+            customScreenBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            if (i % 3 != 0) lp.leftMargin = dp(6);
+            scRow.addView(b, lp);
+        }
+
+        // Global 6-Theme OLED Palette (applies live to whichever screen is active)
+        addSectionTitle(studioPage, "BẢNG MÀU CHỦ ĐỀ (ÁP DỤNG TOÀN HỆ THỐNG)");
         LinearLayout studio = groupedCard(studioPage);
         String[] themeLabels = {"Emerald", "Cyber", "Ducati", "Porsche", "Ice", "Ghost"};
         int[] themeColors = {0xff22c58b, 0xff00f0ff, 0xffff3b3b, 0xffffa62b, 0xff60a5fa, 0xff4ade80};
@@ -1487,7 +1527,11 @@ public final class MainActivity extends Activity implements NavigationService.Li
             final int tIdx = i;
             Button b = button("● " + themeLabels[i], false, v -> {
                 haptic(v);
-                if (service != null) { service.bluetooth.setHudTheme(tIdx); changed(); }
+                if (service != null) {
+                    service.bluetooth.setHudTheme(tIdx);
+                    service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                    changed();
+                }
             });
             b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(4), 0, dp(4), 0);
             b.setTextColor(themeColors[i]);
@@ -1497,9 +1541,117 @@ public final class MainActivity extends Activity implements NavigationService.Li
             thRow.addView(b, lp);
         }
 
-        addSectionTitle(studioPage, "MẶT ĐỒNG HỒ & THANH TỐC ĐỘ");
-        LinearLayout styleCard = groupedCard(studioPage);
-        styleCard.addView(text("4 Mặt đồng hồ dọc 1:1 (chế độ Số lớn)", 13, MUTED, false));
+        // Dynamic section heading for the currently selected ESP32 screen
+        studioScreenTitle = text("CÀI ĐẶT MÀN HÌNH: BẢN ĐỒ", 11, MUTED, true);
+        studioScreenTitle.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, -2);
+        stLp.topMargin = dp(18); stLp.bottomMargin = dp(6); stLp.leftMargin = dp(4);
+        studioPage.addView(studioScreenTitle, stLp);
+
+        // Card A — Driving screens (0=Map, 1=Turn, 2=Bike)
+        secDriveCard = groupedCard(studioPage);
+        secDriveCard.addView(text("Kiểu thanh tốc độ khi lái", 13, MUTED, false));
+        String[] gauLabels = {"16 vạch Sport", "Thanh Neon", "Tối giản"};
+        LinearLayout gauRow = new LinearLayout(this);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, -2);
+        glp.topMargin = dp(8);
+        for (int i = 0; i < 3; i++) {
+            final int gIdx = i;
+            Button b = button(gauLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) {
+                    service.bluetooth.setHudGaugeStyle(gIdx);
+                    service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                    changed();
+                }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(2), 0, dp(2), 0);
+            customGaugeBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i > 0) lp.leftMargin = dp(6);
+            gauRow.addView(b, lp);
+        }
+        secDriveCard.addView(gauRow, glp);
+
+        secDriveCard.addView(dividerLine());
+        secDriveCard.addView(text("Cảnh báo trần tốc độ cá nhân (km/h)", 13, MUTED, false));
+        int[] warnVals = {0, 50, 60, 70, 80, 100};
+        LinearLayout warnRow = new LinearLayout(this);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
+        wlp.topMargin = dp(8);
+        for (int i = 0; i < 6; i++) {
+            final int wVal = warnVals[i];
+            Button b = button(wVal == 0 ? "Tắt" : String.valueOf(wVal), false, v -> {
+                haptic(v);
+                if (service != null) {
+                    service.bluetooth.setHudSpeedWarnKmh(wVal);
+                    service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                    changed();
+                }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(0, 0, 0, 0);
+            customWarnBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1);
+            if (i > 0) lp.leftMargin = dp(4);
+            warnRow.addView(b, lp);
+        }
+        secDriveCard.addView(warnRow, wlp);
+        secDriveCard.addView(dividerLine());
+        customMphSwitch = styledSwitch("Hiển thị đơn vị dặm/giờ (mph)", false, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudUnitMph() != on) {
+                service.bluetooth.setHudUnitMph(on);
+                service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                changed();
+            }
+        });
+        secDriveCard.addView(customMphSwitch);
+        secDriveCard.addView(dividerLine());
+        customPulseSwitch = styledSwitch("Nháy viền đỏ khi vượt tốc độ", true, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudOverspeedPulse() != on) {
+                service.bluetooth.setHudOverspeedPulse(on);
+                service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                changed();
+            }
+        });
+        secDriveCard.addView(customPulseSwitch);
+        secDriveCard.addView(dividerLine());
+        customClockBarSwitch = styledSwitch("Hiện giờ & pin trên thanh HUD", true, (v, on) -> {
+            if (!updatingSwitches && service != null && service.bluetooth.hudShowClockBar() != on) {
+                service.bluetooth.setHudShowClockBar(on);
+                service.bluetooth.chooseView(service.bluetooth.activeHudView());
+                changed();
+            }
+        });
+        secDriveCard.addView(customClockBarSwitch);
+
+        // Card B — 3D Vehicle screen (2=Bike)
+        secVehCard = groupedCard(studioPage);
+        secVehCard.addView(text("Mô hình phương tiện trên màn hình Xe 3D", 13, MUTED, false));
+        String[] vehLabels = {"🏍 Xe máy", "🚗 Ô tô", "🚕 Taxi"};
+        LinearLayout vehRow = new LinearLayout(this);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+        vlp.topMargin = dp(8);
+        for (int i = 0; i < 3; i++) {
+            final int vIdx = i;
+            Button b = button(vehLabels[i], false, v -> {
+                haptic(v);
+                if (service != null) {
+                    service.bluetooth.chooseVehicle(vIdx);
+                    service.bluetooth.chooseView(2);
+                    changed();
+                }
+            });
+            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(2), 0, dp(2), 0);
+            customVehBtns[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            if (i > 0) lp.leftMargin = dp(6);
+            vehRow.addView(b, lp);
+        }
+        secVehCard.addView(vehRow, vlp);
+
+        // Card C — Clock screen (3=Clock)
+        secClockCard = groupedCard(studioPage);
+        secClockCard.addView(text("4 Mặt đồng hồ dọc 1:1 (hiển thị ngay trên ESP32)", 13, MUTED, false));
         String[] clkLabels = {"Số lớn", "Tua máy", "Tối giản", "Thể thao"};
         LinearLayout clkRow = new LinearLayout(this);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
@@ -1511,7 +1663,7 @@ public final class MainActivity extends Activity implements NavigationService.Li
                 if (service != null) {
                     service.bluetooth.setHudClockStyle(cIdx);
                     service.bluetooth.chooseDial(0);
-                    if (service.destination == null && !service.demoActive()) service.bluetooth.chooseView(3);
+                    service.bluetooth.chooseView(3);
                     changed();
                 }
             });
@@ -1521,70 +1673,8 @@ public final class MainActivity extends Activity implements NavigationService.Li
             if (i > 0) lp.leftMargin = dp(5);
             clkRow.addView(b, lp);
         }
-        styleCard.addView(clkRow, clp);
-
-        styleCard.addView(dividerLine());
-        styleCard.addView(text("Kiểu thanh tốc độ khi lái", 13, MUTED, false));
-        String[] gauLabels = {"16 vạch Sport", "Thanh Neon", "Tối giản"};
-        LinearLayout gauRow = new LinearLayout(this);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, -2);
-        glp.topMargin = dp(8);
-        for (int i = 0; i < 3; i++) {
-            final int gIdx = i;
-            Button b = button(gauLabels[i], false, v -> {
-                haptic(v);
-                if (service != null) { service.bluetooth.setHudGaugeStyle(gIdx); changed(); }
-            });
-            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(dp(2), 0, dp(2), 0);
-            customGaugeBtns[i] = b;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
-            if (i > 0) lp.leftMargin = dp(6);
-            gauRow.addView(b, lp);
-        }
-        styleCard.addView(gauRow, glp);
-
-        addSectionTitle(studioPage, "CẢNH BÁO & CÁ NHÂN HÓA");
-        LinearLayout riderCard = groupedCard(studioPage);
-        riderCard.addView(text("Cảnh báo trần tốc độ cá nhân (km/h)", 13, MUTED, false));
-        int[] warnVals = {0, 50, 60, 70, 80, 100};
-        LinearLayout warnRow = new LinearLayout(this);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
-        wlp.topMargin = dp(8);
-        for (int i = 0; i < 6; i++) {
-            final int wVal = warnVals[i];
-            Button b = button(wVal == 0 ? "Tắt" : String.valueOf(wVal), false, v -> {
-                haptic(v);
-                if (service != null) { service.bluetooth.setHudSpeedWarnKmh(wVal); changed(); }
-            });
-            b.setTextSize(12); b.setSingleLine(); b.setMinHeight(0); b.setPadding(0, 0, 0, 0);
-            customWarnBtns[i] = b;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1);
-            if (i > 0) lp.leftMargin = dp(4);
-            warnRow.addView(b, lp);
-        }
-        riderCard.addView(warnRow, wlp);
-        riderCard.addView(dividerLine());
-        customMphSwitch = styledSwitch("Hiển thị đơn vị dặm/giờ (mph)", false, (v, on) -> {
-            if (!updatingSwitches && service != null && service.bluetooth.hudUnitMph() != on) {
-                service.bluetooth.setHudUnitMph(on);
-            }
-        });
-        riderCard.addView(customMphSwitch);
-        riderCard.addView(dividerLine());
-        customPulseSwitch = styledSwitch("Nháy viền đỏ khi vượt tốc độ", true, (v, on) -> {
-            if (!updatingSwitches && service != null && service.bluetooth.hudOverspeedPulse() != on) {
-                service.bluetooth.setHudOverspeedPulse(on);
-            }
-        });
-        riderCard.addView(customPulseSwitch);
-        riderCard.addView(dividerLine());
-        customClockBarSwitch = styledSwitch("Hiện giờ & pin trên thanh HUD", true, (v, on) -> {
-            if (!updatingSwitches && service != null && service.bluetooth.hudShowClockBar() != on) {
-                service.bluetooth.setHudShowClockBar(on);
-            }
-        });
-        riderCard.addView(customClockBarSwitch);
-        riderCard.addView(dividerLine());
+        secClockCard.addView(clkRow, clp);
+        secClockCard.addView(dividerLine());
         customTagBtn = button("🏷 Biển tên Rider: Chưa đặt (chạm để sửa)", false, v -> {
             haptic(v);
             editRiderTagDialog();
@@ -1592,7 +1682,56 @@ public final class MainActivity extends Activity implements NavigationService.Li
         customTagBtn.setTextSize(13); customTagBtn.setMinHeight(dp(44));
         LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-1, dp(44));
         tagLp.topMargin = dp(4);
-        riderCard.addView(customTagBtn, tagLp);
+        secClockCard.addView(customTagBtn, tagLp);
+
+        // Card D — Weather screen (4=Weather)
+        secWeatherCard = groupedCard(studioPage);
+        secWeatherCard.addView(text("Màn hình Thời tiết đồng bộ từ Open-Meteo lên ESP32-S3.", 13, MUTED, false));
+        LinearLayout wBtnRow = new LinearLayout(this);
+        LinearLayout.LayoutParams wbrLp = new LinearLayout.LayoutParams(-1, -2);
+        wbrLp.topMargin = dp(10);
+        Button stWeatherPush = button("Cập nhật & hiện lên HUD", true, v -> {
+            haptic(v);
+            if (service != null) {
+                service.refreshWeather();
+                service.bluetooth.chooseView(4);
+                changed();
+            }
+        });
+        stWeatherPush.setTextSize(12); stWeatherPush.setMinHeight(dp(42));
+        Button stWeatherPick = button("Chọn nơi", false, v -> {
+            haptic(v);
+            weatherSearch = true; originSearch = false; searchDialog();
+        });
+        stWeatherPick.setTextSize(12); stWeatherPick.setMinHeight(dp(42));
+        wBtnRow.addView(stWeatherPush, new LinearLayout.LayoutParams(0, dp(42), 1.4f));
+        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(0, dp(42), 0.9f);
+        wpLp.leftMargin = dp(8);
+        wBtnRow.addView(stWeatherPick, wpLp);
+        secWeatherCard.addView(wBtnRow, wbrLp);
+
+        // Card E — Music screen (5=Music)
+        secMusicCard = groupedCard(studioPage);
+        secMusicCard.addView(text("Màn hình Nhạc hiển thị tên bài hát & điều khiển phát/dừng ngay trên ESP32.", 13, MUTED, false));
+        LinearLayout mBtnRow = new LinearLayout(this);
+        LinearLayout.LayoutParams mbrLp = new LinearLayout.LayoutParams(-1, -2);
+        mbrLp.topMargin = dp(10);
+        Button stMusicPush = button("Hiện màn Nhạc lên HUD", true, v -> {
+            haptic(v);
+            utility(5);
+            changed();
+        });
+        stMusicPush.setTextSize(12); stMusicPush.setMinHeight(dp(42));
+        Button stMusicUtil = button("Quyền & Điều khiển", false, v -> {
+            haptic(v);
+            openSettingsSubPage(3);
+        });
+        stMusicUtil.setTextSize(12); stMusicUtil.setMinHeight(dp(42));
+        mBtnRow.addView(stMusicPush, new LinearLayout.LayoutParams(0, dp(42), 1.2f));
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        mpLp.leftMargin = dp(8);
+        mBtnRow.addView(stMusicUtil, mpLp);
+        secMusicCard.addView(mBtnRow, mbrLp);
 
         studioScroll = new ScrollView(this);
         studioScroll.setFillViewport(true);
@@ -3052,9 +3191,55 @@ public final class MainActivity extends Activity implements NavigationService.Li
             } else {
                 setTextIf(rowSubSd, ready ? "Xem ảnh chụp màn ESP32 · Chụp từ xa" : "Kết nối ESP32-S3 để duyệt thẻ SD");
             }
+            int curView = service.bluetooth.activeHudView();
+            int curVeh = service.bluetooth.vehicle();
+            String[] viewNames = {"Bản đồ", "Chỉ dẫn", "Xe 3D", "Đồng hồ", "Thời tiết", "Nhạc"};
             if (studioPreviewCard != null) {
-                studioPreviewCard.setHudTheme(curTh, service.bluetooth.hudRiderTag());
-                studioPreviewCard.update(false, 0, "Sẵn sàng", thNames[curTh % thNames.length], "", formatClock(System.currentTimeMillis()), "");
+                studioPreviewCard.setHudState(curView, curTh, curClk, curGau, curVeh,
+                    service.bluetooth.hudUnitMph(), service.bluetooth.hudOverspeedPulse(),
+                    service.bluetooth.hudShowClockBar(), service.bluetooth.rainLock(),
+                    service.bluetooth.hudSpeedWarnKmh(), service.bluetooth.hudRiderTag());
+                String wStatus = service.extras.weatherStatus();
+                String wTemp = wStatus.contains("°") ? wStatus.substring(0, Math.min(wStatus.length(), wStatus.indexOf("°") + 2)) : "28°C";
+                String song = service.extras.music.status();
+                studioPreviewCard.setExtrasInfo(wTemp, wStatus, song);
+                studioPreviewCard.setLine(service.navigating || demo ? service.previewShape() : null);
+                studioPreviewCard.update(service.navigating || demo, service.navigating || demo ? 2 : 0,
+                    "250 m", service.destination != null ? service.destination.title() : thNames[curTh % thNames.length],
+                    "", formatClock(System.currentTimeMillis()),
+                    ready ? "ĐỒNG BỘ LIVE" : "XEM TRƯỚC");
+            }
+            if (studioLiveBadge != null) {
+                int badgeColor = ready ? GOOD : ACCENT;
+                setTextIf(studioLiveBadge, (ready ? "● ESP32 LIVE: " : "○ Đang chọn: ") + viewNames[curView % viewNames.length]);
+                studioLiveBadge.setBackground(shapeBorder(tintOf(badgeColor, 26), tintOf(badgeColor, 90), 16));
+                setColorIf(studioLiveBadge, badgeColor);
+            }
+            if (studioScreenTitle != null) {
+                setTextIf(studioScreenTitle, "CÀI ĐẶT MÀN HÌNH: " + viewNames[curView % viewNames.length].toUpperCase(java.util.Locale.ROOT));
+            }
+            if (curView != lastCustomScreenKey) {
+                lastCustomScreenKey = curView;
+                for (int i = 0; i < customScreenBtns.length; i++) {
+                    if (customScreenBtns[i] == null) continue;
+                    boolean on = i == curView;
+                    customScreenBtns[i].setBackground(face(on));
+                    setColorIf(customScreenBtns[i], on ? Color.WHITE : INK);
+                }
+                show(secDriveCard, curView == 0 || curView == 1 || curView == 2);
+                show(secVehCard, curView == 2);
+                show(secClockCard, curView == 3);
+                show(secWeatherCard, curView == 4);
+                show(secMusicCard, curView == 5);
+            }
+            if (curVeh != lastCustomVehKey) {
+                lastCustomVehKey = curVeh;
+                for (int i = 0; i < customVehBtns.length; i++) {
+                    if (customVehBtns[i] == null) continue;
+                    boolean on = i == curVeh;
+                    customVehBtns[i].setBackground(face(on));
+                    setColorIf(customVehBtns[i], on ? Color.WHITE : INK);
+                }
             }
             if (settingsSubPage == 2) {
                 updateSdGallery(ready);
@@ -3689,7 +3874,14 @@ public final class MainActivity extends Activity implements NavigationService.Li
             String idleStreet = service.destination != null ? service.destination.title()
                 : !recent.isEmpty() ? recent.get(0).title() : "ESP32-S3 HUD";
             String idleEta = previewRoute != null ? ("Đến " + formatClock(System.currentTimeMillis() + Math.round(previewRoute.durationSec * 1000.0))) : "";
-            homePreviewCard.setHudTheme(service.bluetooth.hudTheme(), service.bluetooth.hudRiderTag());
+            homePreviewCard.setHudState(service.bluetooth.activeHudView(), service.bluetooth.hudTheme(),
+                service.bluetooth.hudClockStyle(), service.bluetooth.hudGaugeStyle(), service.bluetooth.vehicle(),
+                service.bluetooth.hudUnitMph(), service.bluetooth.hudOverspeedPulse(),
+                service.bluetooth.hudShowClockBar(), service.bluetooth.rainLock(),
+                service.bluetooth.hudSpeedWarnKmh(), service.bluetooth.hudRiderTag());
+            String hwStatus = service.extras.weatherStatus();
+            String hwTemp = hwStatus.contains("°") ? hwStatus.substring(0, Math.min(hwStatus.length(), hwStatus.indexOf("°") + 2)) : "28°C";
+            homePreviewCard.setExtrasInfo(hwTemp, hwStatus, service.extras.music.status());
             homePreviewCard.update(false, 0, idleDist, idleStreet, "", nowClock, idleEta);
             refreshSavedShortcuts();
 

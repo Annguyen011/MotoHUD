@@ -1167,6 +1167,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             Some(Message::Prefs { rain_lock, auto_bright }) => {
                 state.rain_lock = rain_lock;
                 state.auto_bright = auto_bright;
+                state.sleeping = false;
+                state.last_activity_at = now;
+                state.double_tap.reset();
+                if state.idle_touch { state.preview_until = now + 20_000; }
                 if auto_bright { state.manual_light_until = 0; }
                 let _ = chosen.try_send(HudInput::Prefs(rain_lock, auto_bright));
             }
@@ -1174,6 +1178,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 state.custom = config.clone();
                 state.rain_lock = rain_lock;
                 state.auto_bright = auto_bright;
+                state.sleeping = false;
+                state.last_activity_at = now;
+                state.double_tap.reset();
+                if state.idle_touch { state.preview_until = now + 20_000; }
                 if auto_bright { state.manual_light_until = 0; }
                 let _ = chosen.try_send(HudInput::Custom(config, rain_lock, auto_bright));
             }
@@ -1192,6 +1200,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
             Some(Message::Song(song)) => state.song = song.map(|song| (Arc::new(song), now)),
             Some(Message::Dial(dial)) => {
                 state.dial = dial;
+                state.sleeping = false;
+                state.last_activity_at = now;
+                state.double_tap.reset();
+                if state.idle_touch { state.preview_until = now + 20_000; }
                 let _ = chosen.try_send(HudInput::Dial(dial));
             }
             Some(Message::View(view)) => {
@@ -1199,7 +1211,7 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 state.sleeping = false;
                 state.last_activity_at = now;
                 state.double_tap.reset();
-                if state.idle_touch {state.preview_until=now+10000;}
+                if state.idle_touch {state.preview_until=now+20_000;}
                 // Same save/schema path as a swipe, no new GATT characteristic.
                 if state.view != view && chosen.try_send(HudInput::Swiped(view)).is_ok() {
                     state.show(view);
@@ -1281,6 +1293,10 @@ pub fn start(link: Arc<Mutex<Link>>) -> anyhow::Result<Swiper> {
                 HudInput::Swiped(view) => {
                     settings.choose(view);
                     store_view(view);
+                    let conn = link.lock().unwrap().peer;
+                    if let Some(conn) = conn {
+                        let _ = taps.lock().notify_with(&[0x52, view as u8], conn);
+                    }
                     let current = link.lock().unwrap().generation == epoch;
                     if let Some(peer) = greeted.filter(|_| current) {
                         let told = settings.schema().iter().all(|line| send(line.as_bytes(), peer));

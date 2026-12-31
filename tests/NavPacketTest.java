@@ -104,6 +104,17 @@ public final class NavPacketTest {
             int[] argb=NavPacket.decodeZlibRgb565ToArgb(joined,4);
             require(argb[0]==0xffff0000 && argb[1]==0xff00ff00 && argb[2]==0xff0000ff && argb[3]==0xffffffff);
         }catch(Exception ex){throw new RuntimeException(ex);}
+
+        // 2-way active ESP32 screen sync over TAPS [0x52, view]
+        for(int v=0;v<=5;v++){
+            require(NavPacket.decodeViewSync(new byte[]{0x52,(byte)v})==v);
+        }
+        require(NavPacket.decodeViewSync(new byte[]{0x52,6})==-1);
+        require(NavPacket.decodeViewSync(new byte[]{0x52,(byte)255})==-1);
+        require(NavPacket.decodeViewSync(new byte[]{0x51,2})==-1);
+        require(NavPacket.decodeViewSync(new byte[]{0x52})==-1);
+        require(NavPacket.decodeViewSync(new byte[]{0x52,2,0})==-1);
+        require(NavPacket.decodeViewSync(null)==-1);
         System.out.println("WayDial upstream navigation wire tests PASS");
     }
 }

@@ -704,10 +704,23 @@ final class WayDialBle {
         flush();
     }
 
+    private static final String HUD_VIEW_KEY = "hudView";
+    int activeHudView() {
+        int v = preferences.getInt(HUD_VIEW_KEY, 0);
+        return (v >= 0 && v <= 5) ? v : 0;
+    }
+
+    static int decodeViewSync(byte[] value) {
+        return NavPacket.decodeViewSync(value);
+    }
+
     boolean canChooseView() { return isReady() && extrasCharacteristic != null && upgrade == null; }
 
     boolean chooseView(int view) {
-        if (!canChooseView() || view < 0 || view > 5) return false;
+        if (view < 0 || view > 5) return false;
+        preferences.edit().putInt(HUD_VIEW_KEY, view).apply();
+        report();
+        if (!canChooseView()) return false;
         sendExtra(new byte[] {6, (byte) view});
         return true;
     }
@@ -1530,6 +1543,17 @@ final class WayDialBle {
                         sdStatus = "Đang tải " + sdDownloadingName + " · " + pct + "%";
                         main.postDelayed(sdTimeoutTask, 10000);
                         if (sdListener != null) sdListener.onSdUpdate();
+                    }
+                });
+                return;
+            }
+            final int syncedView = decodeViewSync(value);
+            if (syncedView >= 0) {
+                main.post(() -> {
+                    if (client != gatt || !isReady()) return;
+                    if (activeHudView() != syncedView) {
+                        preferences.edit().putInt(HUD_VIEW_KEY, syncedView).apply();
+                        report();
                     }
                 });
                 return;
